@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import { createClient, type Client, type Transaction } from '@libsql/client';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -47,41 +47,138 @@ export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-let dbInstance: Database.Database | null = null;
+export interface PreparedStmt {
+  all<T = any>(...args: any[]): Promise<T[]>;
+  get<T = any>(...args: any[]): Promise<T | undefined>;
+  run(...args: any[]): Promise<{ lastInsertRowid: number; changes: number }>;
+}
 
-export function getDb(): Database.Database {
+export interface AppDb {
+  all<T = any>(sql: string, ...args: any[]): Promise<T[]>;
+  get<T = any>(sql: string, ...args: any[]): Promise<T | undefined>;
+  run(sql: string, ...args: any[]): Promise<{ lastInsertRowid: number; changes: number }>;
+  exec(sql: string): Promise<void>;
+  batch(statements: Array<string | { sql: string; args?: any[] }>): Promise<void>;
+  transaction<T>(fn: (tx: AppDb) => Promise<T>): Promise<T>;
+  prepare(sql: string): PreparedStmt;
+}
+
+function wrapClient(c: Client | Transaction): AppDb {
+  const dbObj: AppDb = {
+    async all<T = any>(sql: string, ...args: any[]): Promise<T[]> {
+      const flatArgs = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+      const r = await c.execute({ sql, args: flatArgs });
+      return r.rows.map((row) => ({ ...row })) as T[];
+    },
+
+    async get<T = any>(sql: string, ...args: any[]): Promise<T | undefined> {
+      const flatArgs = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+      const r = await c.execute({ sql, args: flatArgs });
+      return r.rows[0] ? ({ ...r.rows[0] } as T) : undefined;
+    },
+
+    async run(sql: string, ...args: any[]): Promise<{ lastInsertRowid: number; changes: number }> {
+      const flatArgs = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+      const r = await c.execute({ sql, args: flatArgs });
+      return {
+        lastInsertRowid: Number(r.lastInsertRowid || 0),
+        changes: r.rowsAffected,
+      };
+    },
+
+    async exec(sql: string): Promise<void> {
+      await c.executeMultiple(sql);
+    },
+
+    async batch(statements: Array<string | { sql: string; args?: any[] }>): Promise<void> {
+      const normalized = statements.map((s) => (typeof s === 'string' ? { sql: s } : s));
+      await (c as any).batch(normalized, 'write');
+    },
+
+    async transaction<T>(fn: (tx: AppDb) => Promise<T>): Promise<T> {
+      if ('commit' in c) {
+        // Already inside an active transaction, execute inside current context
+        return await fn(dbObj);
+      }
+      const tx = await (c as Client).transaction('write');
+      const wrappedTx = wrapClient(tx);
+      try {
+        const res = await fn(wrappedTx);
+        await tx.commit();
+        return res;
+      } catch (err) {
+        await tx.rollback();
+        throw err;
+      }
+    },
+
+    prepare(sql: string): PreparedStmt {
+      return {
+        all: async <T = any>(...args: any[]) => dbObj.all<T>(sql, ...args),
+        get: async <T = any>(...args: any[]) => dbObj.get<T>(sql, ...args),
+        run: async (...args: any[]) => dbObj.run(sql, ...args),
+      };
+    },
+  };
+
+  return dbObj;
+}
+
+let rawClient: Client | null = null;
+let dbInstance: AppDb | null = null;
+
+export function getDb(): AppDb {
   if (!dbInstance) {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tursoUrl = process.env.TURSO_DATABASE_URL;
+    const tursoAuthToken = process.env.TURSO_AUTH_TOKEN;
+
+    if (tursoUrl) {
+      rawClient = createClient({
+        url: tursoUrl,
+        authToken: tursoAuthToken,
+      });
+    } else {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      rawClient = createClient({
+        url: `file:${DB_PATH}`,
+      });
     }
-    dbInstance = new Database(DB_PATH);
-    dbInstance.pragma('journal_mode = WAL');
-    dbInstance.pragma('foreign_keys = ON');
-    initializeSchema(dbInstance);
+
+    dbInstance = wrapClient(rawClient);
   }
   return dbInstance;
 }
 
 export function closeDb(): void {
-  if (dbInstance) {
-    dbInstance.close();
+  if (rawClient) {
+    rawClient.close();
+    rawClient = null;
     dbInstance = null;
   }
 }
 
-function hasColumn(db: Database.Database, table: string, column: string): boolean {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  return cols.some((c) => c.name === column);
+async function hasColumn(db: AppDb, table: string, column: string): Promise<boolean> {
+  try {
+    const cols = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
+    return cols.some((c) => c.name === column);
+  } catch {
+    return false;
+  }
 }
 
-export function initializeSchema(db: Database.Database): void {
-  db.exec(`
+export async function initializeSchema(db: AppDb): Promise<void> {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT NOT NULL UNIQUE COLLATE NOCASE,
       display_name TEXT DEFAULT '',
       password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      google_id TEXT,
+      email TEXT,
+      avatar_url TEXT DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS user_sessions (
@@ -94,77 +191,8 @@ export function initializeSchema(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_sessions_token ON user_sessions(token_hash);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id);
-  `);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;
 
-  const bankTableExists = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='bank_accounts'`)
-    .get();
-
-  if (bankTableExists && !hasColumn(db, 'bank_accounts', 'user_id')) {
-    // Migrate existing single-user schema cleanly to multi-user schema
-    db.pragma('foreign_keys = OFF');
-    db.transaction(() => {
-      db.exec(`
-        ALTER TABLE bank_accounts ADD COLUMN user_id INTEGER;
-        ALTER TABLE income_transactions ADD COLUMN user_id INTEGER;
-        ALTER TABLE expense_transactions ADD COLUMN user_id INTEGER;
-        ALTER TABLE transaction_ledger ADD COLUMN user_id INTEGER;
-        ALTER TABLE audit_logs ADD COLUMN user_id INTEGER;
-
-        CREATE TABLE categories_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
-          name TEXT NOT NULL,
-          is_default INTEGER NOT NULL DEFAULT 0,
-          notes TEXT DEFAULT '',
-          created_at TEXT NOT NULL,
-          UNIQUE(user_id, name)
-        );
-        INSERT INTO categories_new (id, user_id, name, is_default, notes, created_at)
-        SELECT id, NULL, name, is_default, notes, created_at FROM categories;
-        DROP TABLE categories;
-        ALTER TABLE categories_new RENAME TO categories;
-
-        CREATE TABLE app_settings_new (
-          user_id INTEGER NOT NULL DEFAULT 0,
-          key TEXT NOT NULL,
-          value TEXT NOT NULL,
-          updated_at TEXT NOT NULL,
-          PRIMARY KEY (user_id, key)
-        );
-        INSERT INTO app_settings_new (user_id, key, value, updated_at)
-        SELECT 0, key, value, updated_at FROM app_settings;
-        DROP TABLE app_settings;
-        ALTER TABLE app_settings_new RENAME TO app_settings;
-      `);
-    })();
-    db.pragma('foreign_keys = ON');
-  }
-
-  const catTableExists = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='categories'`)
-    .get();
-  if (catTableExists && !hasColumn(db, 'categories', 'monthly_budget')) {
-    db.exec(`ALTER TABLE categories ADD COLUMN monthly_budget REAL NOT NULL DEFAULT 0;`);
-  }
-
-  const userTableExists = db
-    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='users'`)
-    .get();
-  if (userTableExists) {
-    if (!hasColumn(db, 'users', 'google_id')) {
-      db.exec(`ALTER TABLE users ADD COLUMN google_id TEXT;`);
-      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;`);
-    }
-    if (!hasColumn(db, 'users', 'email')) {
-      db.exec(`ALTER TABLE users ADD COLUMN email TEXT;`);
-    }
-    if (!hasColumn(db, 'users', 'avatar_url')) {
-      db.exec(`ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT '';`);
-    }
-  }
-
-  db.exec(`
     CREATE TABLE IF NOT EXISTS bank_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -306,152 +334,73 @@ export function initializeSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_ledger_user_date ON transaction_ledger(user_id, tx_date);
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
   `);
-
-  migrateCategoriesToOptimizedV2(db);
 }
 
-export function migrateCategoriesToOptimizedV2(db: Database.Database): void {
-  const isMigrated = db
-    .prepare(`SELECT value FROM app_settings WHERE user_id = 0 AND key = 'categories_optimized_v2'`)
-    .get() as { value: string } | undefined;
-
-  if (isMigrated) return;
-
-  const users = db.prepare(`SELECT id FROM users`).all() as Array<{ id: number }>;
+export async function seedDefaultCategoriesForUser(db: AppDb, userId: number): Promise<void> {
   const now = new Date().toISOString();
-
-  db.transaction(() => {
-    for (const { id: userId } of users) {
-      const getCat = (name: string) =>
-        db
-          .prepare(`SELECT id, name FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE`)
-          .get(userId, name) as { id: number; name: string } | undefined;
-
-      const mergeCategories = (sourceName: string, targetName: string) => {
-        const source = getCat(sourceName);
-        const target = getCat(targetName);
-        if (!source) return;
-        if (!target) {
-          db.prepare(`UPDATE categories SET name = ? WHERE id = ?`).run(targetName, source.id);
-          return;
-        }
-        db.prepare(`UPDATE expense_transactions SET category_id = ? WHERE category_id = ?`).run(
-          target.id,
-          source.id
-        );
-        db.prepare(`UPDATE income_allocations SET category_id = ? WHERE category_id = ?`).run(
-          target.id,
-          source.id
-        );
-        db.prepare(`UPDATE transaction_ledger SET category_id = ? WHERE category_id = ?`).run(
-          target.id,
-          source.id
-        );
-        db.prepare(`DELETE FROM categories WHERE id = ?`).run(source.id);
-      };
-
-      const renames: [string, string][] = [
-        ['Rent', 'Housing & Rent'],
-        ['Food', 'Food & Dining'],
-        ['Electricity', 'Bills & Utilities'],
-        ['Fuel', 'Fuel & Vehicle'],
-        ['Travel', 'Travel & Commute'],
-        ['Medical', 'Health & Medical'],
-        ['Family', 'Gifts & Donations'],
-        ['House Savings', 'Investments & Savings'],
-        ['Personal', 'Personal & Other'],
-      ];
-
-      for (const [oldName, newName] of renames) {
-        const cat = getCat(oldName);
-        if (cat) {
-          const targetExists = getCat(newName);
-          if (targetExists) {
-            mergeCategories(oldName, newName);
-          } else {
-            db.prepare(`UPDATE categories SET name = ? WHERE id = ?`).run(newName, cat.id);
-          }
-        }
-      }
-
-      mergeCategories('Internet', 'Bills & Utilities');
-      mergeCategories('Vehicle Maintenance', 'Fuel & Vehicle');
-      mergeCategories('Emergency Savings', 'Investments & Savings');
-      mergeCategories('Other', 'Personal & Other');
-
-      const insCat = db.prepare(
-        `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`
-      );
-      for (const name of DEFAULT_CATEGORIES) {
-        insCat.run(userId, name, now);
-      }
-    }
-
-    db.prepare(
-      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (0, 'categories_optimized_v2', 'true', ?)`
-    ).run(now);
-  })();
-}
-
-export function seedDefaultCategoriesForUser(db: Database.Database, userId: number): void {
-  const now = new Date().toISOString();
-  const seeded = db
-    .prepare(
-      `SELECT value FROM app_settings WHERE user_id = ? AND key = 'default_categories_seeded'`
-    )
-    .get(userId) as { value: string } | undefined;
+  const seeded = await db.get<{ value: string }>(
+    `SELECT value FROM app_settings WHERE user_id = ? AND key = 'default_categories_seeded'`,
+    userId
+  );
 
   if (!seeded) {
-    const insertCategory = db.prepare(
-      `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`
-    );
     for (const name of DEFAULT_CATEGORIES) {
-      insertCategory.run(userId, name, now);
+      await db.run(
+        `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
+        userId,
+        name,
+        now
+      );
     }
-    db.prepare(
-      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_categories_seeded', 'true', ?)`
-    ).run(userId, now);
+    await db.run(
+      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_categories_seeded', 'true', ?)`,
+      userId,
+      now
+    );
   }
 }
 
-export function claimLegacyRowsForFirstUser(db: Database.Database, userId: number): void {
+export async function claimLegacyRowsForFirstUser(db: AppDb, userId: number): Promise<void> {
   const legacyCount = (
-    db.prepare(`SELECT COUNT(*) as cnt FROM bank_accounts WHERE user_id IS NULL`).get() as {
-      cnt: number;
+    (await db.get<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM bank_accounts WHERE user_id IS NULL`)) || {
+      cnt: 0,
     }
   ).cnt;
   const legacyCatCount = (
-    db.prepare(`SELECT COUNT(*) as cnt FROM categories WHERE user_id IS NULL`).get() as {
-      cnt: number;
+    (await db.get<{ cnt: number }>(`SELECT COUNT(*) as cnt FROM categories WHERE user_id IS NULL`)) || {
+      cnt: 0,
     }
   ).cnt;
 
   if (legacyCount > 0 || legacyCatCount > 0) {
-    db.prepare(`UPDATE bank_accounts SET user_id = ? WHERE user_id IS NULL`).run(userId);
-    db.prepare(`UPDATE categories SET user_id = ? WHERE user_id IS NULL`).run(userId);
-    db.prepare(`UPDATE income_transactions SET user_id = ? WHERE user_id IS NULL`).run(userId);
-    db.prepare(`UPDATE expense_transactions SET user_id = ? WHERE user_id IS NULL`).run(userId);
-    db.prepare(`UPDATE transaction_ledger SET user_id = ? WHERE user_id IS NULL`).run(userId);
-    db.prepare(`UPDATE audit_logs SET user_id = ? WHERE user_id IS NULL`).run(userId);
-    db.prepare(`UPDATE OR IGNORE app_settings SET user_id = ? WHERE user_id = 0`).run(userId);
+    await db.run(`UPDATE bank_accounts SET user_id = ? WHERE user_id IS NULL`, userId);
+    await db.run(`UPDATE categories SET user_id = ? WHERE user_id IS NULL`, userId);
+    await db.run(`UPDATE income_transactions SET user_id = ? WHERE user_id IS NULL`, userId);
+    await db.run(`UPDATE expense_transactions SET user_id = ? WHERE user_id IS NULL`, userId);
+    await db.run(`UPDATE transaction_ledger SET user_id = ? WHERE user_id IS NULL`, userId);
+    await db.run(`UPDATE audit_logs SET user_id = ? WHERE user_id IS NULL`, userId);
+    await db.run(`UPDATE OR IGNORE app_settings SET user_id = ? WHERE user_id = 0`, userId);
   }
 }
 
-export function generateTxCode(
-  db: Database.Database,
+export async function generateTxCode(
+  db: AppDb,
   userId: number,
   prefix: 'INC' | 'EXP'
-): string {
+): Promise<string> {
   const table = prefix === 'INC' ? 'income_transactions' : 'expense_transactions';
-  const row = db
-    .prepare(`SELECT COUNT(*) as cnt FROM ${table} WHERE user_id = ?`)
-    .get(userId) as { cnt: number };
+  const row = (await db.get<{ cnt: number }>(
+    `SELECT COUNT(*) as cnt FROM ${table} WHERE user_id = ?`,
+    userId
+  )) || { cnt: 0 };
   let nextNum = row.cnt + 1;
   while (true) {
     const candidate = `${prefix}-${String(nextNum).padStart(4, '0')}`;
-    const existing = db
-      .prepare(`SELECT 1 FROM ${table} WHERE user_id = ? AND tx_code = ?`)
-      .get(userId, candidate);
+    const existing = await db.get(
+      `SELECT 1 FROM ${table} WHERE user_id = ? AND tx_code = ?`,
+      userId,
+      candidate
+    );
     if (!existing) {
       return candidate;
     }
@@ -472,11 +421,11 @@ export interface CategorySummaryRow {
   remaining_balance: number;
 }
 
-export function getCategorySummaries(
-  db: Database.Database,
+export async function getCategorySummaries(
+  db: AppDb,
   userId: number,
   periodMonth?: string
-): CategorySummaryRow[] {
+): Promise<CategorySummaryRow[]> {
   const hasPeriod = typeof periodMonth === 'string' && /^\d{4}-\d{2}$/.test(periodMonth);
 
   const query = hasPeriod
@@ -512,18 +461,7 @@ export function getCategorySummaries(
     `;
 
   const params = hasPeriod ? [userId, userId, periodMonth, userId] : [userId, userId];
-
-  const rows = db.prepare(query).all(...params) as Array<{
-    id: number;
-    name: string;
-    is_default: number;
-    notes: string;
-    monthly_budget: number;
-    created_at: string;
-    allocated_amount: number;
-    spent_amount: number;
-    spent_in_period: number;
-  }>;
+  const rows = await db.all<any>(query, ...params);
 
   return rows.map((r) => {
     const allocated = roundMoney(r.allocated_amount);
@@ -541,32 +479,31 @@ export function getCategorySummaries(
   });
 }
 
-export function getCategoryBalance(
-  db: Database.Database,
+export async function getCategoryBalance(
+  db: AppDb,
   userId: number,
   categoryId: number
-): {
+): Promise<{
   id: number;
   name: string;
   allocated: number;
   spent: number;
   remaining: number;
-} | null {
-  const row = db
-    .prepare(
-      `
-      SELECT
-        c.id,
-        c.name,
-        COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated,
-        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent
-      FROM categories c
-      WHERE c.id = ? AND c.user_id = ?
+} | null> {
+  const row = await db.get<{ id: number; name: string; allocated: number; spent: number }>(
     `
-    )
-    .get(userId, categoryId, userId) as
-    | { id: number; name: string; allocated: number; spent: number }
-    | undefined;
+    SELECT
+      c.id,
+      c.name,
+      COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated,
+      COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent
+    FROM categories c
+    WHERE c.id = ? AND c.user_id = ?
+  `,
+    userId,
+    categoryId,
+    userId
+  );
 
   if (!row) return null;
   const allocated = roundMoney(row.allocated);

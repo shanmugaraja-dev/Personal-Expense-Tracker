@@ -5,7 +5,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import Database from 'better-sqlite3';
+import type { AppDb } from './server/db.ts';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import { OAuth2Client } from 'google-auth-library';
@@ -94,18 +94,18 @@ function formatINR(amount: number): string {
   }).format(amount);
 }
 
-function createSessionForUser(db: Database.Database, userId: number): string {
+async function createSessionForUser(db: AppDb, userId: number): Promise<string> {
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(rawToken);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
-  db.prepare(
+  await db.prepare(
     `INSERT INTO user_sessions (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`
   ).run(userId, tokenHash, expiresAt, now.toISOString());
   return rawToken;
 }
 
-function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
@@ -122,7 +122,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   const tokenHash = hashToken(rawToken);
   const nowIso = new Date().toISOString();
 
-  const row = db
+  const row = (await db
     .prepare(
       `
       SELECT u.id, u.username, COALESCE(u.display_name, '') AS display_name, COALESCE(u.email, '') AS email, COALESCE(u.avatar_url, '') AS avatar_url, u.created_at, s.expires_at
@@ -131,11 +131,11 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
       WHERE s.token_hash = ?
     `
     )
-    .get(tokenHash) as (AuthUserRecord & { expires_at: string }) | undefined;
+    .get(tokenHash)) as (AuthUserRecord & { expires_at: string }) | undefined;
 
   if (!row || row.expires_at <= nowIso) {
     if (row) {
-      db.prepare(`DELETE FROM user_sessions WHERE token_hash = ?`).run(tokenHash);
+      await db.prepare(`DELETE FROM user_sessions WHERE token_hash = ?`).run(tokenHash);
     }
     res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;
@@ -195,8 +195,8 @@ interface ExpenseRow {
   updated_at: string;
 }
 
-function getUnifiedTransactions(
-  db: Database.Database,
+async function getUnifiedTransactions(
+  db: AppDb,
   userId: number,
   filters: {
     type?: string;
@@ -208,7 +208,7 @@ function getUnifiedTransactions(
     search?: string;
   }
 ) {
-  const incomes = db
+  const incomes = (await db
     .prepare(
       `
       SELECT
@@ -221,9 +221,9 @@ function getUnifiedTransactions(
       ORDER BY i.income_date DESC, i.id DESC
     `
     )
-    .all(userId) as Array<IncomeRow & { bank_name: string; bank_nickname: string }>;
+    .all(userId)) as Array<IncomeRow & { bank_name: string; bank_nickname: string }>;
 
-  const allocRows = db
+  const allocRows = (await db
     .prepare(
       `
       SELECT
@@ -238,7 +238,7 @@ function getUnifiedTransactions(
       ORDER BY ia.id ASC
     `
     )
-    .all(userId) as Array<{
+    .all(userId)) as Array<{
     income_id: number;
     category_id: number;
     amount: number;
@@ -259,7 +259,7 @@ function getUnifiedTransactions(
     allocMap.set(row.income_id, list);
   }
 
-  const expenses = db
+  const expenses = (await db
     .prepare(
       `
       SELECT
@@ -274,7 +274,7 @@ function getUnifiedTransactions(
       ORDER BY e.expense_date DESC, e.id DESC
     `
     )
-    .all(userId) as Array<
+    .all(userId)) as Array<
     ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }
   >;
 
@@ -392,19 +392,19 @@ function getUnifiedTransactions(
   });
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: '15mb' }));
+export const app = express();
+app.use(express.json({ limit: '15mb' }));
 
-  // Ensure DB initializes at startup
-  getDb();
+// Ensure DB initializes at startup
+const startupDb = getDb();
+initializeSchema(startupDb).catch((err) => console.error('Database schema initialization error:', err));
 
   // -------------------- Public Auth Endpoints --------------------
-  app.get('/api/auth/status', (_req: Request, res: Response) => {
+  app.get('/api/auth/status', async (_req: Request, res: Response) => {
     const db = getDb();
-    const row = db.prepare(`SELECT COUNT(*) as cnt FROM users`).get() as { cnt: number };
+    const row = (await db.prepare(`SELECT COUNT(*) as cnt FROM users`).get()) as { cnt: number };
     const legacyRows = (
-      db.prepare(`SELECT COUNT(*) as cnt FROM bank_accounts WHERE user_id IS NULL`).get() as {
+      (await db.prepare(`SELECT COUNT(*) as cnt FROM bank_accounts WHERE user_id IS NULL`).get()) as {
         cnt: number;
       }
     ).cnt;
@@ -414,7 +414,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/register', (req: Request, res: Response) => {
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
     try {
       const db = getDb();
       const rawUsername = typeof req.body.username === 'string' ? req.body.username.trim() : '';
@@ -435,21 +435,21 @@ async function startServer() {
         throw new HttpError(400, 'Password must be at least 6 characters long.');
       }
 
-      const existing = db
+      const existing = await db
         .prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`)
         .get(rawUsername);
       if (existing) {
         throw new HttpError(409, `Username "${rawUsername}" is already taken.`);
       }
 
-      const result = db.transaction(() => {
+      const result = await db.transaction(async () => {
         const userCountBefore = (
-          db.prepare(`SELECT COUNT(*) as cnt FROM users`).get() as { cnt: number }
+          (await db.prepare(`SELECT COUNT(*) as cnt FROM users`).get()) as { cnt: number }
         ).cnt;
 
         const now = new Date().toISOString();
         const passwordHash = hashPassword(password);
-        const ins = db
+        const ins = await db
           .prepare(
             `INSERT INTO users (username, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)`
           )
@@ -457,19 +457,19 @@ async function startServer() {
         const userId = Number(ins.lastInsertRowid);
 
         if (userCountBefore === 0) {
-          claimLegacyRowsForFirstUser(db, userId);
+          await claimLegacyRowsForFirstUser(db, userId);
         }
-        seedDefaultCategoriesForUser(db, userId);
+        await seedDefaultCategoriesForUser(db, userId);
 
-        const token = createSessionForUser(db, userId);
-        const user = db
+        const token = await createSessionForUser(db, userId);
+        const user = (await db
           .prepare(
             `SELECT id, username, COALESCE(display_name, '') AS display_name, created_at FROM users WHERE id = ?`
           )
-          .get(userId) as AuthUserRecord;
+          .get(userId)) as AuthUserRecord;
 
         return { token, user };
-      })();
+      });
 
       res.status(201).json(result);
     } catch (err) {
@@ -481,7 +481,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
     try {
       const db = getDb();
       const rawUsername = typeof req.body.username === 'string' ? req.body.username.trim() : '';
@@ -491,18 +491,18 @@ async function startServer() {
         throw new HttpError(400, 'Username and password are required.');
       }
 
-      const userRow = db
+      const userRow = (await db
         .prepare(
           `SELECT id, username, COALESCE(display_name, '') AS display_name, password_hash, created_at FROM users WHERE username = ? COLLATE NOCASE`
         )
-        .get(rawUsername) as (AuthUserRecord & { password_hash: string }) | undefined;
+        .get(rawUsername)) as (AuthUserRecord & { password_hash: string }) | undefined;
 
       if (!userRow || !verifyPassword(password, userRow.password_hash)) {
         throw new HttpError(401, 'Invalid username or password.');
       }
 
-      seedDefaultCategoriesForUser(db, userRow.id);
-      const token = createSessionForUser(db, userRow.id);
+      await seedDefaultCategoriesForUser(db, userRow.id);
+      const token = await createSessionForUser(db, userRow.id);
 
       res.json({
         token,
@@ -552,24 +552,24 @@ async function startServer() {
       const picture = payload.picture || '';
       const now = new Date().toISOString();
 
-      const result = db.transaction(() => {
+      const result = await db.transaction(async () => {
         // 1. Check if user already exists by google_id
-        let user = db
+        let user = (await db
           .prepare(
             `SELECT id, username, COALESCE(display_name, '') AS display_name, COALESCE(email, '') AS email, COALESCE(avatar_url, '') AS avatar_url, created_at FROM users WHERE google_id = ?`
           )
-          .get(googleId) as AuthUserRecord | undefined;
+          .get(googleId)) as AuthUserRecord | undefined;
 
         // 2. If not found by google_id, check if user exists by email to link account
         if (!user && email) {
-          user = db
+          user = (await db
             .prepare(
               `SELECT id, username, COALESCE(display_name, '') AS display_name, COALESCE(email, '') AS email, COALESCE(avatar_url, '') AS avatar_url, created_at FROM users WHERE email = ? COLLATE NOCASE`
             )
-            .get(email) as AuthUserRecord | undefined;
+            .get(email)) as AuthUserRecord | undefined;
 
           if (user) {
-            db.prepare(
+            await db.prepare(
               `UPDATE users SET google_id = ?, avatar_url = COALESCE(NULLIF(avatar_url, ''), ?) WHERE id = ?`
             ).run(googleId, picture, user.id);
             user.avatar_url = user.avatar_url || picture;
@@ -579,7 +579,7 @@ async function startServer() {
         // 3. If still no user, create a new user
         if (!user) {
           const userCountBefore = (
-            db.prepare(`SELECT COUNT(*) as cnt FROM users`).get() as { cnt: number }
+            (await db.prepare(`SELECT COUNT(*) as cnt FROM users`).get()) as { cnt: number }
           ).cnt;
 
           let baseUsername =
@@ -589,14 +589,14 @@ async function startServer() {
           let candidateUsername = baseUsername;
           let counter = 1;
           while (
-            db.prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`).get(candidateUsername)
+            await db.prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`).get(candidateUsername)
           ) {
             candidateUsername = `${baseUsername}${counter}`;
             counter++;
           }
 
           const dummyPasswordHash = hashPassword(crypto.randomBytes(32).toString('hex'));
-          const ins = db
+          const ins = await db
             .prepare(
               `INSERT INTO users (username, display_name, password_hash, google_id, email, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
             )
@@ -605,9 +605,9 @@ async function startServer() {
           const newUserId = Number(ins.lastInsertRowid);
 
           if (userCountBefore === 0) {
-            claimLegacyRowsForFirstUser(db, newUserId);
+            await claimLegacyRowsForFirstUser(db, newUserId);
           }
-          seedDefaultCategoriesForUser(db, newUserId);
+          await seedDefaultCategoriesForUser(db, newUserId);
 
           user = {
             id: newUserId,
@@ -619,15 +619,15 @@ async function startServer() {
           };
         } else {
           if (picture && !user.avatar_url) {
-            db.prepare(`UPDATE users SET avatar_url = ? WHERE id = ?`).run(picture, user.id);
+            await db.prepare(`UPDATE users SET avatar_url = ? WHERE id = ?`).run(picture, user.id);
             user.avatar_url = picture;
           }
-          seedDefaultCategoriesForUser(db, user.id);
+          await seedDefaultCategoriesForUser(db, user.id);
         }
 
-        const token = createSessionForUser(db, user.id);
+        const token = await createSessionForUser(db, user.id);
         return { token, user };
-      })();
+      });
 
       res.json(result);
     } catch (err: any) {
@@ -640,19 +640,19 @@ async function startServer() {
     }
   });
 
-  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     res.json({ user: req.user });
   });
 
-  app.post('/api/auth/logout', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/auth/logout', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     if (req.sessionTokenHash) {
-      db.prepare(`DELETE FROM user_sessions WHERE token_hash = ?`).run(req.sessionTokenHash);
+      await db.prepare(`DELETE FROM user_sessions WHERE token_hash = ?`).run(req.sessionTokenHash);
     }
     res.json({ success: true });
   });
 
-  app.post('/api/auth/change-password', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/auth/change-password', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -667,16 +667,16 @@ async function startServer() {
         throw new HttpError(400, 'New password must be at least 6 characters long.');
       }
 
-      const userRow = db
+      const userRow = (await db
         .prepare(`SELECT password_hash FROM users WHERE id = ?`)
-        .get(userId) as { password_hash: string } | undefined;
+        .get(userId)) as { password_hash: string } | undefined;
 
       if (!userRow || !verifyPassword(currentPassword, userRow.password_hash)) {
         throw new HttpError(401, 'Current password is incorrect.');
       }
 
       const nextHash = hashPassword(newPassword);
-      db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(nextHash, userId);
+      await db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(nextHash, userId);
 
       res.json({ success: true });
     } catch (err) {
@@ -690,15 +690,15 @@ async function startServer() {
 
   // -------------------- Authenticated Finance Endpoints --------------------
   // Bootstrap endpoint
-  app.get('/api/bootstrap', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/bootstrap', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
 
-    seedDefaultCategoriesForUser(db, userId);
+    await seedDefaultCategoriesForUser(db, userId);
 
-    const bankAccounts = db
+    const bankAccounts = (await db
       .prepare(`SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
-      .all(userId) as BankAccountRow[];
+      .all(userId)) as BankAccountRow[];
 
     const currentMonth = new Date().toISOString().slice(0, 7);
     const monthQuery = typeof req.query.month === 'string' ? req.query.month.trim() : '';
@@ -710,7 +710,7 @@ async function startServer() {
         : currentMonth;
 
     // Distinct available months across both income and expense
-    const monthRows = db
+    const monthRows = (await db
       .prepare(
         `
         SELECT DISTINCT month FROM (
@@ -720,14 +720,14 @@ async function startServer() {
         ) ORDER BY month DESC
       `
       )
-      .all(userId, userId) as Array<{ month: string }>;
+      .all(userId, userId)) as Array<{ month: string }>;
 
     const availableMonths = Array.from(
       new Set([currentMonth, ...monthRows.map((r) => r.month)])
     ).sort().reverse();
 
     // Lifetime Aggregates
-    const incomeAgg = db
+    const incomeAgg = (await db
       .prepare(
         `
         SELECT
@@ -737,9 +737,9 @@ async function startServer() {
         WHERE user_id = ?
       `
       )
-      .get(userId) as { totalIncome: number; totalUnallocated: number };
+      .get(userId)) as { totalIncome: number; totalUnallocated: number };
 
-    const allocAgg = db
+    const allocAgg = (await db
       .prepare(
         `
         SELECT COALESCE(SUM(ia.amount), 0) AS totalAllocated
@@ -748,13 +748,13 @@ async function startServer() {
         WHERE i.user_id = ?
       `
       )
-      .get(userId) as { totalAllocated: number };
+      .get(userId)) as { totalAllocated: number };
 
-    const expAgg = db
+    const expAgg = (await db
       .prepare(
         `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`
       )
-      .get(userId) as { totalExpenses: number };
+      .get(userId)) as { totalExpenses: number };
 
     // Period Filtered Aggregates
     let periodIncome = 0;
@@ -764,16 +764,16 @@ async function startServer() {
       periodIncome = incomeAgg.totalIncome;
       periodExpenses = expAgg.totalExpenses;
     } else {
-      const pInc = db
+      const pInc = (await db
         .prepare(
           `SELECT COALESCE(SUM(total_amount), 0) as s FROM income_transactions WHERE user_id = ? AND month = ?`
         )
-        .get(userId, selectedMonth) as { s: number };
-      const pExp = db
+        .get(userId, selectedMonth)) as { s: number };
+      const pExp = (await db
         .prepare(
           `SELECT COALESCE(SUM(amount), 0) as s FROM expense_transactions WHERE user_id = ? AND month = ?`
         )
-        .get(userId, selectedMonth) as { s: number };
+        .get(userId, selectedMonth)) as { s: number };
       periodIncome = pInc.s;
       periodExpenses = pExp.s;
     }
@@ -784,7 +784,7 @@ async function startServer() {
         ? Math.round(((periodIncome - periodExpenses) / periodIncome) * 100)
         : 0;
 
-    const categories = getCategorySummaries(
+    const categories = await getCategorySummaries(
       db,
       userId,
       selectedMonth === 'all' ? undefined : selectedMonth
@@ -794,10 +794,12 @@ async function startServer() {
       bankAccounts.reduce((acc, b) => acc + Number(b.current_balance || 0), 0)
     );
 
-    const recentTransactions = getUnifiedTransactions(
-      db,
-      userId,
-      selectedMonth === 'all' ? {} : { month: selectedMonth }
+    const recentTransactions = (
+      await getUnifiedTransactions(
+        db,
+        userId,
+        selectedMonth === 'all' ? {} : { month: selectedMonth }
+      )
     ).slice(0, 15);
 
     res.json({
@@ -829,7 +831,7 @@ async function startServer() {
   });
 
   // Bank Accounts
-  app.post('/api/banks', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/banks', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -843,8 +845,8 @@ async function startServer() {
       const today = now.slice(0, 10);
       const month = now.slice(0, 7);
 
-      const created = db.transaction(() => {
-        const result = db
+      const created = await db.transaction(async () => {
+        const result = await db
           .prepare(
             `INSERT INTO bank_accounts (user_id, bank_name, nickname, opening_balance, current_balance, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -853,7 +855,7 @@ async function startServer() {
 
         const bankId = Number(result.lastInsertRowid);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
            VALUES (?, 'BANK_OPENING', 'bank_accounts', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
         ).run(
@@ -868,14 +870,14 @@ async function startServer() {
           now
         );
 
-        db.prepare(
+        await db.prepare(
           `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'initial_setup_done', 'true', ?)`
         ).run(userId, now);
 
-        return db
+        return await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
           .get(bankId, userId);
-      })();
+      });
 
       res.status(201).json({ bank: created });
     } catch (err) {
@@ -887,7 +889,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/banks/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/banks/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -906,10 +908,10 @@ async function startServer() {
         ? parseNonNegativeAmount(req.body.opening_balance, 'Opening balance')
         : null;
 
-      const updated = db.transaction(() => {
-        const existing = db
+      const updated = await db.transaction(async () => {
+        const existing = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankId, userId) as BankAccountRow | undefined;
+          .get(bankId, userId)) as BankAccountRow | undefined;
         if (!existing) {
           throw new HttpError(404, 'Bank account not found.');
         }
@@ -925,15 +927,15 @@ async function startServer() {
         }
 
         const now = new Date().toISOString();
-        db.prepare(
+        await db.prepare(
           `UPDATE bank_accounts SET bank_name = ?, nickname = ?, opening_balance = ?, current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
         ).run(bankName, nickname, newOpening, newCurrent, now, bankId, userId);
 
-        const nextRow = db
+        const nextRow = await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
           .get(bankId, userId);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'BANK_ACCOUNT', ?, ?, 'EDIT', ?, ?, ?)`
         ).run(
@@ -946,7 +948,7 @@ async function startServer() {
         );
 
         return nextRow;
-      })();
+      });
 
       res.json({ bank: updated });
     } catch (err) {
@@ -958,7 +960,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/banks/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/banks/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -967,36 +969,36 @@ async function startServer() {
         throw new HttpError(400, 'Invalid bank account ID.');
       }
 
-      db.transaction(() => {
-        const existing = db
+      await db.transaction(async () => {
+        const existing = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankId, userId) as BankAccountRow | undefined;
+          .get(bankId, userId)) as BankAccountRow | undefined;
         if (!existing) {
           throw new HttpError(404, 'Bank account not found.');
         }
 
         const totalBanks = (
-          db
+          (await db
             .prepare(`SELECT COUNT(*) as cnt FROM bank_accounts WHERE user_id = ?`)
-            .get(userId) as { cnt: number }
+            .get(userId)) as { cnt: number }
         ).cnt;
         if (totalBanks <= 1) {
           throw new HttpError(400, 'At least one bank account must remain configured.');
         }
 
         const incCount = (
-          db
+          (await db
             .prepare(
               `SELECT COUNT(*) as cnt FROM income_transactions WHERE bank_account_id = ? AND user_id = ?`
             )
-            .get(bankId, userId) as { cnt: number }
+            .get(bankId, userId)) as { cnt: number }
         ).cnt;
         const expCount = (
-          db
+          (await db
             .prepare(
               `SELECT COUNT(*) as cnt FROM expense_transactions WHERE bank_account_id = ? AND user_id = ?`
             )
-            .get(bankId, userId) as { cnt: number }
+            .get(bankId, userId)) as { cnt: number }
         ).cnt;
 
         if (incCount > 0 || expCount > 0) {
@@ -1007,11 +1009,11 @@ async function startServer() {
         }
 
         const now = new Date().toISOString();
-        db.prepare(
+        await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'bank_accounts' AND ref_id = ? AND user_id = ?`
         ).run(bankId, userId);
-        db.prepare(`DELETE FROM bank_accounts WHERE id = ? AND user_id = ?`).run(bankId, userId);
-        db.prepare(
+        await db.prepare(`DELETE FROM bank_accounts WHERE id = ? AND user_id = ?`).run(bankId, userId);
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'BANK_ACCOUNT', ?, ?, 'DELETE', ?, NULL, ?)`
         ).run(
@@ -1021,7 +1023,7 @@ async function startServer() {
           JSON.stringify(existing),
           now
         );
-      })();
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -1034,16 +1036,16 @@ async function startServer() {
   });
 
   // Seed Cash in Hand account
-  app.post('/api/banks/seed-cash', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/banks/seed-cash', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
 
-      const existing = db
+      const existing = (await db
         .prepare(
           `SELECT * FROM bank_accounts WHERE user_id = ? AND (bank_name LIKE '%Cash%' OR nickname LIKE '%Cash%')`
         )
-        .get(userId) as BankAccountRow | undefined;
+        .get(userId)) as BankAccountRow | undefined;
 
       if (existing) {
         res.json({ bank: existing, existed: true });
@@ -1054,8 +1056,8 @@ async function startServer() {
       const today = now.slice(0, 10);
       const month = now.slice(0, 7);
 
-      const created = db.transaction(() => {
-        const result = db
+      const created = await db.transaction(async () => {
+        const result = await db
           .prepare(
             `INSERT INTO bank_accounts (user_id, bank_name, nickname, opening_balance, current_balance, created_at, updated_at)
              VALUES (?, 'Cash in Hand', 'Cash Wallet', 0, 0, ?, ?)`
@@ -1064,658 +1066,236 @@ async function startServer() {
 
         const bankId = Number(result.lastInsertRowid);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
            VALUES (?, 'BANK_OPENING', 'bank_accounts', ?, ?, ?, ?, ?, NULL, 0, 'CREDIT', 'Opening balance for Cash in Hand (Cash Wallet)', ?)`
         ).run(userId, bankId, `BNK-${String(bankId).padStart(4, '0')}`, today, month, bankId, now);
 
-        return db.prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`).get(bankId, userId);
-      })();
-
-      res.status(201).json({ bank: created, existed: false });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to create Cash Wallet.' });
-    }
-  });
-
-  // Account Transfers
-  app.get('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const rows = db
-        .prepare(
-          `
-          SELECT
-            t.*,
-            b1.bank_name AS from_bank_name,
-            b2.bank_name AS to_bank_name
-          FROM account_transfers t
-          JOIN bank_accounts b1 ON b1.id = t.from_bank_id
-          JOIN bank_accounts b2 ON b2.id = t.to_bank_id
-          WHERE t.user_id = ?
-          ORDER BY t.transfer_date DESC, t.id DESC
-        `
-        )
-        .all(userId);
-
-      res.json({ transfers: rows });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to fetch transfers.' });
-    }
-  });
-
-  app.post('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-
-      const fromBankId = Number(req.body.from_bank_id);
-      const toBankId = Number(req.body.to_bank_id);
-      const amount = parsePositiveAmount(req.body.amount, 'Transfer amount');
-      const transferDate = isValidDateStr(req.body.transfer_date)
-        ? req.body.transfer_date
-        : new Date().toISOString().slice(0, 10);
-      const month = transferDate.slice(0, 7);
-      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
-
-      if (!fromBankId || !toBankId) {
-        throw new HttpError(400, 'Source and destination bank accounts are required.');
-      }
-      if (fromBankId === toBankId) {
-        throw new HttpError(400, 'Cannot transfer money to the same account.');
-      }
-
-      const fromBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(fromBankId, userId) as BankAccountRow | undefined;
-      const toBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(toBankId, userId) as BankAccountRow | undefined;
-
-      if (!fromBank || !toBank) {
-        throw new HttpError(404, 'One or both selected bank accounts do not exist.');
-      }
-
-      if (fromBank.current_balance < amount) {
-        throw new HttpError(
-          400,
-          `Insufficient balance in ${fromBank.bank_name}. Available: ${formatINR(fromBank.current_balance)}, Required: ${formatINR(amount)}.`
-        );
-      }
-
-      const now = new Date().toISOString();
-
-      const created = db.transaction(() => {
-        const countRow = db
-          .prepare(`SELECT COUNT(*) as cnt FROM account_transfers WHERE user_id = ?`)
-          .get(userId) as { cnt: number };
-        const txCode = `TRF-${String(countRow.cnt + 1).padStart(4, '0')}`;
-
-        db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(roundMoney(fromBank.current_balance - amount), now, fromBankId, userId);
-
-        db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(roundMoney(toBank.current_balance + amount), now, toBankId, userId);
-
-        const insResult = db
-          .prepare(
-            `INSERT INTO account_transfers (user_id, from_bank_id, to_bank_id, amount, transfer_date, month, tx_code, notes, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(userId, fromBankId, toBankId, amount, transferDate, month, txCode, notes, now);
-
-        const transferId = Number(insResult.lastInsertRowid);
-
-        db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'DEBIT', ?, ?)`
-        ).run(
-          userId,
-          transferId,
-          txCode,
-          transferDate,
-          month,
-          fromBankId,
-          amount,
-          `Transfer out to ${toBank.bank_name}${toBank.nickname ? ` (${toBank.nickname})` : ''}`,
-          now
-        );
-
-        db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
-        ).run(
-          userId,
-          transferId,
-          txCode,
-          transferDate,
-          month,
-          toBankId,
-          amount,
-          `Transfer in from ${fromBank.bank_name}${fromBank.nickname ? ` (${fromBank.nickname})` : ''}`,
-          now
-        );
-
-        return {
-          id: transferId,
-          from_bank_id: fromBankId,
-          from_bank_name: fromBank.bank_name,
-          to_bank_id: toBankId,
-          to_bank_name: toBank.bank_name,
-          amount,
-          transfer_date: transferDate,
-          month,
-          tx_code: txCode,
-          notes,
-          created_at: now,
-        };
-      })();
-
-      res.status(201).json({ transfer: created });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to execute transfer.' });
-      }
-    }
-  });
-
-  app.delete('/api/transfers/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const transferId = Number(req.params.id);
-
-      const transfer = db
-        .prepare(`SELECT * FROM account_transfers WHERE id = ? AND user_id = ?`)
-        .get(transferId, userId) as any;
-
-      if (!transfer) {
-        throw new HttpError(404, 'Transfer record not found.');
-      }
-
-      const fromBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(transfer.from_bank_id, userId) as BankAccountRow | undefined;
-      const toBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(transfer.to_bank_id, userId) as BankAccountRow | undefined;
-
-      if (!fromBank || !toBank) {
-        throw new HttpError(404, 'One or both bank accounts involved no longer exist.');
-      }
-
-      if (toBank.current_balance < transfer.amount) {
-        throw new HttpError(
-          400,
-          `Cannot reverse transfer. ${toBank.bank_name} current balance (${formatINR(toBank.current_balance)}) is less than transfer amount (${formatINR(transfer.amount)}).`
-        );
-      }
-
-      const now = new Date().toISOString();
-
-      db.transaction(() => {
-        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
-          roundMoney(fromBank.current_balance + transfer.amount),
-          now,
-          fromBank.id
-        );
-        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
-          roundMoney(toBank.current_balance - transfer.amount),
-          now,
-          toBank.id
-        );
-
-        db.prepare(
-          `DELETE FROM transaction_ledger WHERE ref_table = 'account_transfers' AND ref_id = ? AND user_id = ?`
-        ).run(transferId, userId);
-        db.prepare(`DELETE FROM account_transfers WHERE id = ? AND user_id = ?`).run(transferId, userId);
-      })();
-
-      res.json({ success: true });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to reverse transfer.' });
-      }
-    }
-  });
-
-  // Seed Cash in Hand account
-  app.post('/api/banks/seed-cash', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-
-      const existing = db
-        .prepare(
-          `SELECT * FROM bank_accounts WHERE user_id = ? AND (bank_name LIKE '%Cash%' OR nickname LIKE '%Cash%')`
-        )
-        .get(userId) as BankAccountRow | undefined;
-
-      if (existing) {
-        res.json({ bank: existing, existed: true });
-        return;
-      }
-
-      const now = new Date().toISOString();
-      const today = now.slice(0, 10);
-      const month = now.slice(0, 7);
-
-      const created = db.transaction(() => {
-        const result = db
-          .prepare(
-            `INSERT INTO bank_accounts (user_id, bank_name, nickname, opening_balance, current_balance, created_at, updated_at)
-             VALUES (?, 'Cash in Hand', 'Cash Wallet', 0, 0, ?, ?)`
-          )
-          .run(userId, now, now);
-
-        const bankId = Number(result.lastInsertRowid);
-
-        db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'BANK_OPENING', 'bank_accounts', ?, ?, ?, ?, ?, NULL, 0, 'CREDIT', 'Opening balance for Cash in Hand (Cash Wallet)', ?)`
-        ).run(userId, bankId, `BNK-${String(bankId).padStart(4, '0')}`, today, month, bankId, now);
-
-        return db.prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`).get(bankId, userId);
-      })();
-
-      res.status(201).json({ bank: created, existed: false });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to create Cash Wallet.' });
-    }
-  });
-
-  // Account Transfers
-  app.get('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const rows = db
-        .prepare(
-          `
-          SELECT
-            t.*,
-            b1.bank_name AS from_bank_name,
-            b2.bank_name AS to_bank_name
-          FROM account_transfers t
-          JOIN bank_accounts b1 ON b1.id = t.from_bank_id
-          JOIN bank_accounts b2 ON b2.id = t.to_bank_id
-          WHERE t.user_id = ?
-          ORDER BY t.transfer_date DESC, t.id DESC
-        `
-        )
-        .all(userId);
-
-      res.json({ transfers: rows });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to fetch transfers.' });
-    }
-  });
-
-  app.post('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-
-      const fromBankId = Number(req.body.from_bank_id);
-      const toBankId = Number(req.body.to_bank_id);
-      const amount = parsePositiveAmount(req.body.amount, 'Transfer amount');
-      const transferDate = isValidDateStr(req.body.transfer_date)
-        ? req.body.transfer_date
-        : new Date().toISOString().slice(0, 10);
-      const month = transferDate.slice(0, 7);
-      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
-
-      if (!fromBankId || !toBankId) {
-        throw new HttpError(400, 'Source and destination bank accounts are required.');
-      }
-      if (fromBankId === toBankId) {
-        throw new HttpError(400, 'Cannot transfer money to the same account.');
-      }
-
-      const fromBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(fromBankId, userId) as BankAccountRow | undefined;
-      const toBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(toBankId, userId) as BankAccountRow | undefined;
-
-      if (!fromBank || !toBank) {
-        throw new HttpError(404, 'One or both selected bank accounts do not exist.');
-      }
-
-      if (fromBank.current_balance < amount) {
-        throw new HttpError(
-          400,
-          `Insufficient balance in ${fromBank.bank_name}. Available: ${formatINR(fromBank.current_balance)}, Required: ${formatINR(amount)}.`
-        );
-      }
-
-      const now = new Date().toISOString();
-
-      const created = db.transaction(() => {
-        const countRow = db
-          .prepare(`SELECT COUNT(*) as cnt FROM account_transfers WHERE user_id = ?`)
-          .get(userId) as { cnt: number };
-        const txCode = `TRF-${String(countRow.cnt + 1).padStart(4, '0')}`;
-
-        db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(roundMoney(fromBank.current_balance - amount), now, fromBankId, userId);
-
-        db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(roundMoney(toBank.current_balance + amount), now, toBankId, userId);
-
-        const insResult = db
-          .prepare(
-            `INSERT INTO account_transfers (user_id, from_bank_id, to_bank_id, amount, transfer_date, month, tx_code, notes, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .run(userId, fromBankId, toBankId, amount, transferDate, month, txCode, notes, now);
-
-        const transferId = Number(insResult.lastInsertRowid);
-
-        db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'DEBIT', ?, ?)`
-        ).run(
-          userId,
-          transferId,
-          txCode,
-          transferDate,
-          month,
-          fromBankId,
-          amount,
-          `Transfer out to ${toBank.bank_name}${toBank.nickname ? ` (${toBank.nickname})` : ''}`,
-          now
-        );
-
-        db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
-        ).run(
-          userId,
-          transferId,
-          txCode,
-          transferDate,
-          month,
-          toBankId,
-          amount,
-          `Transfer in from ${fromBank.bank_name}${fromBank.nickname ? ` (${fromBank.nickname})` : ''}`,
-          now
-        );
-
-        return {
-          id: transferId,
-          from_bank_id: fromBankId,
-          from_bank_name: fromBank.bank_name,
-          to_bank_id: toBankId,
-          to_bank_name: toBank.bank_name,
-          amount,
-          transfer_date: transferDate,
-          month,
-          tx_code: txCode,
-          notes,
-          created_at: now,
-        };
-      })();
-
-      res.status(201).json({ transfer: created });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to execute transfer.' });
-      }
-    }
-  });
-
-  app.delete('/api/transfers/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const transferId = Number(req.params.id);
-
-      const transfer = db
-        .prepare(`SELECT * FROM account_transfers WHERE id = ? AND user_id = ?`)
-        .get(transferId, userId) as any;
-
-      if (!transfer) {
-        throw new HttpError(404, 'Transfer record not found.');
-      }
-
-      const fromBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(transfer.from_bank_id, userId) as BankAccountRow | undefined;
-      const toBank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(transfer.to_bank_id, userId) as BankAccountRow | undefined;
-
-      if (!fromBank || !toBank) {
-        throw new HttpError(404, 'One or both bank accounts involved no longer exist.');
-      }
-
-      if (toBank.current_balance < transfer.amount) {
-        throw new HttpError(
-          400,
-          `Cannot reverse transfer. ${toBank.bank_name} current balance (${formatINR(toBank.current_balance)}) is less than transfer amount (${formatINR(transfer.amount)}).`
-        );
-      }
-
-      const now = new Date().toISOString();
-
-      db.transaction(() => {
-        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
-          roundMoney(fromBank.current_balance + transfer.amount),
-          now,
-          fromBank.id
-        );
-        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
-          roundMoney(toBank.current_balance - transfer.amount),
-          now,
-          toBank.id
-        );
-
-        db.prepare(
-          `DELETE FROM transaction_ledger WHERE ref_table = 'account_transfers' AND ref_id = ? AND user_id = ?`
-        ).run(transferId, userId);
-        db.prepare(`DELETE FROM account_transfers WHERE id = ? AND user_id = ?`).run(transferId, userId);
-      })();
-
-      res.json({ success: true });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to reverse transfer.' });
-      }
-    }
-  });
-
-  // Recurring Bills & Subscriptions
-  app.get('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const currentMonth = new Date().toISOString().slice(0, 7);
-
-      const rows = db
-        .prepare(
-          `
-          SELECT
-            r.*,
-            c.name AS category_name,
-            b.bank_name
-          FROM recurring_bills r
-          JOIN categories c ON c.id = r.category_id
-          JOIN bank_accounts b ON b.id = r.bank_account_id
-          WHERE r.user_id = ?
-          ORDER BY r.due_day ASC, r.id ASC
-        `
-        )
-        .all(userId) as any[];
-
-      const formatted = rows.map((r) => ({
-        ...r,
-        amount: roundMoney(r.amount),
-        is_paid_this_month: r.last_paid_month === currentMonth,
-      }));
-
-      res.json({ bills: formatted });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to fetch recurring bills.' });
-    }
-  });
-
-  app.post('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
-      const amount = parsePositiveAmount(req.body.amount, 'Bill amount');
-      const categoryId = Number(req.body.category_id);
-      const bankAccountId = Number(req.body.bank_account_id);
-      const dueDay = Math.min(31, Math.max(1, Number(req.body.due_day) || 1));
-      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
-
-      if (!title) {
-        throw new HttpError(400, 'Title is required for recurring bill.');
-      }
-      if (!categoryId || !bankAccountId) {
-        throw new HttpError(400, 'Category and Bank Account are required.');
-      }
-
-      const now = new Date().toISOString();
-      const result = db
-        .prepare(
-          `INSERT INTO recurring_bills (user_id, title, amount, category_id, bank_account_id, due_day, notes, is_active, last_paid_month, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?)`
-        )
-        .run(userId, title, amount, categoryId, bankAccountId, dueDay, notes, now);
-
-      res.status(201).json({ id: Number(result.lastInsertRowid) });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to create recurring bill.' });
-      }
-    }
-  });
-
-  app.delete('/api/recurring-bills/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const id = Number(req.params.id);
-      db.prepare(`DELETE FROM recurring_bills WHERE id = ? AND user_id = ?`).run(id, userId);
-      res.json({ success: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to delete recurring bill.' });
-    }
-  });
-
-  app.post('/api/recurring-bills/:id/pay', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const id = Number(req.params.id);
-
-      const bill = db
-        .prepare(`SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?`)
-        .get(id, userId) as any;
-
-      if (!bill) {
-        throw new HttpError(404, 'Recurring bill not found.');
-      }
-
-      const now = new Date().toISOString();
-      const today = now.slice(0, 10);
-      const currentMonth = today.slice(0, 7);
-
-      const bank = db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(bill.bank_account_id, userId) as BankAccountRow | undefined;
-
-      if (!bank) {
-        throw new HttpError(404, 'Bank account associated with this bill no longer exists.');
-      }
-
-      db.transaction(() => {
-        const txCode = generateTxCode(db, userId, 'EXP');
-
-        const expResult = db
-          .prepare(
-            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, 'Recurring Bill', ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            userId,
-            txCode,
-            today,
-            currentMonth,
-            bill.category_id,
-            bill.amount,
-            bill.bank_account_id,
-            bill.title,
-            bill.notes ? `${bill.notes} (Auto-paid recurring)` : 'Auto-paid recurring bill',
-            now,
-            now
-          );
-
-        const expId = Number(expResult.lastInsertRowid);
-
-        db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(roundMoney(bank.current_balance - bill.amount), now, bank.id, userId);
-
-        db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
-        ).run(
-          userId,
-          expId,
-          txCode,
-          today,
-          currentMonth,
-          bank.id,
-          bill.category_id,
-          bill.amount,
-          `Recurring bill: ${bill.title}`,
-          now
-        );
-
-        db.prepare(`UPDATE recurring_bills SET last_paid_month = ? WHERE id = ?`).run(currentMonth, id);
-      })();
-
-      res.json({
-        success: true,
-        message: `Recorded expense of ${formatINR(bill.amount)} for "${bill.title}".`,
+        return await db.prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`).get(bankId, userId);
       });
+
+      res.status(201).json({ bank: created, existed: false });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to create Cash Wallet.' });
+    }
+  });
+
+  // Account Transfers
+  app.get('/api/transfers', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const rows = await db
+        .prepare(
+          `
+          SELECT
+            t.*,
+            b1.bank_name AS from_bank_name,
+            b2.bank_name AS to_bank_name
+          FROM account_transfers t
+          JOIN bank_accounts b1 ON b1.id = t.from_bank_id
+          JOIN bank_accounts b2 ON b2.id = t.to_bank_id
+          WHERE t.user_id = ?
+          ORDER BY t.transfer_date DESC, t.id DESC
+        `
+        )
+        .all(userId);
+
+      res.json({ transfers: rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to fetch transfers.' });
+    }
+  });
+
+  app.post('/api/transfers', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+
+      const fromBankId = Number(req.body.from_bank_id);
+      const toBankId = Number(req.body.to_bank_id);
+      const amount = parsePositiveAmount(req.body.amount, 'Transfer amount');
+      const transferDate = isValidDateStr(req.body.transfer_date)
+        ? req.body.transfer_date
+        : new Date().toISOString().slice(0, 10);
+      const month = transferDate.slice(0, 7);
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!fromBankId || !toBankId) {
+        throw new HttpError(400, 'Source and destination bank accounts are required.');
+      }
+      if (fromBankId === toBankId) {
+        throw new HttpError(400, 'Cannot transfer money to the same account.');
+      }
+
+      const fromBank = (await db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(fromBankId, userId)) as BankAccountRow | undefined;
+      const toBank = (await db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(toBankId, userId)) as BankAccountRow | undefined;
+
+      if (!fromBank || !toBank) {
+        throw new HttpError(404, 'One or both selected bank accounts do not exist.');
+      }
+
+      if (fromBank.current_balance < amount) {
+        throw new HttpError(
+          400,
+          `Insufficient balance in ${fromBank.bank_name}. Available: ${formatINR(fromBank.current_balance)}, Required: ${formatINR(amount)}.`
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      const created = await db.transaction(async () => {
+        const countRow = (await db
+          .prepare(`SELECT COUNT(*) as cnt FROM account_transfers WHERE user_id = ?`)
+          .get(userId)) as { cnt: number };
+        const txCode = `TRF-${String(countRow.cnt + 1).padStart(4, '0')}`;
+
+        await db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(fromBank.current_balance - amount), now, fromBankId, userId);
+
+        await db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(toBank.current_balance + amount), now, toBankId, userId);
+
+        const insResult = await db
+          .prepare(
+            `INSERT INTO account_transfers (user_id, from_bank_id, to_bank_id, amount, transfer_date, month, tx_code, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(userId, fromBankId, toBankId, amount, transferDate, month, txCode, notes, now);
+
+        const transferId = Number(insResult.lastInsertRowid);
+
+        await db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'DEBIT', ?, ?)`
+        ).run(
+          userId,
+          transferId,
+          txCode,
+          transferDate,
+          month,
+          fromBankId,
+          amount,
+          `Transfer out to ${toBank.bank_name}${toBank.nickname ? ` (${toBank.nickname})` : ''}`,
+          now
+        );
+
+        await db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
+        ).run(
+          userId,
+          transferId,
+          txCode,
+          transferDate,
+          month,
+          toBankId,
+          amount,
+          `Transfer in from ${fromBank.bank_name}${fromBank.nickname ? ` (${fromBank.nickname})` : ''}`,
+          now
+        );
+
+        return {
+          id: transferId,
+          from_bank_id: fromBankId,
+          from_bank_name: fromBank.bank_name,
+          to_bank_id: toBankId,
+          to_bank_name: toBank.bank_name,
+          amount,
+          transfer_date: transferDate,
+          month,
+          tx_code: txCode,
+          notes,
+          created_at: now,
+        };
+      });
+
+      res.status(201).json({ transfer: created });
     } catch (err: any) {
       if (err instanceof HttpError) {
         res.status(err.status).json({ error: err.message });
       } else {
-        res.status(500).json({ error: err?.message || 'Failed to pay recurring bill.' });
+        res.status(500).json({ error: err?.message || 'Failed to execute transfer.' });
+      }
+    }
+  });
+
+  app.delete('/api/transfers/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const transferId = Number(req.params.id);
+
+      const transfer = (await db
+        .prepare(`SELECT * FROM account_transfers WHERE id = ? AND user_id = ?`)
+        .get(transferId, userId)) as any;
+
+      if (!transfer) {
+        throw new HttpError(404, 'Transfer record not found.');
+      }
+
+      const fromBank = (await db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(transfer.from_bank_id, userId)) as BankAccountRow | undefined;
+      const toBank = (await db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(transfer.to_bank_id, userId)) as BankAccountRow | undefined;
+
+      if (!fromBank || !toBank) {
+        throw new HttpError(404, 'One or both bank accounts involved no longer exist.');
+      }
+
+      if (toBank.current_balance < transfer.amount) {
+        throw new HttpError(
+          400,
+          `Cannot reverse transfer. ${toBank.bank_name} current balance (${formatINR(toBank.current_balance)}) is less than transfer amount (${formatINR(transfer.amount)}).`
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      await db.transaction(async () => {
+        await db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
+          roundMoney(fromBank.current_balance + transfer.amount),
+          now,
+          fromBank.id
+        );
+        await db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
+          roundMoney(toBank.current_balance - transfer.amount),
+          now,
+          toBank.id
+        );
+
+        await db.prepare(
+          `DELETE FROM transaction_ledger WHERE ref_table = 'account_transfers' AND ref_id = ? AND user_id = ?`
+        ).run(transferId, userId);
+        await db.prepare(`DELETE FROM account_transfers WHERE id = ? AND user_id = ?`).run(transferId, userId);
+      });
+
+      res.json({ success: true });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to reverse transfer.' });
       }
     }
   });
 
   // Recurring Bills & Subscriptions
-  app.get('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/recurring-bills', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
       const currentMonth = new Date().toISOString().slice(0, 7);
 
-      const rows = db
+      const rows = (await db
         .prepare(
           `
           SELECT
@@ -1729,7 +1309,7 @@ async function startServer() {
           ORDER BY r.due_day ASC, r.id ASC
         `
         )
-        .all(userId) as any[];
+        .all(userId)) as any[];
 
       const formatted = rows.map((r) => ({
         ...r,
@@ -1743,7 +1323,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/recurring-bills', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -1762,7 +1342,7 @@ async function startServer() {
       }
 
       const now = new Date().toISOString();
-      const result = db
+      const result = await db
         .prepare(
           `INSERT INTO recurring_bills (user_id, title, amount, category_id, bank_account_id, due_day, notes, is_active, last_paid_month, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?)`
@@ -1779,27 +1359,27 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/recurring-bills/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/recurring-bills/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
       const id = Number(req.params.id);
-      db.prepare(`DELETE FROM recurring_bills WHERE id = ? AND user_id = ?`).run(id, userId);
+      await db.prepare(`DELETE FROM recurring_bills WHERE id = ? AND user_id = ?`).run(id, userId);
       res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Failed to delete recurring bill.' });
     }
   });
 
-  app.post('/api/recurring-bills/:id/pay', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/recurring-bills/:id/pay', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
       const id = Number(req.params.id);
 
-      const bill = db
+      const bill = (await db
         .prepare(`SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?`)
-        .get(id, userId) as any;
+        .get(id, userId)) as any;
 
       if (!bill) {
         throw new HttpError(404, 'Recurring bill not found.');
@@ -1809,18 +1389,18 @@ async function startServer() {
       const today = now.slice(0, 10);
       const currentMonth = today.slice(0, 7);
 
-      const bank = db
+      const bank = (await db
         .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(bill.bank_account_id, userId) as BankAccountRow | undefined;
+        .get(bill.bank_account_id, userId)) as BankAccountRow | undefined;
 
       if (!bank) {
         throw new HttpError(404, 'Bank account associated with this bill no longer exists.');
       }
 
-      db.transaction(() => {
-        const txCode = generateTxCode(db, userId, 'EXP');
+      await db.transaction(async () => {
+        const txCode = await generateTxCode(db, userId, 'EXP');
 
-        const expResult = db
+        const expResult = await db
           .prepare(
             `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, 'Recurring Bill', ?, ?, ?, ?, ?, ?)`
@@ -1841,11 +1421,11 @@ async function startServer() {
 
         const expId = Number(expResult.lastInsertRowid);
 
-        db.prepare(
+        await db.prepare(
           `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
         ).run(roundMoney(bank.current_balance - bill.amount), now, bank.id, userId);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
            VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
         ).run(
@@ -1861,8 +1441,8 @@ async function startServer() {
           now
         );
 
-        db.prepare(`UPDATE recurring_bills SET last_paid_month = ? WHERE id = ?`).run(currentMonth, id);
-      })();
+        await db.prepare(`UPDATE recurring_bills SET last_paid_month = ? WHERE id = ?`).run(currentMonth, id);
+      });
 
       res.json({
         success: true,
@@ -1878,12 +1458,12 @@ async function startServer() {
   });
 
   // Categories
-  app.get('/api/categories', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/categories', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
-    res.json({ categories: getCategorySummaries(db, req.user!.id) });
+    res.json({ categories: await getCategorySummaries(db, req.user!.id) });
   });
 
-  app.get('/api/categories/:id/history', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/categories/:id/history', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
     const categoryId = Number(req.params.id);
@@ -1892,13 +1472,13 @@ async function startServer() {
       return;
     }
 
-    const summary = getCategoryBalance(db, userId, categoryId);
+    const summary = await getCategoryBalance(db, userId, categoryId);
     if (!summary) {
       res.status(404).json({ error: 'Category not found.' });
       return;
     }
 
-    const allocations = db
+    const allocations = await db
       .prepare(
         `
         SELECT ia.id, ia.amount, i.id AS income_id, i.tx_code, i.income_date, i.month, i.source, b.bank_name
@@ -1911,7 +1491,7 @@ async function startServer() {
       )
       .all(categoryId, userId);
 
-    const expenses = db
+    const expenses = await db
       .prepare(
         `
         SELECT e.*, b.bank_name
@@ -1926,7 +1506,7 @@ async function startServer() {
     res.json({ category: summary, allocations, expenses });
   });
 
-  app.post('/api/categories', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/categories', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -1936,7 +1516,7 @@ async function startServer() {
         throw new HttpError(400, 'Category name is required.');
       }
 
-      const duplicate = db
+      const duplicate = await db
         .prepare(`SELECT id FROM categories WHERE user_id = ? AND LOWER(name) = LOWER(?)`)
         .get(userId, name);
       if (duplicate) {
@@ -1944,13 +1524,13 @@ async function startServer() {
       }
 
       const now = new Date().toISOString();
-      const result = db
+      const result = await db
         .prepare(
           `INSERT INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 0, ?, ?)`
         )
         .run(userId, name, notes, now);
 
-      const created = getCategoryBalance(db, userId, Number(result.lastInsertRowid));
+      const created = await getCategoryBalance(db, userId, Number(result.lastInsertRowid));
       res.status(201).json({ category: created });
     } catch (err) {
       if (err instanceof HttpError) {
@@ -1961,7 +1541,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/categories/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/categories/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -1975,16 +1555,16 @@ async function startServer() {
         throw new HttpError(400, 'Category name is required.');
       }
 
-      const existing = db
+      const existing = (await db
         .prepare(`SELECT * FROM categories WHERE id = ? AND user_id = ?`)
-        .get(categoryId, userId) as
+        .get(categoryId, userId)) as
         | { id: number; user_id: number; name: string; is_default: number; notes: string; created_at: string }
         | undefined;
       if (!existing) {
         throw new HttpError(404, 'Category not found.');
       }
 
-      const duplicate = db
+      const duplicate = await db
         .prepare(`SELECT id FROM categories WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id != ?`)
         .get(userId, name, categoryId);
       if (duplicate) {
@@ -1992,17 +1572,17 @@ async function startServer() {
       }
 
       const now = new Date().toISOString();
-      db.transaction(() => {
-        db.prepare(`UPDATE categories SET name = ?, notes = ? WHERE id = ? AND user_id = ?`).run(
+      await db.transaction(async () => {
+        await db.prepare(`UPDATE categories SET name = ?, notes = ? WHERE id = ? AND user_id = ?`).run(
           name,
           notes,
           categoryId,
           userId
         );
-        const updated = db
+        const updated = await db
           .prepare(`SELECT * FROM categories WHERE id = ? AND user_id = ?`)
           .get(categoryId, userId);
-        db.prepare(
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'CATEGORY', ?, ?, 'EDIT', ?, ?, ?)`
         ).run(
@@ -2013,9 +1593,9 @@ async function startServer() {
           JSON.stringify(updated),
           now
         );
-      })();
+      });
 
-      res.json({ category: getCategoryBalance(db, userId, categoryId) });
+      res.json({ category: await getCategoryBalance(db, userId, categoryId) });
     } catch (err) {
       if (err instanceof HttpError) {
         res.status(err.status).json({ error: err.message });
@@ -2026,7 +1606,7 @@ async function startServer() {
   });
 
   // Set Monthly Target Budget for a category
-  app.put('/api/categories/:id/budget', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/categories/:id/budget', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2035,13 +1615,13 @@ async function startServer() {
         throw new HttpError(400, 'Invalid category ID.');
       }
       const budget = parseNonNegativeAmount(req.body.monthly_budget, 'Monthly budget');
-      const cat = db
+      const cat = await db
         .prepare(`SELECT * FROM categories WHERE id = ? AND user_id = ?`)
         .get(categoryId, userId);
       if (!cat) {
         throw new HttpError(404, 'Category not found.');
       }
-      db.prepare(`UPDATE categories SET monthly_budget = ? WHERE id = ? AND user_id = ?`).run(
+      await db.prepare(`UPDATE categories SET monthly_budget = ? WHERE id = ? AND user_id = ?`).run(
         budget,
         categoryId,
         userId
@@ -2056,7 +1636,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/categories/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/categories/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2065,8 +1645,8 @@ async function startServer() {
         throw new HttpError(400, 'Invalid category ID.');
       }
 
-      db.transaction(() => {
-        const existing = db
+      await db.transaction(async () => {
+        const existing = await db
           .prepare(`SELECT * FROM categories WHERE id = ? AND user_id = ?`)
           .get(categoryId, userId);
         if (!existing) {
@@ -2074,18 +1654,18 @@ async function startServer() {
         }
 
         const allocCount = (
-          db
+          (await db
             .prepare(
               `SELECT COUNT(*) as cnt FROM income_allocations ia JOIN income_transactions i ON i.id = ia.income_id WHERE ia.category_id = ? AND i.user_id = ?`
             )
-            .get(categoryId, userId) as { cnt: number }
+            .get(categoryId, userId)) as { cnt: number }
         ).cnt;
         const expCount = (
-          db
+          (await db
             .prepare(
               `SELECT COUNT(*) as cnt FROM expense_transactions WHERE category_id = ? AND user_id = ?`
             )
-            .get(categoryId, userId) as { cnt: number }
+            .get(categoryId, userId)) as { cnt: number }
         ).cnt;
 
         if (allocCount > 0 || expCount > 0) {
@@ -2096,8 +1676,8 @@ async function startServer() {
         }
 
         const now = new Date().toISOString();
-        db.prepare(`DELETE FROM categories WHERE id = ? AND user_id = ?`).run(categoryId, userId);
-        db.prepare(
+        await db.prepare(`DELETE FROM categories WHERE id = ? AND user_id = ?`).run(categoryId, userId);
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'CATEGORY', ?, ?, 'DELETE', ?, NULL, ?)`
         ).run(
@@ -2107,7 +1687,7 @@ async function startServer() {
           JSON.stringify(existing),
           now
         );
-      })();
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -2120,7 +1700,7 @@ async function startServer() {
   });
 
   // Add Money (Income + Allocations)
-  app.post('/api/income', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/income', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2170,16 +1750,16 @@ async function startServer() {
 
       const unallocatedAmount = roundMoney(totalAmount - allocatedTotal);
 
-      const created = db.transaction(() => {
-        const bank = db
+      const created = await db.transaction(async () => {
+        const bank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankAccountId, userId) as BankAccountRow | undefined;
+          .get(bankAccountId, userId)) as BankAccountRow | undefined;
         if (!bank) {
           throw new HttpError(404, 'Selected bank account does not exist.');
         }
 
         for (const catId of allocByCategory.keys()) {
-          const cat = db
+          const cat = await db
             .prepare(`SELECT id FROM categories WHERE id = ? AND user_id = ?`)
             .get(catId, userId);
           if (!cat) {
@@ -2188,9 +1768,9 @@ async function startServer() {
         }
 
         const now = new Date().toISOString();
-        const txCode = generateTxCode(db, userId, 'INC');
+        const txCode = await generateTxCode(db, userId, 'INC');
 
-        const incRes = db
+        const incRes = await db
           .prepare(
             `INSERT INTO income_transactions (user_id, tx_code, income_date, month, source, total_amount, unallocated_amount, bank_account_id, notes, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2219,7 +1799,7 @@ async function startServer() {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         );
 
-        insertLedger.run(
+        await insertLedger.run(
           userId,
           'INCOME',
           'income_transactions',
@@ -2236,13 +1816,13 @@ async function startServer() {
         );
 
         for (const [catId, amt] of allocByCategory.entries()) {
-          insertAlloc.run(incomeId, catId, amt, now);
-          const catRow = db
+          await insertAlloc.run(incomeId, catId, amt, now);
+          const catRow = (await db
             .prepare(`SELECT name FROM categories WHERE id = ? AND user_id = ?`)
-            .get(catId, userId) as {
+            .get(catId, userId)) as {
             name: string;
           };
-          insertLedger.run(
+          await insertLedger.run(
             userId,
             'ALLOCATION',
             'income_transactions',
@@ -2260,12 +1840,12 @@ async function startServer() {
         }
 
         const nextBankBalance = roundMoney(bank.current_balance + totalAmount);
-        db.prepare(
+        await db.prepare(
           `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
         ).run(nextBankBalance, now, bankAccountId, userId);
 
         return { id: incomeId, tx_code: txCode };
-      })();
+      });
 
       res.status(201).json({ income: created });
     } catch (err) {
@@ -2277,7 +1857,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/income/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/income/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2332,24 +1912,24 @@ async function startServer() {
 
       const newUnallocated = roundMoney(newTotalAmount - newAllocatedTotal);
 
-      db.transaction(() => {
-        const oldIncome = db
+      await db.transaction(async () => {
+        const oldIncome = (await db
           .prepare(`SELECT * FROM income_transactions WHERE id = ? AND user_id = ?`)
-          .get(incomeId, userId) as IncomeRow | undefined;
+          .get(incomeId, userId)) as IncomeRow | undefined;
         if (!oldIncome) {
           throw new HttpError(404, 'Income transaction not found.');
         }
 
-        const oldAllocs = db
+        const oldAllocs = (await db
           .prepare(`SELECT category_id, amount FROM income_allocations WHERE income_id = ?`)
-          .all(incomeId) as Array<{ category_id: number; amount: number }>;
+          .all(incomeId)) as Array<{ category_id: number; amount: number }>;
 
-        const oldBank = db
+        const oldBank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(oldIncome.bank_account_id, userId) as BankAccountRow;
-        const newBank = db
+          .get(oldIncome.bank_account_id, userId)) as BankAccountRow;
+        const newBank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankAccountId, userId) as BankAccountRow | undefined;
+          .get(bankAccountId, userId)) as BankAccountRow | undefined;
         if (!newBank) {
           throw new HttpError(404, 'Selected receiving bank account not found.');
         }
@@ -2385,7 +1965,7 @@ async function startServer() {
         ]);
 
         for (const catId of affectedCategoryIds) {
-          const catBal = getCategoryBalance(db, userId, catId);
+          const catBal = await getCategoryBalance(db, userId, catId);
           if (!catBal) {
             throw new HttpError(404, 'One or more categories no longer exist.');
           }
@@ -2406,11 +1986,11 @@ async function startServer() {
           const nextBal = roundMoney(
             oldBank.current_balance - oldIncome.total_amount + newTotalAmount
           );
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(nextBal, now, bankAccountId, userId);
         } else {
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(
             roundMoney(oldBank.current_balance - oldIncome.total_amount),
@@ -2418,13 +1998,13 @@ async function startServer() {
             oldIncome.bank_account_id,
             userId
           );
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(roundMoney(newBank.current_balance + newTotalAmount), now, bankAccountId, userId);
         }
 
-        db.prepare(`DELETE FROM income_allocations WHERE income_id = ?`).run(incomeId);
-        db.prepare(
+        await db.prepare(`DELETE FROM income_allocations WHERE income_id = ?`).run(incomeId);
+        await db.prepare(
           `UPDATE income_transactions
            SET income_date = ?, month = ?, source = ?, total_amount = ?, unallocated_amount = ?, bank_account_id = ?, notes = ?, updated_at = ?
            WHERE id = ? AND user_id = ?`
@@ -2445,17 +2025,17 @@ async function startServer() {
           `INSERT INTO income_allocations (income_id, category_id, amount, created_at) VALUES (?, ?, ?, ?)`
         );
         for (const [catId, amt] of newAllocMap.entries()) {
-          insertAlloc.run(incomeId, catId, amt, now);
+          await insertAlloc.run(incomeId, catId, amt, now);
         }
 
-        db.prepare(
+        await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'income_transactions' AND ref_id = ? AND user_id = ?`
         ).run(incomeId, userId);
         const insertLedger = db.prepare(
           `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         );
-        insertLedger.run(
+        await insertLedger.run(
           userId,
           'INCOME',
           'income_transactions',
@@ -2471,12 +2051,12 @@ async function startServer() {
           now
         );
         for (const [catId, amt] of newAllocMap.entries()) {
-          const catRow = db
+          const catRow = (await db
             .prepare(`SELECT name FROM categories WHERE id = ? AND user_id = ?`)
-            .get(catId, userId) as {
+            .get(catId, userId)) as {
             name: string;
           };
-          insertLedger.run(
+          await insertLedger.run(
             userId,
             'ALLOCATION',
             'income_transactions',
@@ -2493,14 +2073,14 @@ async function startServer() {
           );
         }
 
-        const updatedIncome = db
+        const updatedIncome = await db
           .prepare(`SELECT * FROM income_transactions WHERE id = ? AND user_id = ?`)
           .get(incomeId, userId);
-        const updatedAllocs = db
+        const updatedAllocs = await db
           .prepare(`SELECT category_id, amount FROM income_allocations WHERE income_id = ?`)
           .all(incomeId);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'INCOME', ?, ?, 'EDIT', ?, ?, ?)`
         ).run(
@@ -2511,7 +2091,7 @@ async function startServer() {
           JSON.stringify({ ...(updatedIncome as object), allocations: updatedAllocs }),
           now
         );
-      })();
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -2523,7 +2103,7 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/income/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/income/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2532,21 +2112,21 @@ async function startServer() {
         throw new HttpError(400, 'Invalid income ID.');
       }
 
-      db.transaction(() => {
-        const oldIncome = db
+      await db.transaction(async () => {
+        const oldIncome = (await db
           .prepare(`SELECT * FROM income_transactions WHERE id = ? AND user_id = ?`)
-          .get(incomeId, userId) as IncomeRow | undefined;
+          .get(incomeId, userId)) as IncomeRow | undefined;
         if (!oldIncome) {
           throw new HttpError(404, 'Income transaction not found.');
         }
 
-        const oldAllocs = db
+        const oldAllocs = (await db
           .prepare(`SELECT category_id, amount FROM income_allocations WHERE income_id = ?`)
-          .all(incomeId) as Array<{ category_id: number; amount: number }>;
+          .all(incomeId)) as Array<{ category_id: number; amount: number }>;
 
-        const bank = db
+        const bank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(oldIncome.bank_account_id, userId) as BankAccountRow;
+          .get(oldIncome.bank_account_id, userId)) as BankAccountRow;
 
         const nextBankBal = roundMoney(bank.current_balance - oldIncome.total_amount);
         if (nextBankBal < 0) {
@@ -2557,7 +2137,7 @@ async function startServer() {
         }
 
         for (const alloc of oldAllocs) {
-          const catBal = getCategoryBalance(db, userId, alloc.category_id);
+          const catBal = await getCategoryBalance(db, userId, alloc.category_id);
           if (catBal && roundMoney(catBal.allocated - alloc.amount) < catBal.spent) {
             throw new HttpError(
               400,
@@ -2567,20 +2147,20 @@ async function startServer() {
         }
 
         const now = new Date().toISOString();
-        db.prepare(
+        await db.prepare(
           `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
         ).run(nextBankBal, now, oldIncome.bank_account_id, userId);
 
-        db.prepare(
+        await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'income_transactions' AND ref_id = ? AND user_id = ?`
         ).run(incomeId, userId);
-        db.prepare(`DELETE FROM income_allocations WHERE income_id = ?`).run(incomeId);
-        db.prepare(`DELETE FROM income_transactions WHERE id = ? AND user_id = ?`).run(
+        await db.prepare(`DELETE FROM income_allocations WHERE income_id = ?`).run(incomeId);
+        await db.prepare(`DELETE FROM income_transactions WHERE id = ? AND user_id = ?`).run(
           incomeId,
           userId
         );
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'INCOME', ?, ?, 'DELETE', ?, NULL, ?)`
         ).run(
@@ -2590,7 +2170,7 @@ async function startServer() {
           JSON.stringify({ ...oldIncome, allocations: oldAllocs }),
           now
         );
-      })();
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -2603,7 +2183,7 @@ async function startServer() {
   });
 
   // Add Expense
-  app.post('/api/expenses', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2637,15 +2217,15 @@ async function startServer() {
       }
       const amount = parsePositiveAmount(req.body.amount, 'Expense amount');
 
-      const created = db.transaction(() => {
-        const bank = db
+      const created = await db.transaction(async () => {
+        const bank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankAccountId, userId) as BankAccountRow | undefined;
+          .get(bankAccountId, userId)) as BankAccountRow | undefined;
         if (!bank) {
           throw new HttpError(404, 'Selected bank account not found.');
         }
 
-        const catBalance = getCategoryBalance(db, userId, categoryId);
+        const catBalance = await getCategoryBalance(db, userId, categoryId);
         if (!catBalance) {
           throw new HttpError(404, 'Selected category not found.');
         }
@@ -2658,9 +2238,9 @@ async function startServer() {
         }
 
         const now = new Date().toISOString();
-        const txCode = generateTxCode(db, userId, 'EXP');
+        const txCode = await generateTxCode(db, userId, 'EXP');
 
-        const expRes = db
+        const expRes = await db
           .prepare(
             `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2683,11 +2263,11 @@ async function startServer() {
         const expenseId = Number(expRes.lastInsertRowid);
         const nextBankBal = roundMoney(bank.current_balance - amount);
 
-        db.prepare(
+        await db.prepare(
           `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
         ).run(nextBankBal, now, bankAccountId, userId);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
            VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
         ).run(
@@ -2704,7 +2284,7 @@ async function startServer() {
         );
 
         return { id: expenseId, tx_code: txCode };
-      })();
+      });
 
       res.status(201).json({ expense: created });
     } catch (err) {
@@ -2717,7 +2297,7 @@ async function startServer() {
   });
 
   // Batch Add Expenses
-  app.post('/api/expenses/batch', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/expenses/batch', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -2731,7 +2311,7 @@ async function startServer() {
         throw new HttpError(400, 'Batch limit exceeded. You can record up to 50 expenses at once.');
       }
 
-      const createdExpenses = db.transaction(() => {
+      const createdExpenses = await db.transaction(async () => {
         const results: Array<{ id: number; tx_code: string; description: string; amount: number }> = [];
         const now = new Date().toISOString();
 
@@ -2773,9 +2353,9 @@ async function startServer() {
 
           // Bank balance check
           if (!bankBalances.has(bankAccountId)) {
-            const bankRow = db
+            const bankRow = (await db
               .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-              .get(bankAccountId, userId) as BankAccountRow | undefined;
+              .get(bankAccountId, userId)) as BankAccountRow | undefined;
             if (!bankRow) {
               throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
             }
@@ -2794,7 +2374,7 @@ async function startServer() {
 
           // Category balance check
           if (!catBalances.has(categoryId)) {
-            const catRow = getCategoryBalance(db, userId, categoryId);
+            const catRow = await getCategoryBalance(db, userId, categoryId);
             if (!catRow) {
               throw new HttpError(404, `Item #${i + 1}: Category not found.`);
             }
@@ -2806,8 +2386,8 @@ async function startServer() {
           const catState = catBalances.get(categoryId)!;
 
           // Generate code and insert
-          const txCode = generateTxCode(db, userId, 'EXP');
-          const expRes = db
+          const txCode = await generateTxCode(db, userId, 'EXP');
+          const expRes = await db
             .prepare(
               `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -2834,11 +2414,11 @@ async function startServer() {
           const nextCatRemaining = roundMoney(catState.remaining - amount);
           catState.remaining = nextCatRemaining;
 
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(nextBankBal, now, bankAccountId, userId);
 
-          db.prepare(
+          await db.prepare(
             `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
              VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
           ).run(
@@ -2863,7 +2443,7 @@ async function startServer() {
         }
 
         return results;
-      })();
+      });
 
       res.status(201).json({ success: true, count: createdExpenses.length, expenses: createdExpenses });
     } catch (err) {
@@ -2909,10 +2489,10 @@ async function startServer() {
       const clientDay = typeof req.body.clientDay === 'string' ? req.body.clientDay : 'Today';
 
       // Load user categories and banks
-      const catSummaries = getCategorySummaries(db, userId);
-      const bankAccounts = db
+      const catSummaries = await getCategorySummaries(db, userId);
+      const bankAccounts = (await db
         .prepare(`SELECT id, bank_name, nickname, current_balance FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
-        .all(userId) as Array<{ id: number; bank_name: string; nickname: string; current_balance: number }>;
+        .all(userId)) as Array<{ id: number; bank_name: string; nickname: string; current_balance: number }>;
 
       if (bankAccounts.length === 0) {
         throw new HttpError(400, 'Please create at least one bank account before recording expenses.');
@@ -3100,7 +2680,7 @@ ${rawText}
     }
   });
 
-  app.put('/api/expenses/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/expenses/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -3139,25 +2719,25 @@ ${rawText}
       }
       const newAmount = parsePositiveAmount(req.body.amount, 'Expense amount');
 
-      db.transaction(() => {
-        const oldExpense = db
+      await db.transaction(async () => {
+        const oldExpense = (await db
           .prepare(`SELECT * FROM expense_transactions WHERE id = ? AND user_id = ?`)
-          .get(expenseId, userId) as ExpenseRow | undefined;
+          .get(expenseId, userId)) as ExpenseRow | undefined;
         if (!oldExpense) {
           throw new HttpError(404, 'Expense transaction not found.');
         }
 
-        const oldBank = db
+        const oldBank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(oldExpense.bank_account_id, userId) as BankAccountRow;
-        const newBank = db
+          .get(oldExpense.bank_account_id, userId)) as BankAccountRow;
+        const newBank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankAccountId, userId) as BankAccountRow | undefined;
+          .get(bankAccountId, userId)) as BankAccountRow | undefined;
         if (!newBank) {
           throw new HttpError(404, 'Selected bank account not found.');
         }
 
-        const catBalance = getCategoryBalance(db, userId, categoryId);
+        const catBalance = await getCategoryBalance(db, userId, categoryId);
         if (!catBalance) {
           throw new HttpError(404, 'Selected category not found.');
         }
@@ -3183,11 +2763,11 @@ ${rawText}
 
         if (oldExpense.bank_account_id === bankAccountId) {
           const nextBal = roundMoney(oldBank.current_balance + oldExpense.amount - newAmount);
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(nextBal, now, bankAccountId, userId);
         } else {
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(
             roundMoney(oldBank.current_balance + oldExpense.amount),
@@ -3195,12 +2775,12 @@ ${rawText}
             oldExpense.bank_account_id,
             userId
           );
-          db.prepare(
+          await db.prepare(
             `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
           ).run(roundMoney(newBank.current_balance - newAmount), now, bankAccountId, userId);
         }
 
-        db.prepare(
+        await db.prepare(
           `UPDATE expense_transactions
            SET expense_date = ?, month = ?, category_id = ?, subcategory = ?, amount = ?, bank_account_id = ?, description = ?, notes = ?, updated_at = ?
            WHERE id = ? AND user_id = ?`
@@ -3218,10 +2798,10 @@ ${rawText}
           userId
         );
 
-        db.prepare(
+        await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'expense_transactions' AND ref_id = ? AND user_id = ?`
         ).run(expenseId, userId);
-        db.prepare(
+        await db.prepare(
           `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
            VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
         ).run(
@@ -3237,11 +2817,11 @@ ${rawText}
           now
         );
 
-        const updatedExpense = db
+        const updatedExpense = await db
           .prepare(`SELECT * FROM expense_transactions WHERE id = ? AND user_id = ?`)
           .get(expenseId, userId);
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'EXPENSE', ?, ?, 'EDIT', ?, ?, ?)`
         ).run(
@@ -3252,7 +2832,7 @@ ${rawText}
           JSON.stringify(updatedExpense),
           now
         );
-      })();
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -3264,7 +2844,7 @@ ${rawText}
     }
   });
 
-  app.delete('/api/expenses/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/expenses/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -3273,37 +2853,37 @@ ${rawText}
         throw new HttpError(400, 'Invalid expense ID.');
       }
 
-      db.transaction(() => {
-        const oldExpense = db
+      await db.transaction(async () => {
+        const oldExpense = (await db
           .prepare(`SELECT * FROM expense_transactions WHERE id = ? AND user_id = ?`)
-          .get(expenseId, userId) as ExpenseRow | undefined;
+          .get(expenseId, userId)) as ExpenseRow | undefined;
         if (!oldExpense) {
           throw new HttpError(404, 'Expense transaction not found.');
         }
 
-        const bank = db
+        const bank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(oldExpense.bank_account_id, userId) as BankAccountRow;
+          .get(oldExpense.bank_account_id, userId)) as BankAccountRow;
 
         const now = new Date().toISOString();
         const refundedBal = roundMoney(bank.current_balance + oldExpense.amount);
 
-        db.prepare(
+        await db.prepare(
           `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
         ).run(refundedBal, now, oldExpense.bank_account_id, userId);
-        db.prepare(
+        await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'expense_transactions' AND ref_id = ? AND user_id = ?`
         ).run(expenseId, userId);
-        db.prepare(`DELETE FROM expense_transactions WHERE id = ? AND user_id = ?`).run(
+        await db.prepare(`DELETE FROM expense_transactions WHERE id = ? AND user_id = ?`).run(
           expenseId,
           userId
         );
 
-        db.prepare(
+        await db.prepare(
           `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp)
            VALUES (?, 'EXPENSE', ?, ?, 'DELETE', ?, NULL, ?)`
         ).run(userId, expenseId, oldExpense.tx_code, JSON.stringify(oldExpense), now);
-      })();
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -3316,10 +2896,10 @@ ${rawText}
   });
 
   // Transaction History + Audit Logs
-  app.get('/api/transactions', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/transactions', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
-    const transactions = getUnifiedTransactions(db, userId, {
+    const transactions = await getUnifiedTransactions(db, userId, {
       type: typeof req.query.type === 'string' ? req.query.type : 'all',
       month: typeof req.query.month === 'string' ? req.query.month : '',
       startDate: typeof req.query.startDate === 'string' ? req.query.startDate : '',
@@ -3329,7 +2909,7 @@ ${rawText}
       search: typeof req.query.search === 'string' ? req.query.search : '',
     });
 
-    const monthsRows = db
+    const monthsRows = (await db
       .prepare(
         `
         SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
@@ -3338,7 +2918,7 @@ ${rawText}
         ORDER BY month DESC
       `
       )
-      .all(userId, userId) as Array<{ month: string }>;
+      .all(userId, userId)) as Array<{ month: string }>;
 
     res.json({
       transactions,
@@ -3346,14 +2926,14 @@ ${rawText}
     });
   });
 
-  app.get('/api/audit-logs', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/audit-logs', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
-    const rows = db
+    const rows = (await db
       .prepare(
         `SELECT * FROM audit_logs WHERE user_id = ? ORDER BY timestamp DESC, id DESC LIMIT 200`
       )
-      .all(userId) as Array<{
+      .all(userId)) as Array<{
       id: number;
       entity_type: string;
       entity_id: number;
@@ -3374,10 +2954,10 @@ ${rawText}
   });
 
   // Monthly Reports
-  app.get('/api/reports/monthly', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/reports/monthly', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
-    const monthsRows = db
+    const monthsRows = (await db
       .prepare(
         `
         SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
@@ -3386,7 +2966,7 @@ ${rawText}
         ORDER BY month DESC
       `
       )
-      .all(userId, userId) as Array<{ month: string }>;
+      .all(userId, userId)) as Array<{ month: string }>;
 
     const availableMonths = monthsRows.map((m) => m.month);
     const requestedMonth =
@@ -3398,12 +2978,12 @@ ${rawText}
 
     const incomeSummary = (
       isAll
-        ? db
+        ? await db
             .prepare(
               `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ?`
             )
             .get(userId)
-        : db
+        : await db
             .prepare(
               `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ? AND month = ?`
             )
@@ -3412,12 +2992,12 @@ ${rawText}
 
     const expenseSummary = (
       isAll
-        ? db
+        ? await db
             .prepare(
               `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`
             )
             .get(userId)
-        : db
+        : await db
             .prepare(
               `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ? AND month = ?`
             )
@@ -3430,7 +3010,7 @@ ${rawText}
       ? [userId, userId, userId, userId, userId]
       : [userId, requestedMonth, userId, requestedMonth, userId, userId, userId];
 
-    const categoryBreakdown = db
+    const categoryBreakdown = (await db
       .prepare(
         `
         SELECT
@@ -3463,7 +3043,7 @@ ${rawText}
         ORDER BY spent_in_period DESC, allocated_in_period DESC, c.id ASC
       `
       )
-      .all(...categoryParams) as Array<{
+      .all(...categoryParams)) as Array<{
       id: number;
       name: string;
       allocated_in_period: number;
@@ -3475,7 +3055,7 @@ ${rawText}
       ? [userId, userId, userId]
       : [userId, requestedMonth, userId, requestedMonth, userId];
 
-    const bankBreakdown = db
+    const bankBreakdown = (await db
       .prepare(
         `
         SELECT
@@ -3498,7 +3078,7 @@ ${rawText}
         ORDER BY b.id ASC
       `
       )
-      .all(...bankParams) as Array<{
+      .all(...bankParams)) as Array<{
       id: number;
       bank_name: string;
       nickname: string;
@@ -3507,31 +3087,33 @@ ${rawText}
       outflow_in_period: number;
     }>;
 
-    const monthlyTrend = availableMonths
-      .slice()
-      .reverse()
-      .map((m) => {
-        const inc = (
-          db
-            .prepare(
-              `SELECT COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, m) as { val: number }
-        ).val;
-        const exp = (
-          db
-            .prepare(
-              `SELECT COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, m) as { val: number }
-        ).val;
-        return {
-          month: m,
-          income: roundMoney(inc),
-          expenses: roundMoney(exp),
-          net: roundMoney(inc - exp),
-        };
-      });
+    const monthlyTrend = await Promise.all(
+      availableMonths
+        .slice()
+        .reverse()
+        .map(async (m) => {
+          const inc = (
+            (await db
+              .prepare(
+                `SELECT COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? AND month = ?`
+              )
+              .get(userId, m)) as { val: number }
+          ).val;
+          const exp = (
+            (await db
+              .prepare(
+                `SELECT COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? AND month = ?`
+              )
+              .get(userId, m)) as { val: number }
+          ).val;
+          return {
+            month: m,
+            income: roundMoney(inc),
+            expenses: roundMoney(exp),
+            net: roundMoney(inc - exp),
+          };
+        })
+    );
 
     // Month-over-Month Insights
     let insights: any = null;
@@ -3543,11 +3125,11 @@ ${rawText}
       const prevMonth = prevDate.toISOString().slice(0, 7);
 
       const prevExp = (
-        db
+        (await db
           .prepare(
             `SELECT COALESCE(SUM(amount), 0) AS s FROM expense_transactions WHERE user_id = ? AND month = ?`
           )
-          .get(userId, prevMonth) as { s: number }
+          .get(userId, prevMonth)) as { s: number }
       ).s;
 
       const currentExpenses = roundMoney(expenseSummary.totalExpenses);
@@ -3621,14 +3203,14 @@ ${rawText}
   });
 
   // CSV Exports
-  app.get('/api/export/csv', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/export/csv', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
     const scope = typeof req.query.scope === 'string' ? req.query.scope : 'transactions';
     const month = typeof req.query.month === 'string' ? req.query.month : '';
 
     if (scope === 'categories') {
-      const cats = getCategorySummaries(db, userId);
+      const cats = await getCategorySummaries(db, userId);
       const headers = ['ID', 'Category', 'Type', 'Allocated (INR)', 'Spent (INR)', 'Remaining (INR)', 'Notes'];
       const lines = [
         headers.join(','),
@@ -3650,7 +3232,7 @@ ${rawText}
       return;
     }
 
-    const txs = getUnifiedTransactions(db, userId, { month: month || 'all' });
+    const txs = await getUnifiedTransactions(db, userId, { month: month || 'all' });
     const headers = [
       'Transaction ID',
       'Type',
@@ -3694,7 +3276,7 @@ ${rawText}
   });
 
   // SQLite Binary Backup
-  app.get('/api/backup/sqlite', requireAuth, (_req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/backup/sqlite', requireAuth, async (_req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const tempBackup = path.join(DATA_DIR, `backup-${Date.now()}.db`);
@@ -3715,37 +3297,37 @@ ${rawText}
   });
 
   // JSON Snapshot Backup (scoped strictly to authenticated user)
-  app.get('/api/backup/json', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/backup/json', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
     const payload = {
       exportedAt: new Date().toISOString(),
       version: 2,
       username: req.user!.username,
-      bank_accounts: db
+      bank_accounts: await db
         .prepare(`SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
-      categories: db
+      categories: await db
         .prepare(`SELECT * FROM categories WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
-      income_transactions: db
+      income_transactions: await db
         .prepare(`SELECT * FROM income_transactions WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
-      income_allocations: db
+      income_allocations: await db
         .prepare(
           `SELECT ia.* FROM income_allocations ia JOIN income_transactions i ON i.id = ia.income_id WHERE i.user_id = ? ORDER BY ia.id ASC`
         )
         .all(userId),
-      expense_transactions: db
+      expense_transactions: await db
         .prepare(`SELECT * FROM expense_transactions WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
-      transaction_ledger: db
+      transaction_ledger: await db
         .prepare(`SELECT * FROM transaction_ledger WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
-      app_settings: db
+      app_settings: await db
         .prepare(`SELECT key, value, updated_at FROM app_settings WHERE user_id = ?`)
         .all(userId),
-      audit_logs: db
+      audit_logs: await db
         .prepare(`SELECT * FROM audit_logs WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
     };
@@ -3760,7 +3342,11 @@ ${rawText}
     '/api/restore/sqlite',
     requireAuth,
     express.raw({ type: 'application/octet-stream', limit: '50mb' }),
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
+      if (process.env.TURSO_DATABASE_URL) {
+        res.status(400).json({ error: 'Binary SQLite restore is not supported in Cloud mode. Please use JSON Restore.' });
+        return;
+      }
       const tempVerifyPath = path.join(DATA_DIR, `restore-verify-${Date.now()}.db`);
       try {
         const buf = req.body as Buffer;
@@ -3773,9 +3359,9 @@ ${rawText}
         }
 
         const activeDb = getDb();
-        const currentUserRow = activeDb
+        const currentUserRow = (await activeDb
           .prepare(`SELECT username, display_name, password_hash, created_at FROM users WHERE id = ?`)
-          .get(req.user!.id) as
+          .get(req.user!.id)) as
           | { username: string; display_name: string; password_hash: string; created_at: string }
           | undefined;
         const currentSessionHash = req.sessionTokenHash;
@@ -3783,17 +3369,16 @@ ${rawText}
         fs.writeFileSync(tempVerifyPath, buf);
 
         // Validate schema and integrity before replacing active database
-        const testDb = new Database(tempVerifyPath, { readonly: true });
+        const { createClient } = await import('@libsql/client');
+        const testDb = createClient({ url: `file:${tempVerifyPath}` });
         try {
-          const integrity = testDb.pragma('integrity_check') as Array<{ integrity_check: string }>;
-          if (!integrity.length || integrity[0].integrity_check !== 'ok') {
+          const integrity = await testDb.execute('PRAGMA integrity_check');
+          if (!integrity.rows.length || (integrity.rows[0] as any).integrity_check !== 'ok') {
             throw new HttpError(400, 'Uploaded SQLite database failed integrity check.');
           }
 
-          const tables = testDb
-            .prepare(`SELECT name FROM sqlite_master WHERE type='table'`)
-            .all() as Array<{ name: string }>;
-          const tableSet = new Set(tables.map((t) => t.name));
+          const tables = await testDb.execute(`SELECT name FROM sqlite_master WHERE type='table'`);
+          const tableSet = new Set(tables.rows.map((t: any) => t.name));
           const requiredTables = [
             'bank_accounts',
             'categories',
@@ -3821,17 +3406,17 @@ ${rawText}
         fs.renameSync(tempVerifyPath, DB_PATH);
 
         const reopened = getDb();
-        initializeSchema(reopened);
+        await initializeSchema(reopened);
 
         let requiresRelogin = false;
         const userCount = (
-          reopened.prepare(`SELECT COUNT(*) as cnt FROM users`).get() as { cnt: number }
+          (await reopened.prepare(`SELECT COUNT(*) as cnt FROM users`).get()) as { cnt: number }
         ).cnt;
 
         if (userCount === 0 && currentUserRow && currentSessionHash) {
           // Legacy single-user backup: re-attach current user & active session
           const nowIso = new Date().toISOString();
-          const ins = reopened
+          const ins = await reopened
             .prepare(
               `INSERT INTO users (username, display_name, password_hash, created_at) VALUES (?, ?, ?, ?)`
             )
@@ -3842,8 +3427,8 @@ ${rawText}
               currentUserRow.created_at
             );
           const restoredUserId = Number(ins.lastInsertRowid);
-          claimLegacyRowsForFirstUser(reopened, restoredUserId);
-          reopened
+          await claimLegacyRowsForFirstUser(reopened, restoredUserId);
+          await reopened
             .prepare(
               `INSERT INTO user_sessions (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`
             )
@@ -3854,11 +3439,11 @@ ${rawText}
               nowIso
             );
         } else if (currentUserRow && currentSessionHash) {
-          const matchingUser = reopened
+          const matchingUser = (await reopened
             .prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`)
-            .get(currentUserRow.username) as { id: number } | undefined;
+            .get(currentUserRow.username)) as { id: number } | undefined;
           if (matchingUser) {
-            reopened
+            await reopened
               .prepare(
                 `INSERT OR REPLACE INTO user_sessions (user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`
               )
@@ -3871,6 +3456,8 @@ ${rawText}
           } else {
             requiresRelogin = true;
           }
+        } else {
+          requiresRelogin = true;
         }
 
         res.json({ success: true, requiresRelogin });
@@ -3888,7 +3475,7 @@ ${rawText}
   );
 
   // JSON Snapshot Restore (scoped strictly to authenticated user with safe ID remapping)
-  app.post('/api/restore/json', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/restore/json', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
@@ -3904,25 +3491,25 @@ ${rawText}
         throw new HttpError(400, 'Invalid JSON snapshot format.');
       }
 
-      db.transaction(() => {
+      await db.transaction(async () => {
         // Delete only records belonging to the authenticated user
-        db.prepare(`DELETE FROM audit_logs WHERE user_id = ?`).run(userId);
-        db.prepare(`DELETE FROM transaction_ledger WHERE user_id = ?`).run(userId);
-        db.prepare(
+        await db.prepare(`DELETE FROM audit_logs WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM transaction_ledger WHERE user_id = ?`).run(userId);
+        await db.prepare(
           `DELETE FROM income_allocations WHERE income_id IN (SELECT id FROM income_transactions WHERE user_id = ?)`
         ).run(userId);
-        db.prepare(`DELETE FROM expense_transactions WHERE user_id = ?`).run(userId);
-        db.prepare(`DELETE FROM income_transactions WHERE user_id = ?`).run(userId);
-        db.prepare(`DELETE FROM categories WHERE user_id = ?`).run(userId);
-        db.prepare(`DELETE FROM bank_accounts WHERE user_id = ?`).run(userId);
-        db.prepare(`DELETE FROM app_settings WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM expense_transactions WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM income_transactions WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM categories WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM bank_accounts WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM app_settings WHERE user_id = ?`).run(userId);
 
         const bankIdMap = new Map<number, number>();
         const insBank = db.prepare(
           `INSERT INTO bank_accounts (user_id, bank_name, nickname, opening_balance, current_balance, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
         );
         for (const b of data.bank_accounts) {
-          const r = insBank.run(
+          const r = await insBank.run(
             userId,
             b.bank_name,
             b.nickname || '',
@@ -3939,7 +3526,7 @@ ${rawText}
           `INSERT INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, ?, ?, ?)`
         );
         for (const c of data.categories) {
-          const r = insCat.run(userId, c.name, c.is_default ? 1 : 0, c.notes || '', c.created_at);
+          const r = await insCat.run(userId, c.name, c.is_default ? 1 : 0, c.notes || '', c.created_at);
           catIdMap.set(Number(c.id), Number(r.lastInsertRowid));
         }
 
@@ -3950,7 +3537,7 @@ ${rawText}
         for (const i of data.income_transactions) {
           const mappedBankId = bankIdMap.get(Number(i.bank_account_id));
           if (!mappedBankId) continue;
-          const r = insInc.run(
+          const r = await insInc.run(
             userId,
             i.tx_code,
             i.income_date,
@@ -3973,7 +3560,7 @@ ${rawText}
           const mappedIncId = incIdMap.get(Number(a.income_id));
           const mappedCatId = catIdMap.get(Number(a.category_id));
           if (!mappedIncId || !mappedCatId) continue;
-          insAlloc.run(mappedIncId, mappedCatId, roundMoney(Number(a.amount)), a.created_at);
+          await insAlloc.run(mappedIncId, mappedCatId, roundMoney(Number(a.amount)), a.created_at);
         }
 
         const expIdMap = new Map<number, number>();
@@ -3984,7 +3571,7 @@ ${rawText}
           const mappedCatId = catIdMap.get(Number(e.category_id));
           const mappedBankId = bankIdMap.get(Number(e.bank_account_id));
           if (!mappedCatId || !mappedBankId) continue;
-          const r = insExp.run(
+          const r = await insExp.run(
             userId,
             e.tx_code,
             e.expense_date,
@@ -4020,7 +3607,7 @@ ${rawText}
             const mappedCatId = l.category_id
               ? catIdMap.get(Number(l.category_id)) ?? null
               : null;
-            insLed.run(
+            await insLed.run(
               userId,
               l.tx_type,
               l.ref_table,
@@ -4043,7 +3630,7 @@ ${rawText}
             `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)`
           );
           for (const s of data.app_settings) {
-            insSet.run(userId, s.key, s.value, s.updated_at);
+            await insSet.run(userId, s.key, s.value, s.updated_at);
           }
         }
 
@@ -4052,7 +3639,7 @@ ${rawText}
             `INSERT INTO audit_logs (user_id, entity_type, entity_id, tx_code, action, original_values, changed_values, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
           );
           for (const a of data.audit_logs) {
-            insAudit.run(
+            await insAudit.run(
               userId,
               a.entity_type,
               a.entity_id,
@@ -4065,8 +3652,8 @@ ${rawText}
           }
         }
 
-        seedDefaultCategoriesForUser(db, userId);
-      })();
+        await seedDefaultCategoriesForUser(db, userId);
+      });
 
       res.json({ success: true });
     } catch (err) {
@@ -4078,27 +3665,34 @@ ${rawText}
     }
   });
 
-  // Vite middleware in dev, static dist in production
-  if (process.env.NODE_ENV !== 'production') {
+async function startServer() {
+  // Vite middleware in dev, static dist in production (when running as standalone server)
+  if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (!process.env.VERCEL) {
     const distPath = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('*', async (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`RupeeLedger server listening on http://localhost:${PORT}`);
+  if (!process.env.VERCEL) {
+    app.listen(PORT, '0.0.0.0', () => {
+      console.log(`RupeeLedger server listening on http://localhost:${PORT}`);
+    });
+  }
+}
+
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export default app;
