@@ -381,22 +381,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Minimal Header Actions: Only Theme Toggle + Profile */}
+          {/* Minimal Header Actions: Profile */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all"
-              title="Toggle Theme"
-              aria-label="Toggle Dark/Light Theme"
-            >
-              {resolvedTheme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4 text-slate-600" />
-              )}
-            </button>
-
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}

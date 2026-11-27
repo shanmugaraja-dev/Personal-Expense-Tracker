@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  ShieldCheck,
   Loader2,
   AlertCircle,
-  Sparkles,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { apiFetch } from '../lib/format';
+import { useTheme } from '../lib/theme';
 import { AppLogo } from './AppLogo';
 
 declare global {
@@ -24,6 +23,9 @@ interface AuthScreenProps {
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
 }) => {
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme === 'dark';
+
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,10 +61,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         });
 
         googleBtnRef.current.innerHTML = '';
+        // Using size: 'medium' explicitly suppresses Google's personalization (email & name display on main screen).
+        // Using theme: isDark ? 'filled_black' : 'outline' renders the button in native dark mode.
         window.google.accounts.id.renderButton(googleBtnRef.current, {
-          theme: 'outline',
-          size: 'large',
-          width: 280,
+          theme: isDark ? 'filled_black' : 'outline',
+          size: 'medium',
           text: 'continue_with',
           shape: 'pill',
         });
@@ -82,7 +85,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [googleClientId]);
+  }, [googleClientId, isDark, onAuthenticated]);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-4 sm:p-6 transition-colors">

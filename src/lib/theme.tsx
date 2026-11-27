@@ -48,6 +48,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         root.classList.remove('dark');
         root.style.colorScheme = 'light';
       }
+
+      // Dynamically update theme-color meta tag so PWA status/nav bars seamlessly match
+      try {
+        let metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (!metaTheme) {
+          metaTheme = document.createElement('meta');
+          metaTheme.setAttribute('name', 'theme-color');
+          document.head.appendChild(metaTheme);
+        }
+        metaTheme.setAttribute('content', isDark ? '#090d16' : '#f8fafc');
+      } catch {
+        // ignore
+      }
     };
 
     updateResolved();
