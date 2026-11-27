@@ -9,7 +9,7 @@ import {
   Download,
   AlertCircle,
   CheckCircle2,
-  ClipboardList,
+  Filter,
 } from 'lucide-react';
 import type {
   AuditLogEntry,
@@ -91,7 +91,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       const res = await apiFetch<{ logs: AuditLogEntry[] }>('/api/audit-logs');
       setAuditLogs(res.logs);
     } catch {
-      // ignore silently
+      // ignore
     }
   }, []);
 
@@ -115,11 +115,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       await apiFetch(endpoint, { method: 'DELETE' });
       setConfirmDeleteTx(null);
       setSelectedTx(null);
-      setSuccess(
-        `Deleted ${tx.tx_code} and reversed its impact on ${tx.bank_name}${
-          tx.tx_type === 'expense' ? ` & ${tx.category_name}` : ' & category allocations'
-        }.`
-      );
+      setSuccess(`Deleted ${tx.tx_code} successfully.`);
       await onRefreshBootstrap();
       await loadTransactions();
       await loadAuditLogs();
@@ -141,7 +137,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     setSearch('');
   };
 
-  // If editing a transaction, render the full AddMoneyView or AddExpenseView in edit mode
   if (editingTx) {
     if (editingTx.tx_type === 'income') {
       return (
@@ -154,7 +149,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             await onRefreshBootstrap();
             await loadTransactions();
             await loadAuditLogs();
-            setSuccess(`Updated ${editingTx.tx_code} and recalculated all balances.`);
+            setSuccess(`Updated ${editingTx.tx_code}.`);
             setEditingTx(null);
           }}
         />
@@ -170,7 +165,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           await onRefreshBootstrap();
           await loadTransactions();
           await loadAuditLogs();
-          setSuccess(`Updated ${editingTx.tx_code} and recalculated all balances.`);
+          setSuccess(`Updated ${editingTx.tx_code}.`);
           setEditingTx(null);
         }}
       />
@@ -178,134 +173,140 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header + View Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            Transaction History
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+            Transaction Activity
           </h2>
-          <p className="text-sm text-slate-500">
-            Permanent chronological ledger of income, category allocations, expenses, and edit audit trail.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Chronological ledger with filters and audit records
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
             <button
               type="button"
               onClick={() => setActiveTab('ledger')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                 activeTab === 'ledger'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              All Transactions
+              Ledger
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('audit')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                 activeTab === 'audit'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              <ClipboardList className="w-3.5 h-3.5" />
-              <span>Audit Log</span>
+              Audit Log
             </button>
           </div>
 
           <button
             type="button"
-            onClick={async () => {
-              setError(null);
-              try {
-                await downloadAuthorizedFile(
-                  `/api/export/csv?scope=transactions&month=${encodeURIComponent(monthFilter)}`,
-                  'rupeeledger-transactions.csv'
-                );
-              } catch (err) {
-                setError(err instanceof Error ? err.message : 'Failed to export CSV.');
-              }
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            onClick={() => void downloadAuthorizedFile('/api/reports/transactions-csv', 'transactions.csv')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <span className="hidden sm:inline">Export CSV</span>
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 flex items-start gap-2.5 text-sm text-red-700">
-          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+        <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {success && (
-        <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-start gap-2.5 text-sm text-emerald-700">
-          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{success}</span>
         </div>
       )}
 
       {activeTab === 'ledger' ? (
         <>
-          {/* Filter Bar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Segmented Type Filter */}
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full sm:w-auto">
-                {(['all', 'income', 'expense'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTypeFilter(t)}
-                    className={`flex-1 sm:flex-initial min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      typeFilter === t
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {t === 'all' ? 'All' : t === 'income' ? 'Income' : 'Expenses'}
-                  </button>
-                ))}
+          {/* Search & Filter Bar */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder="Search code, description, merchant..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                />
               </div>
 
-              {/* Search + Mobile Filter Toggle */}
-              <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 sm:max-w-md">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    placeholder="Search description, category, or ID..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
-                </div>
+              {/* Type Filter Pills */}
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold self-start sm:self-auto">
                 <button
                   type="button"
-                  onClick={() => setShowMobileFilters((p) => !p)}
-                  className="sm:hidden min-h-[42px] px-3 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap shrink-0"
+                  onClick={() => setTypeFilter('all')}
+                  className={`px-3 py-1 rounded-lg ${
+                    typeFilter === 'all'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
                 >
-                  {showMobileFilters ? 'Hide Filters' : 'Filters'}
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTypeFilter('expense')}
+                  className={`px-3 py-1 rounded-lg ${
+                    typeFilter === 'expense'
+                      ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Expenses
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTypeFilter('income')}
+                  className={`px-3 py-1 rounded-lg ${
+                    typeFilter === 'income'
+                      ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-2xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Income
                 </button>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowMobileFilters(!showMobileFilters)}
+                className="inline-flex sm:hidden items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 rounded-xl"
+              >
+                <Filter className="w-3.5 h-3.5" />
+                <span>Filters</span>
+              </button>
             </div>
 
-            <div className={`${showMobileFilters ? 'grid' : 'hidden sm:grid'} grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3`}>
+            {/* Filter Dropdowns (Desktop & expandable mobile) */}
+            <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 ${showMobileFilters ? 'block' : 'hidden sm:grid'}`}>
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  Month
-                </label>
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Month</label>
                 <select
                   value={monthFilter}
                   onChange={(e) => setMonthFilter(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 >
                   <option value="all">All Months</option>
                   {months.map((m) => (
@@ -317,15 +318,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  Bank Account
-                </label>
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Account</label>
                 <select
                   value={bankFilter}
                   onChange={(e) => setBankFilter(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 >
-                  <option value="">All Banks</option>
+                  <option value="">All Accounts</option>
                   {bankAccounts.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.bank_name}
@@ -335,13 +334,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  Category
-                </label>
+                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Category</label>
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
                 >
                   <option value="">All Categories</option>
                   {categories.map((c) => (
@@ -352,267 +349,119 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  From Date
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-sm font-mono-num border border-slate-300 rounded-lg"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  To Date
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="date"
-                    value={endDate}
-                    onChange={(e) => setEndDate(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-sm font-mono-num border border-slate-300 rounded-lg"
-                  />
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-300 rounded-lg whitespace-nowrap shrink-0"
-                  >
-                    Reset
-                  </button>
-                </div>
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="w-full px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 rounded-lg transition"
+                >
+                  Reset Filters
+                </button>
               </div>
             </div>
           </div>
 
-          {/* Transactions Table */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {/* Transactions List / Cards */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
             {loading ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                Loading transaction history...
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Loading transaction records...
               </div>
             ) : transactions.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                No transactions match the selected filters.
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                No transactions found matching your criteria.
               </div>
             ) : (
-              <>
-                {/* Mobile Tap-Friendly Transaction List */}
-                <div className="md:hidden divide-y divide-slate-100">
-                  {transactions.map((tx) => (
-                    <div
-                      key={tx.uid}
-                      onClick={() => setSelectedTx(tx)}
-                      className="p-4 flex items-start justify-between gap-3 active:bg-slate-50 cursor-pointer"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-xs text-slate-500">
-                          <span className="font-mono-num">{tx.tx_code}</span>
-                          <span>·</span>
-                          <span>{formatDateShort(tx.date)}</span>
-                        </div>
-                        <div className="mt-1 font-semibold text-sm text-slate-900 truncate">
-                          {tx.tx_type === 'income'
-                            ? `${tx.source} Income`
-                            : `${tx.category_name}${tx.subcategory ? ` / ${tx.subcategory}` : ''}`}
-                        </div>
-                        <div className="text-xs text-slate-600 truncate mt-0.5">
-                          {tx.tx_type === 'income'
-                            ? tx.allocations && tx.allocations.length > 0
-                              ? tx.allocations
-                                  .map((a) => `${a.category_name} (${formatINR(a.amount)})`)
-                                  .join(', ')
-                              : 'Unallocated income'
-                            : tx.description}
-                        </div>
-                        <div className="text-xs text-slate-500 mt-1">{tx.bank_name}</div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {transactions.map((tx) => (
+                  <div
+                    key={tx.uid}
+                    onClick={() => setSelectedTx(tx)}
+                    className="p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 active:bg-slate-100 cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          tx.tx_type === 'income'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {tx.tx_type === 'income' ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
                       </div>
 
-                      <div className="text-right shrink-0 flex flex-col items-end gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white truncate">
+                          {tx.tx_type === 'income' ? `${tx.source} Income` : tx.description || tx.category_name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {formatDateShort(tx.date)} • {tx.category_name || tx.source} • {tx.bank_name}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0 flex items-center gap-2.5">
+                      <div>
                         <div
-                          className={`text-sm font-bold font-mono-num ${
-                            tx.tx_type === 'income' ? 'text-emerald-600' : 'text-red-600'
+                          className={`font-extrabold font-mono-num text-sm ${
+                            tx.tx_type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
                           {tx.tx_type === 'income' ? '+' : '-'}
                           {formatINR(tx.amount)}
                         </div>
-                        <div
-                          className="flex items-center gap-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setEditingTx(tx)}
-                            className="min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-500 hover:text-blue-600 bg-slate-50 hover:bg-blue-50 rounded-md"
-                            title="Edit transaction"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteTx(tx)}
-                            className="min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-500 hover:text-red-600 bg-slate-50 hover:bg-red-50 rounded-md"
-                            title="Delete transaction"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                        <div className="text-[10px] text-slate-400 font-mono-num">
+                          {tx.tx_code}
                         </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
 
-                {/* Desktop Table */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                        <th className="py-3 px-4">ID</th>
-                        <th className="py-3 px-4">Date</th>
-                        <th className="py-3 px-4">Type</th>
-                        <th className="py-3 px-4">Category / Source</th>
-                        <th className="py-3 px-4">Description / Breakdown</th>
-                        <th className="py-3 px-4">Bank</th>
-                        <th className="py-3 px-4 text-right">Amount</th>
-                        <th className="py-3 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm">
-                      {transactions.map((tx) => (
-                        <tr
-                          key={tx.uid}
-                          onClick={() => setSelectedTx(tx)}
-                          className="hover:bg-slate-50 cursor-pointer transition-colors"
+                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTx(tx)}
+                          className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
+                          title="Edit"
                         >
-                          <td className="py-3 px-4 font-mono-num text-xs text-slate-500 whitespace-nowrap">
-                            {tx.tx_code}
-                          </td>
-                          <td className="py-3 px-4 font-mono-num text-xs text-slate-600 whitespace-nowrap">
-                            {formatDateShort(tx.date)}
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {tx.tx_type === 'income' ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                                <ArrowUpRight className="w-3.5 h-3.5" />
-                                Income
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
-                                <ArrowDownRight className="w-3.5 h-3.5" />
-                                Expense
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                            {tx.tx_type === 'income' ? tx.source : tx.category_name}
-                            {tx.tx_type === 'expense' && tx.subcategory && (
-                              <span className="text-xs text-slate-500 font-normal ml-1">
-                                / {tx.subcategory}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-slate-600 max-w-xs truncate">
-                            {tx.tx_type === 'income'
-                              ? tx.allocations && tx.allocations.length > 0
-                                ? tx.allocations
-                                    .map((a) => `${a.category_name} (${formatINR(a.amount)})`)
-                                    .join(', ')
-                                : 'Unallocated income'
-                              : tx.description}
-                          </td>
-                          <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                            {tx.bank_name}
-                          </td>
-                          <td
-                            className={`py-3 px-4 text-right font-semibold font-mono-num whitespace-nowrap ${
-                              tx.tx_type === 'income' ? 'text-emerald-600' : 'text-red-600'
-                            }`}
-                          >
-                            {tx.tx_type === 'income' ? '+' : '-'}
-                            {formatINR(tx.amount)}
-                          </td>
-                          <td
-                            className="py-3 px-4 text-right whitespace-nowrap"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => setEditingTx(tx)}
-                              className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md"
-                              title="Edit transaction"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteTx(tx)}
-                              className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md ml-1"
-                              title="Delete transaction"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTx(tx)}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         </>
       ) : (
-        /* Audit Log View */
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        /* Audit Log */
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
           {auditLogs.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              No edits or deletions have been recorded yet. All modifications to transactions, banks, or categories are logged here automatically.
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+              No audit records logged yet.
             </div>
           ) : (
-            <div className="divide-y divide-slate-200">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {auditLogs.map((log) => (
-                <div key={log.id} className="p-4 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`font-semibold ${
-                          log.action === 'DELETE' ? 'text-red-600' : 'text-blue-600'
-                        }`}
-                      >
-                        {log.action}
-                      </span>
-                      <span className="text-slate-400">·</span>
-                      <span className="font-medium text-slate-800">{log.entity_type}</span>
-                      {log.tx_code && (
-                        <>
-                          <span className="text-slate-400">·</span>
-                          <span className="font-mono-num text-slate-600">{log.tx_code}</span>
-                        </>
-                      )}
-                    </div>
-                    <span className="font-mono-num text-slate-500">
+                <div key={log.id} className="p-4 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {log.action} {log.entity_type} {log.tx_code && `(${log.tx_code})`}
+                    </span>
+                    <span className="text-[11px] text-slate-400 font-mono-num">
                       {new Date(log.timestamp).toLocaleString('en-IN')}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 overflow-x-auto">
-                      <div className="font-semibold text-slate-600 mb-1">Original Values</div>
-                      <pre className="font-mono-num text-[11px] text-slate-700 whitespace-pre-wrap">
-                        {JSON.stringify(log.original_values, null, 2)}
-                      </pre>
-                    </div>
-                    <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 overflow-x-auto">
-                      <div className="font-semibold text-slate-600 mb-1">
-                        {log.changed_values ? 'Changed Values' : 'Deleted (No Replacement)'}
-                      </div>
-                      <pre className="font-mono-num text-[11px] text-slate-700 whitespace-pre-wrap">
-                        {log.changed_values ? JSON.stringify(log.changed_values, null, 2) : '—'}
-                      </pre>
-                    </div>
-                  </div>
+                  <pre className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl text-[11px] font-mono-num overflow-x-auto text-slate-700 dark:text-slate-300">
+                    {JSON.stringify(log.changed_values || log.original_values, null, 2)}
+                  </pre>
                 </div>
               ))}
             </div>
@@ -620,138 +469,71 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         </div>
       )}
 
-      {/* Transaction Detail Modal */}
+      {/* Transaction Detail Drawer / Modal */}
       {selectedTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-end sm:items-center justify-center sm:p-4">
-          <div className="w-full sm:max-w-lg bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-5 pb-safe">
-            <div className="flex items-start justify-between gap-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-end sm:items-center justify-center sm:p-4">
+          <div className="w-full sm:max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 pb-safe shadow-2xl">
+            <div className="flex items-start justify-between">
               <div>
-                <div className="flex items-center gap-2 text-xs text-slate-500 font-mono-num">
-                  <span>{selectedTx.tx_code}</span>
-                  <span>·</span>
-                  <span>{formatDateShort(selectedTx.date)}</span>
-                  <span>·</span>
-                  <span>{formatMonthLabel(selectedTx.month)}</span>
+                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
+                  {selectedTx.tx_code} • {formatDateShort(selectedTx.date)}
                 </div>
-                <h3 className="mt-1 text-lg font-bold text-slate-900">
-                  {selectedTx.tx_type === 'income'
-                    ? `${selectedTx.source} Income`
-                    : selectedTx.description}
+                <h3 className="mt-1 text-base font-bold text-slate-900 dark:text-white">
+                  {selectedTx.tx_type === 'income' ? `${selectedTx.source} Income` : selectedTx.description}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedTx(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600"
+                className="text-slate-400 hover:text-slate-600"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 py-3 border-y border-slate-200 text-sm">
+            <div className="grid grid-cols-2 gap-3 py-3 border-y border-slate-100 dark:border-slate-800 text-xs">
               <div>
-                <div className="text-xs text-slate-500">Amount</div>
-                <div
-                  className={`mt-0.5 text-lg font-bold font-mono-num ${
-                    selectedTx.tx_type === 'income' ? 'text-emerald-600' : 'text-red-600'
-                  }`}
-                >
-                  {selectedTx.tx_type === 'income' ? '+' : '-'}
-                  {formatINR(selectedTx.amount)}
-                </div>
+                <span className="text-slate-500 dark:text-slate-400 block">Amount</span>
+                <span className={`text-base font-extrabold font-mono-num ${selectedTx.tx_type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                  {selectedTx.tx_type === 'income' ? '+' : '-'} {formatINR(selectedTx.amount)}
+                </span>
               </div>
               <div>
-                <div className="text-xs text-slate-500">Bank Account</div>
-                <div className="mt-0.5 font-semibold text-blue-600">
-                  {selectedTx.bank_name}
-                  {selectedTx.bank_nickname ? ` (${selectedTx.bank_nickname})` : ''}
-                </div>
+                <span className="text-slate-500 dark:text-slate-400 block">Account</span>
+                <span className="font-semibold text-slate-900 dark:text-white">{selectedTx.bank_name}</span>
               </div>
-
-              {selectedTx.tx_type === 'expense' && (
-                <>
-                  <div>
-                    <div className="text-xs text-slate-500">Category</div>
-                    <div className="mt-0.5 font-medium text-slate-900">
-                      {selectedTx.category_name}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500">Subcategory</div>
-                    <div className="mt-0.5 text-slate-700">
-                      {selectedTx.subcategory || '—'}
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {selectedTx.tx_type === 'income' && (
-                <>
-                  <div>
-                    <div className="text-xs text-slate-500">Income Source</div>
-                    <div className="mt-0.5 font-medium text-slate-900">{selectedTx.source}</div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500">Unallocated Amount</div>
-                    <div className="mt-0.5 font-mono-num font-medium text-slate-900">
-                      {formatINR(selectedTx.unallocated_amount ?? 0)}
-                    </div>
-                  </div>
-                </>
-              )}
+              <div>
+                <span className="text-slate-500 dark:text-slate-400 block">Category</span>
+                <span className="font-semibold text-slate-900 dark:text-white">{selectedTx.category_name || selectedTx.source}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 dark:text-slate-400 block">Notes</span>
+                <span className="text-slate-700 dark:text-slate-300">{selectedTx.notes || '—'}</span>
+              </div>
             </div>
 
-            {selectedTx.tx_type === 'income' && (
-              <div>
-                <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
-                  Category Allocation Breakdown
-                </h4>
-                {selectedTx.allocations && selectedTx.allocations.length > 0 ? (
-                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 text-sm">
-                    {selectedTx.allocations.map((a) => (
-                      <div key={a.category_id} className="flex items-center justify-between px-3 py-2">
-                        <span className="text-slate-800">{a.category_name}</span>
-                        <span className="font-mono-num font-semibold text-slate-900">
-                          {formatINR(a.amount)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">No category allocations for this income.</p>
-                )}
-              </div>
-            )}
-
-            <div>
-              <div className="text-xs text-slate-500 mb-1">Notes</div>
-              <p className="text-sm text-slate-700">{selectedTx.notes || 'No notes'}</p>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => {
-                  const target = selectedTx;
+                  const t = selectedTx;
                   setSelectedTx(null);
-                  setConfirmDeleteTx(target);
+                  setConfirmDeleteTx(t);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-600 border border-red-200 hover:bg-red-50 rounded-lg"
+                className="px-3.5 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
+                Delete
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  const target = selectedTx;
+                  const t = selectedTx;
                   setSelectedTx(null);
-                  setEditingTx(target);
+                  setEditingTx(t);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
               >
-                <Pencil className="w-3.5 h-3.5" />
-                <span>Edit Transaction</span>
+                Edit
               </button>
             </div>
           </div>
@@ -760,21 +542,17 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
       {/* Delete Confirmation Modal */}
       {confirmDeleteTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-end sm:items-center justify-center sm:p-4">
-          <div className="w-full sm:max-w-md bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 space-y-4 pb-safe">
-            <h3 className="text-lg font-bold text-slate-900">
-              Delete {confirmDeleteTx.tx_code}?
-            </h3>
-            <p className="text-sm text-slate-600">
-              {confirmDeleteTx.tx_type === 'income'
-                ? `This will reverse ${formatINR(confirmDeleteTx.amount)} from ${confirmDeleteTx.bank_name} and remove its category allocations. An audit entry will be saved.`
-                : `This will refund ${formatINR(confirmDeleteTx.amount)} back to ${confirmDeleteTx.bank_name} and restore ${confirmDeleteTx.category_name} category balance. An audit entry will be saved.`}
+        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3 shadow-2xl">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">Delete {confirmDeleteTx.tx_code}?</h4>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              This will refund or reverse {formatINR(confirmDeleteTx.amount)} and update balances across {confirmDeleteTx.bank_name}.
             </p>
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setConfirmDeleteTx(null)}
-                className="min-h-[44px] px-4 py-2 text-sm font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+                className="px-3 py-1.5 text-xs text-slate-600 dark:text-slate-400"
               >
                 Cancel
               </button>
@@ -782,9 +560,9 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 type="button"
                 disabled={deleting}
                 onClick={() => handleDelete(confirmDeleteTx)}
-                className="min-h-[44px] px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg"
+                className="px-4 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl"
               >
-                {deleting ? 'Deleting...' : 'Confirm Delete'}
+                {deleting ? 'Deleting...' : 'Confirm'}
               </button>
             </div>
           </div>

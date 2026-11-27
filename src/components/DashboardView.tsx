@@ -53,13 +53,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [showBankBreakdown, setShowBankBreakdown] = useState(false);
   const [showLifetimeTotals, setShowLifetimeTotals] = useState(false);
 
-  // Enhancement 3: Set Target Budget Modal State
+  // Set Target Budget Modal State
   const [budgetModalCategory, setBudgetModalCategory] = useState<CategorySummary | null>(null);
   const [budgetInput, setBudgetInput] = useState<string>('');
   const [savingBudget, setSavingBudget] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
 
-  // Enhancement 4: Recent Transactions Filter & Search State
+  // Recent Transactions Filter & Search State
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'ai'>('all');
   const [txSearchQuery, setTxSearchQuery] = useState('');
 
@@ -103,13 +103,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleCreateBill = async (e: React.FormEvent) => {
     e.preventDefault();
     setBillError(null);
-    const amt = Number(billAmount);
     if (!billTitle.trim()) {
-      setBillError('Please enter a bill title.');
+      setBillError('Bill title is required.');
       return;
     }
+    const amt = Number(billAmount);
     if (!Number.isFinite(amt) || amt <= 0) {
-      setBillError('Please enter a valid bill amount.');
+      setBillError('Amount must be greater than zero.');
       return;
     }
 
@@ -119,7 +119,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         method: 'POST',
         body: JSON.stringify({
           title: billTitle.trim(),
-          amount: amt,
+          amount: roundMoney(amt),
           category_id: billCategoryId,
           bank_account_id: billBankId,
           due_day: billDueDay,
@@ -128,8 +128,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       });
       setShowAddBillModal(false);
       await fetchRecurringBills();
+      if (onRefresh) await onRefresh();
     } catch (err: any) {
-      setBillError(err?.message || 'Failed to save recurring bill.');
+      setBillError(err?.message || 'Failed to create recurring bill.');
     } finally {
       setSavingBill(false);
     }
@@ -139,9 +140,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setPayingBillId(billId);
     try {
       await apiFetch(`/api/recurring-bills/${billId}/pay`, { method: 'POST' });
-      await Promise.all([fetchRecurringBills(), onRefresh ? onRefresh() : Promise.resolve()]);
+      await fetchRecurringBills();
+      if (onRefresh) await onRefresh();
     } catch (err: any) {
-      alert(err?.message || 'Failed to pay bill.');
+      alert(err?.message || 'Failed to mark bill as paid.');
     } finally {
       setPayingBillId(null);
     }
@@ -168,7 +170,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return formatMonthLabel(selectedMonth);
   }, [selectedMonth]);
 
-  // Navigate months (Prev / Next)
   const currentMonthIndex = availableMonths.indexOf(selectedMonth);
 
   const handlePrevMonth = () => {
@@ -183,13 +184,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  // Period Metrics (Enhancement 1 & 2)
   const displayIncome = periodSummary?.periodIncome ?? totals.totalIncome;
   const displayExpenses = periodSummary?.periodExpenses ?? totals.totalExpenses;
   const displayNet = periodSummary?.periodNet ?? (totals.totalIncome - totals.totalExpenses);
   const displaySavingsRate = periodSummary?.savingsRate ?? 0;
 
-  // Enhancement 3: Save Category Monthly Budget
   const handleOpenBudgetModal = (cat: CategorySummary) => {
     setBudgetModalCategory(cat);
     setBudgetInput(cat.monthly_budget > 0 ? String(cat.monthly_budget) : '');
@@ -221,10 +220,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
   };
 
-  // Enhancement 4: Filter & Search Transactions
   const filteredTransactions = useMemo(() => {
     return recentTransactions.filter((tx) => {
-      // Type Filter
       if (txTypeFilter === 'income' && tx.tx_type !== 'income') return false;
       if (txTypeFilter === 'expense' && tx.tx_type !== 'expense') return false;
       if (txTypeFilter === 'ai') {
@@ -232,7 +229,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         if (!isAi) return false;
       }
 
-      // Search Query
       if (txSearchQuery.trim()) {
         const q = txSearchQuery.toLowerCase();
         const matchDesc = (tx.description || '').toLowerCase().includes(q);
@@ -248,21 +244,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [recentTransactions, txTypeFilter, txSearchQuery]);
 
   return (
-    <div className="space-y-8">
-      {/* ----------------- Enhancement 1: Period / Month Switcher ----------------- */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
+    <div className="space-y-6">
+      {/* ----------------- Month Switcher Bar ----------------- */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs">
         <div>
           <div className="flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-blue-600" />
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight">Dashboard</h1>
-            <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+            <Calendar className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">Overview</h1>
+            <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
               {monthLabel}
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             {selectedMonth === 'all'
-              ? 'Showing all-time cumulative transactions and metrics'
-              : `Tracking income, spending, and category budgets for ${monthLabel}`}
+              ? 'Showing all-time cumulative summary'
+              : `Tracking metrics for ${monthLabel}`}
           </p>
         </div>
 
@@ -274,7 +270,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={handlePrevMonth}
                 disabled={currentMonthIndex >= availableMonths.length - 1}
-                className="p-2 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent rounded-lg text-slate-600 transition"
+                className="p-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 rounded-xl text-slate-600 dark:text-slate-300 transition"
                 title="Previous Month"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -283,7 +279,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <select
                 value={selectedMonth}
                 onChange={(e) => onMonthChange(e.target.value)}
-                className="px-3 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 hover:bg-white focus:ring-2 focus:ring-blue-600 outline-none transition"
+                className="px-3 py-1.5 text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200 outline-none transition"
               >
                 <option value={currentMonthISO}>Current Month ({formatMonthLabel(currentMonthISO)})</option>
                 {availableMonths
@@ -300,7 +296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={handleNextMonth}
                 disabled={currentMonthIndex <= 0}
-                className="p-2 border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent rounded-lg text-slate-600 transition"
+                className="p-2 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 rounded-xl text-slate-600 dark:text-slate-300 transition"
                 title="Next Month"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -310,9 +306,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onMonthChange(currentMonthISO)}
-                  className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition"
+                  className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 rounded-xl transition"
                 >
-                  Jump to Today
+                  Today
                 </button>
               )}
             </>
@@ -320,49 +316,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* ----------------- Hero Balance + Streamlined Stat Cards (Enhancement 2) ----------------- */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Total Bank Balance Hero Card */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between shadow-xs">
+      {/* ----------------- Hero Total Balance + Streamlined Metrics ----------------- */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Total Bank Balance Card */}
+        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between shadow-xs">
           <div>
             <button
               type="button"
               onClick={() => setShowBankBreakdown((prev) => !prev)}
               aria-expanded={showBankBreakdown}
-              className="w-full text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-lg"
+              className="w-full text-left group rounded-lg"
             >
               <div className="flex items-center justify-between gap-4">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Total Bank Balance
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 group-hover:text-blue-700 whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 group-hover:underline whitespace-nowrap shrink-0">
                   <span>
                     {showBankBreakdown ? 'Hide accounts' : `${bankAccounts.length} accounts`}
                   </span>
                   {showBankBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </span>
               </div>
-              <div className="mt-2 text-3xl sm:text-4xl font-extrabold text-blue-600 font-mono-num tracking-tight">
+              <div className="mt-2 text-3xl sm:text-4xl font-extrabold text-blue-600 dark:text-blue-400 font-mono-num tracking-tight">
                 {formatINR(totals.totalBankBalance)}
               </div>
-              <p className="mt-1 text-xs text-slate-400">
-                Real cash holdings across your {bankAccounts.length} bank {bankAccounts.length === 1 ? 'account' : 'accounts'}
+              <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                Holdings across {bankAccounts.length} bank account{bankAccounts.length === 1 ? '' : 's'}
               </p>
             </button>
 
             {showBankBreakdown && (
-              <div className="mt-4 pt-3 border-t border-slate-100 space-y-2">
+              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                 {bankAccounts.map((bank) => (
                   <div
                     key={bank.id}
-                    className="flex items-center justify-between gap-3 py-1.5 px-2.5 rounded-lg bg-slate-50 text-xs"
+                    className="flex items-center justify-between gap-3 py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs"
                   >
                     <div className="flex items-center gap-2 truncate">
-                      <Building2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      <span className="font-semibold text-slate-900 truncate">{bank.bank_name}</span>
+                      <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="font-semibold text-slate-900 dark:text-white truncate">{bank.bank_name}</span>
                       {bank.nickname && <span className="text-slate-400">({bank.nickname})</span>}
                     </div>
-                    <span className="font-bold text-blue-600 font-mono-num shrink-0">
+                    <span className="font-bold text-blue-600 dark:text-blue-400 font-mono-num shrink-0">
                       {formatINR(bank.current_balance)}
                     </span>
                   </div>
@@ -371,7 +367,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
 
-          <div className="mt-6 pt-5 border-t border-slate-100 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <button
               type="button"
               onClick={() => onNavigate('add-money')}
@@ -388,61 +384,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Minus className="w-3.5 h-3.5" />
               <span>Add Expense</span>
             </button>
-            {onOpenAiQuickExpense && (
-              <button
-                type="button"
-                onClick={onOpenAiQuickExpense}
-                className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 rounded-xl shadow-xs transition"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>AI Quick Add</span>
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => onNavigate('banks')}
-              className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+              onClick={() => onNavigate('vault')}
+              className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition"
             >
-              <span>Banks</span>
+              <span>Manage Vault</span>
             </button>
           </div>
         </div>
 
-        {/* ----------------- Enhancement 2: 3 Streamlined Period Stat Cards ----------------- */}
+        {/* 3 Metric Cards */}
         <div className="lg:col-span-7 flex flex-col justify-between space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 h-full">
             {/* 1. Period Income */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {selectedMonth === 'all' ? 'Total Income' : 'Month Inflow'}
                 </span>
-                <span className="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg">
+                <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-lg">
                   <ArrowUpRight className="w-4 h-4" />
                 </span>
               </div>
               <div className="mt-3">
-                <div className="text-2xl font-extrabold text-emerald-600 font-mono-num">
+                <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num">
                   {formatINR(displayIncome)}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  {selectedMonth === 'all' ? 'Lifetime inflows' : `Income in ${monthLabel}`}
+                  {selectedMonth === 'all' ? 'Lifetime inflows' : `Inflow in ${monthLabel}`}
                 </p>
               </div>
             </div>
 
             {/* 2. Period Expenses */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   {selectedMonth === 'all' ? 'Total Spent' : 'Month Outflow'}
                 </span>
-                <span className="p-1.5 bg-rose-50 text-rose-600 rounded-lg">
+                <span className="p-1.5 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 rounded-lg">
                   <ArrowDownRight className="w-4 h-4" />
                 </span>
               </div>
               <div className="mt-3">
-                <div className="text-2xl font-extrabold text-rose-600 font-mono-num">
+                <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 font-mono-num">
                   {formatINR(displayExpenses)}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
@@ -451,15 +437,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             </div>
 
-            {/* 3. Net Savings / Cashflow */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+            {/* 3. Net Cash Flow */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Net Cash Flow
                 </span>
                 <span
                   className={`p-1.5 rounded-lg ${
-                    displayNet >= 0 ? 'bg-blue-50 text-blue-600' : 'bg-amber-50 text-amber-600'
+                    displayNet >= 0
+                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
+                      : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'
                   }`}
                 >
                   <PiggyBank className="w-4 h-4" />
@@ -468,7 +456,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="mt-3">
                 <div
                   className={`text-2xl font-extrabold font-mono-num ${
-                    displayNet >= 0 ? 'text-blue-600' : 'text-amber-600'
+                    displayNet >= 0
+                      ? 'text-blue-600 dark:text-blue-400'
+                      : 'text-amber-600 dark:text-amber-400'
                   }`}
                 >
                   {displayNet >= 0 ? '+' : ''}
@@ -478,8 +468,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span
                     className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
                       displayNet >= 0
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : 'bg-rose-50 text-rose-700'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
                     }`}
                   >
                     {displayNet >= 0 ? `${displaySavingsRate}% Saved` : 'Deficit'}
@@ -489,26 +479,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Toggle to inspect lifetime allocated / unallocated if needed */}
           <div className="text-right">
             <button
               type="button"
               onClick={() => setShowLifetimeTotals((prev) => !prev)}
-              className="text-xs text-slate-500 hover:text-blue-600 transition"
+              className="text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition"
             >
-              {showLifetimeTotals ? 'Hide envelope allocation details' : 'Show envelope allocation details'}
+              {showLifetimeTotals ? 'Hide envelope details' : 'Show envelope details'}
             </button>
             {showLifetimeTotals && (
-              <div className="mt-2 p-3 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-2 gap-4 text-xs text-left">
+              <div className="mt-2 p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl grid grid-cols-2 gap-4 text-xs text-left">
                 <div>
-                  <span className="text-slate-500 block">Total Lifetime Allocated:</span>
-                  <span className="font-bold text-slate-900 font-mono-num">
+                  <span className="text-slate-500 dark:text-slate-400 block">Total Lifetime Allocated:</span>
+                  <span className="font-bold text-slate-900 dark:text-white font-mono-num">
                     {formatINR(totals.totalAllocated)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block">Total Unallocated Income:</span>
-                  <span className="font-bold text-slate-900 font-mono-num">
+                  <span className="text-slate-500 dark:text-slate-400 block">Total Unallocated Income:</span>
+                  <span className="font-bold text-slate-900 dark:text-white font-mono-num">
                     {formatINR(totals.totalUnallocated)}
                   </span>
                 </div>
@@ -518,33 +507,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* ----------------- Recurring Bills & Subscriptions Widget ----------------- */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100">
+      {/* ----------------- Upcoming Bills & Subscriptions Widget ----------------- */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
               <BellRing className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Upcoming Bills & Subscriptions</h2>
-              <p className="text-xs text-slate-500">
-                Track monthly recurring payments (Rent, Netflix, WiFi, EMIs, SIPs)
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Upcoming Bills & Subscriptions</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Track monthly recurring payments (Rent, Netflix, Broadband, EMIs)
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleOpenAddBillModal}
-            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition"
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-xl transition"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>+ Add Subscription / Bill</span>
+            <span>+ Add Subscription</span>
           </button>
         </div>
 
         {recurringBills.length === 0 ? (
-          <div className="py-6 text-center text-xs text-slate-400">
-            No recurring bills added yet. Click "+ Add Subscription / Bill" to track rent, streaming, or utility bill dates!
+          <div className="py-6 text-center text-xs text-slate-400 dark:text-slate-500">
+            No recurring bills added yet.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -556,49 +545,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   key={bill.id}
                   className={`p-3.5 rounded-xl border flex flex-col justify-between transition ${
                     bill.is_paid_this_month
-                      ? 'bg-emerald-50/30 border-emerald-200'
+                      ? 'bg-emerald-50/30 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
                       : isOverdue
-                      ? 'bg-rose-50/30 border-rose-200'
-                      : 'bg-slate-50/50 border-slate-200'
+                      ? 'bg-rose-50/30 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/60'
+                      : 'bg-slate-50/50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800'
                   }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h4 className="text-sm font-bold text-slate-900 truncate">{bill.title}</h4>
-                        <span className="text-[11px] text-slate-500 block truncate">
+                        <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">{bill.title}</h4>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
                           {bill.category_name} • via {bill.bank_name}
                         </span>
                       </div>
-                      <span className="text-sm font-extrabold text-slate-900 font-mono-num shrink-0">
+                      <span className="text-sm font-extrabold text-slate-900 dark:text-white font-mono-num shrink-0">
                         {formatINR(bill.amount)}
                       </span>
                     </div>
 
                     <div className="mt-2.5 flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-1 text-slate-500 text-[11px]">
+                      <div className="flex items-center gap-1 text-slate-500 dark:text-slate-400 text-[11px]">
                         <Clock className="w-3 h-3 text-slate-400" />
                         <span>Due {bill.due_day}th of month</span>
                       </div>
 
                       {bill.is_paid_this_month ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-100/60 px-2 py-0.5 rounded-full">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100/60 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>Paid</span>
                         </span>
                       ) : isOverdue ? (
-                        <span className="text-[11px] font-semibold text-rose-700 bg-rose-100/60 px-2 py-0.5 rounded-full">
+                        <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 bg-rose-100/60 dark:bg-rose-950/60 px-2 py-0.5 rounded-full">
                           Due
                         </span>
                       ) : (
-                        <span className="text-[11px] font-semibold text-slate-600 bg-slate-200/60 px-2 py-0.5 rounded-full">
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 bg-slate-200/60 dark:bg-slate-700/60 px-2 py-0.5 rounded-full">
                           Upcoming
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => handleDeleteBill(bill.id)}
@@ -631,83 +620,79 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
       </section>
 
-      {/* ----------------- Enhancement 3: Category Monthly Budgets & Spending ----------------- */}
+      {/* ----------------- Category Budgets Quick Cards ----------------- */}
       <section>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
           <div>
             <div className="flex items-center gap-2">
-              <Target className="w-5 h-5 text-indigo-600" />
-              <h2 className="text-lg font-bold text-slate-900 tracking-tight">
-                Category Spending & Monthly Budgets
+              <Target className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
+                Category Spending & Budgets
               </h2>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Spending for <span className="font-semibold text-slate-700">{monthLabel}</span> against your target budgets. Click any target to edit.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Spending for <span className="font-semibold text-slate-700 dark:text-slate-300">{monthLabel}</span>
             </p>
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('categories')}
-            className="text-xs font-semibold text-blue-600 hover:text-blue-700 self-start sm:self-auto"
+            onClick={() => onNavigate('vault')}
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline self-start sm:self-auto"
           >
-            Manage Category Envelopes →
+            All Budgets in Vault →
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
           {categories.map((cat) => {
             const hasMonthlyBudget = cat.monthly_budget > 0;
             const spentThisPeriod = selectedMonth === 'all' ? cat.spent_amount : (cat.spent_in_period || 0);
-
             const pctOfBudget = hasMonthlyBudget
               ? Math.min(100, Math.round((spentThisPeriod / cat.monthly_budget) * 100))
               : 0;
-
             const isOverMonthlyBudget = hasMonthlyBudget && spentThisPeriod > cat.monthly_budget;
 
             return (
               <div
                 key={cat.id}
-                className="bg-white border border-slate-200 rounded-2xl p-4 flex flex-col justify-between hover:shadow-xs transition"
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col justify-between hover:shadow-xs transition"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-slate-900 truncate">{cat.name}</h3>
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">{cat.name}</h3>
                     <button
                       type="button"
                       onClick={() => onNavigate('add-expense', cat.id)}
-                      className="px-2 py-0.5 text-xs font-medium text-rose-600 hover:bg-rose-50 rounded-md transition"
+                      className="px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition"
                     >
                       Spend
                     </button>
                   </div>
 
-                  {/* Spent in this period */}
-                  <div className="mt-3">
+                  <div className="mt-2.5">
                     <div className="flex items-baseline justify-between">
-                      <span className="text-xs text-slate-500">Spent in period:</span>
-                      <span className="text-base font-extrabold text-slate-900 font-mono-num">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Spent:</span>
+                      <span className="text-sm font-extrabold text-slate-900 dark:text-white font-mono-num">
                         {formatINR(spentThisPeriod)}
                       </span>
                     </div>
 
-                    {/* Target Monthly Budget Row */}
-                    <div className="mt-1 flex items-center justify-between text-xs">
-                      <span className="text-slate-500">Monthly Target:</span>
+                    <div className="mt-1 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500 dark:text-slate-400">Target:</span>
                       <button
                         type="button"
                         onClick={() => handleOpenBudgetModal(cat)}
-                        className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:text-indigo-800 transition"
-                        title="Click to set/edit monthly budget"
+                        className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        title="Edit monthly budget"
                       >
                         {hasMonthlyBudget ? (
                           <>
                             <span className="font-mono-num">{formatINR(cat.monthly_budget)}</span>
-                            <Edit2 className="w-3 h-3 text-slate-400 hover:text-indigo-600" />
+                            <Edit2 className="w-3 h-3 text-slate-400" />
                           </>
                         ) : (
-                          <span className="text-slate-400 hover:text-indigo-600 underline decoration-dotted">
-                            + Set Target
+                          <span className="text-slate-400 underline decoration-dotted">
+                            + Set Cap
                           </span>
                         )}
                       </button>
@@ -715,11 +700,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                 </div>
 
-                {/* Progress bar */}
-                <div className="mt-3 pt-3 border-t border-slate-100">
+                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
                   {hasMonthlyBudget ? (
                     <div>
-                      <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
                             isOverMonthlyBudget
@@ -731,31 +715,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           style={{ width: `${pctOfBudget}%` }}
                         />
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[11px] font-medium">
-                        <span
-                          className={
-                            isOverMonthlyBudget
-                              ? 'text-rose-600'
-                              : pctOfBudget >= 80
-                              ? 'text-amber-700'
-                              : 'text-emerald-700'
-                          }
-                        >
-                          {isOverMonthlyBudget
-                            ? `Over by ${formatINR(spentThisPeriod - cat.monthly_budget)}`
-                            : `${100 - pctOfBudget}% remaining`}
-                        </span>
-                        <span className="text-slate-400 font-mono-num">{pctOfBudget}%</span>
+                      <div className="mt-1 flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                        <span>{isOverMonthlyBudget ? 'Over Budget' : `${100 - pctOfBudget}% left`}</span>
+                        <span className="font-mono-num">{pctOfBudget}%</span>
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[11px] text-slate-400 flex items-center justify-between">
-                      <span>Remaining envelope:</span>
-                      <span
-                        className={`font-mono-num font-semibold ${
-                          cat.remaining_balance < 0 ? 'text-rose-600' : 'text-slate-600'
-                        }`}
-                      >
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                      <span>Available:</span>
+                      <span className={`font-mono-num font-bold ${cat.remaining_balance < 0 ? 'text-rose-500' : 'text-slate-700 dark:text-slate-300'}`}>
                         {formatINR(cat.remaining_balance)}
                       </span>
                     </div>
@@ -767,18 +735,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* ----------------- Enhancement 4: Recent Activity with Filters & Search ----------------- */}
+      {/* ----------------- Recent Activity Section ----------------- */}
       <section>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight">Recent Activity</h2>
-            <p className="text-xs text-slate-500">
-              Showing entries for <span className="font-semibold text-slate-700">{monthLabel}</span>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">Recent Activity</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Transactions for <span className="font-semibold text-slate-700 dark:text-slate-300">{monthLabel}</span>
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Search Input */}
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
               <input
@@ -786,28 +753,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 placeholder="Search description, category..."
                 value={txSearchQuery}
                 onChange={(e) => setTxSearchQuery(e.target.value)}
-                className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:ring-2 focus:ring-blue-600 outline-none w-48 sm:w-56 transition"
+                className="pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none w-44 sm:w-52"
               />
               {txSearchQuery && (
                 <button
                   type="button"
                   onClick={() => setTxSearchQuery('')}
-                  className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-2 top-2 text-slate-400"
                 >
                   <X className="w-3 h-3" />
                 </button>
               )}
             </div>
 
-            {/* Quick Type Filter Pills */}
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-xs font-semibold">
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setTxTypeFilter('all')}
-                className={`px-2.5 py-1 rounded-md transition ${
+                className={`px-2.5 py-1 rounded-lg transition ${
                   txTypeFilter === 'all'
-                    ? 'bg-white text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
                 All
@@ -815,140 +781,99 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setTxTypeFilter('expense')}
-                className={`px-2.5 py-1 rounded-md transition ${
+                className={`px-2.5 py-1 rounded-lg transition ${
                   txTypeFilter === 'expense'
-                    ? 'bg-white text-rose-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                Expenses
+                Expense
               </button>
               <button
                 type="button"
                 onClick={() => setTxTypeFilter('income')}
-                className={`px-2.5 py-1 rounded-md transition ${
+                className={`px-2.5 py-1 rounded-lg transition ${
                   txTypeFilter === 'income'
-                    ? 'bg-white text-emerald-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
                 Income
-              </button>
-              <button
-                type="button"
-                onClick={() => setTxTypeFilter('ai')}
-                className={`px-2.5 py-1 rounded-md transition ${
-                  txTypeFilter === 'ai'
-                    ? 'bg-white text-indigo-700 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                AI Quick
               </button>
             </div>
 
             <button
               type="button"
               onClick={() => onNavigate('history')}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 whitespace-nowrap ml-1"
+              className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap ml-1"
             >
-              Full History →
+              Full Ledger →
             </button>
           </div>
         </div>
 
         {filteredTransactions.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center">
-            <p className="text-sm text-slate-500">
-              {txSearchQuery || txTypeFilter !== 'all'
-                ? 'No transactions matched your filters.'
-                : 'No transactions recorded for this period yet.'}
-            </p>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+            No transactions found matching your filters.
           </div>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            {/* Desktop Table */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/75 text-xs font-semibold text-slate-500">
-                    <th className="py-3 px-4">Code</th>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Type</th>
-                    <th className="py-3 px-4">Description</th>
-                    <th className="py-3 px-4">Category / Source</th>
-                    <th className="py-3 px-4">Bank</th>
-                    <th className="py-3 px-4 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {filteredTransactions.map((tx) => (
-                    <tr
-                      key={tx.uid}
-                      onClick={() => onNavigate('history')}
-                      className="hover:bg-slate-50 cursor-pointer transition-colors"
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+            {/* Responsive List / Table */}
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredTransactions.map((tx) => (
+                <div
+                  key={tx.uid}
+                  onClick={() => onNavigate('history')}
+                  className="p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        tx.tx_type === 'income'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                      }`}
                     >
-                      <td className="py-3 px-4 font-mono-num text-slate-500 whitespace-nowrap">
-                        {tx.tx_code}
-                      </td>
-                      <td className="py-3 px-4 font-mono-num text-slate-600 whitespace-nowrap">
-                        {formatDateShort(tx.date)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        {tx.tx_type === 'income' ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md">
-                            <ArrowUpRight className="w-3 h-3" />
-                            Income
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-semibold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md">
-                            <ArrowDownRight className="w-3 h-3" />
-                            Expense
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-slate-900 font-medium max-w-xs truncate">
+                      {tx.tx_type === 'income' ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 dark:text-white truncate">
                         {tx.description || tx.source}
-                        {tx.notes?.includes('AI') && (
-                          <span className="ml-1.5 text-[10px] px-1.5 py-0.5 bg-indigo-50 text-indigo-700 rounded-full font-semibold">
-                            AI
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 truncate">
-                        {tx.category_name || tx.source || '—'}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                        {tx.bank_name}
-                      </td>
-                      <td
-                        className={`py-3 px-4 text-right font-bold font-mono-num whitespace-nowrap ${
-                          tx.tx_type === 'income' ? 'text-emerald-600' : 'text-rose-600'
-                        }`}
-                      >
-                        {tx.tx_type === 'income' ? '+' : '-'}
-                        {formatINR(tx.amount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {formatDateShort(tx.date)} • {tx.category_name || tx.source} • {tx.bank_name}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    <div
+                      className={`font-extrabold font-mono-num text-sm ${
+                        tx.tx_type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {tx.tx_type === 'income' ? '+' : '-'}
+                      {formatINR(tx.amount)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono-num">
+                      {tx.tx_code}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         )}
       </section>
 
-      {/* ----------------- Enhancement 3 Modal: Set Target Monthly Budget ----------------- */}
+      {/* Target Monthly Budget Modal */}
       {budgetModalCategory && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">
-                  Set Monthly Target: {budgetModalCategory.name}
-                </h3>
-              </div>
+        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Monthly Target: {budgetModalCategory.name}
+              </h3>
               <button
                 type="button"
                 onClick={() => setBudgetModalCategory(null)}
@@ -958,47 +883,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveBudget} className="p-5 space-y-4">
+            <form onSubmit={handleSaveBudget} className="space-y-4">
               {budgetError && (
-                <div className="p-3 text-xs bg-rose-50 text-rose-700 border border-rose-200 rounded-lg">
+                <div className="p-3 text-xs bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 rounded-xl">
                   {budgetError}
                 </div>
               )}
-
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Monthly Budget Target (₹)
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Budget Target (₹)
                 </label>
                 <input
                   type="number"
                   min="0"
                   step="any"
-                  placeholder="e.g., 5000"
+                  placeholder="e.g. 5000"
                   value={budgetInput}
                   onChange={(e) => setBudgetInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-bold text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-600 outline-none"
+                  className="w-full px-3 py-2 text-sm font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num"
                   autoFocus
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Enter 0 to remove target budget. This target will compare against your monthly spending.
-                </p>
               </div>
-
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setBudgetModalCategory(null)}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+                  className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-400"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingBudget}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5"
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
                 >
-                  {savingBudget && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Save Target</span>
+                  Save Target
                 </button>
               </div>
             </form>
@@ -1008,68 +927,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Add Recurring Bill Modal */}
       {showAddBillModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                  <BellRing className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Add Recurring Bill</h3>
-                  <p className="text-xs text-slate-500">Rent, Netflix, Broadband, EMI, SIP</p>
-                </div>
-              </div>
+        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">Add Recurring Subscription</h3>
               <button
                 type="button"
                 onClick={() => setShowAddBillModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-md"
+                className="text-slate-400 hover:text-slate-600"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {billError && (
-              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+              <div className="p-3 rounded-xl bg-red-50 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
                 {billError}
               </div>
             )}
 
-            <form onSubmit={handleCreateBill} className="space-y-3.5">
+            <form onSubmit={handleCreateBill} className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Bill Title <span className="text-red-600">*</span>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Title
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g., PG Rent, Netflix 4K, ACT Broadband"
+                  placeholder="e.g. Netflix, PG Rent, WiFi"
                   value={billTitle}
                   onChange={(e) => setBillTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Amount (₹) <span className="text-red-600">*</span>
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Amount (₹)</label>
                   <input
                     type="number"
                     min="1"
                     step="any"
                     required
-                    placeholder="e.g., 7500"
+                    placeholder="7500"
                     value={billAmount}
                     onChange={(e) => setBillAmount(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-semibold border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-600 font-mono-num"
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Due Day of Month
-                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Due Day</label>
                   <input
                     type="number"
                     min="1"
@@ -1077,18 +984,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     required
                     value={billDueDay}
                     onChange={(e) => setBillDueDay(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Category</label>
                   <select
                     value={billCategoryId}
                     onChange={(e) => setBillCategoryId(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                   >
                     {categories.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -1098,11 +1005,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Paid From</label>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Paid From</label>
                   <select
                     value={billBankId}
                     onChange={(e) => setBillBankId(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-600"
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
                   >
                     {bankAccounts.map((b) => (
                       <option key={b.id} value={b.id}>
@@ -1113,32 +1020,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Notes (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g., Autopay active on 5th"
-                  value={billNotes}
-                  onChange={(e) => setBillNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-indigo-600"
-                />
-              </div>
-
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowAddBillModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+                  className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-400"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingBill}
-                  className="px-5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg flex items-center gap-1.5"
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
                 >
-                  {savingBill && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Save Recurring Bill</span>
+                  Save Subscription
                 </button>
               </div>
             </form>

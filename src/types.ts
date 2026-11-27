@@ -1,11 +1,12 @@
 export type NavPage =
   | 'dashboard'
-  | 'banks'
-  | 'add-money'
-  | 'add-expense'
-  | 'categories'
   | 'history'
-  | 'reports';
+  | 'vault'
+  | 'reports'
+  | 'banks'
+  | 'categories'
+  | 'add-money'
+  | 'add-expense';
 
 export interface BankAccount {
   id: number;
