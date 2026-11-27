@@ -4,18 +4,13 @@ import {
   ChevronUp,
   ChevronLeft,
   ChevronRight,
-  Plus,
   Building2,
   ArrowUpRight,
   ArrowDownRight,
-  Calendar,
   Target,
   Search,
-  Check,
   X,
   PiggyBank,
-  Edit2,
-  Wallet,
 } from 'lucide-react';
 import type {
   BootstrapData,
@@ -41,12 +36,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRefresh,
 }) => {
   const [showBankBreakdown, setShowBankBreakdown] = useState(false);
-
-  // Set Target Budget Modal State
-  const [budgetModalCategory, setBudgetModalCategory] = useState<CategorySummary | null>(null);
-  const [budgetInput, setBudgetInput] = useState<string>('');
-  const [savingBudget, setSavingBudget] = useState(false);
-  const [budgetError, setBudgetError] = useState<string | null>(null);
 
   // Recent Transactions Filter & Search State
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'ai'>('all');
@@ -82,37 +71,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const displayNet = periodSummary?.periodNet ?? (totals.totalIncome - totals.totalExpenses);
   const displaySavingsRate = periodSummary?.savingsRate ?? 0;
 
-  const handleOpenBudgetModal = (cat: CategorySummary) => {
-    setBudgetModalCategory(cat);
-    setBudgetInput(cat.monthly_budget > 0 ? String(cat.monthly_budget) : '');
-    setBudgetError(null);
-  };
-
-  const handleSaveBudget = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!budgetModalCategory) return;
-    const num = Number(budgetInput);
-    if (!Number.isFinite(num) || num < 0) {
-      setBudgetError('Budget must be zero or a positive amount.');
-      return;
-    }
-
-    setSavingBudget(true);
-    setBudgetError(null);
-    try {
-      await apiFetch(`/api/categories/${budgetModalCategory.id}/budget`, {
-        method: 'PUT',
-        body: JSON.stringify({ monthly_budget: roundMoney(num) }),
-      });
-      setBudgetModalCategory(null);
-      if (onRefresh) await onRefresh();
-    } catch (err: any) {
-      setBudgetError(err?.message || 'Failed to update target budget.');
-    } finally {
-      setSavingBudget(false);
-    }
-  };
-
   const filteredTransactions = useMemo(() => {
     return recentTransactions.filter((tx) => {
       if (txTypeFilter === 'income' && tx.tx_type !== 'income') return false;
@@ -141,15 +99,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* ----------------- Modern Unified Executive Financial Hero ----------------- */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xs transition-all">
         {/* Top Header Row: Period & Month Switcher */}
-        <div className="flex items-center justify-between gap-3 pb-3 sm:pb-4 border-b border-slate-100 dark:border-slate-800/80">
+        <div className="flex items-center justify-between gap-2 pb-3 sm:pb-4 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
             <span className="text-xs font-bold text-slate-700 dark:text-slate-300 truncate">
-              {monthLabel} Overview
+              Overview
             </span>
           </div>
 
-          {/* Minimal Inline Month Switcher */}
+          {/* Minimal Inline Month Stepper */}
           {onMonthChange && (
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -158,6 +116,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 disabled={currentMonthIndex >= availableMonths.length - 1}
                 className="w-7 h-7 flex items-center justify-center border border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-lg text-slate-600 dark:text-slate-300 transition-all active:scale-95"
                 title="Previous Month"
+                aria-label="Previous Month"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
@@ -166,7 +125,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <select
                   value={selectedMonth}
                   onChange={(e) => onMonthChange(e.target.value)}
-                  className="appearance-none pl-2.5 pr-6 py-1 text-xs font-semibold bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-lg text-slate-800 dark:text-slate-200 outline-none cursor-pointer hover:border-slate-300 transition-all"
+                  className="appearance-none pl-2.5 pr-6 py-1 text-xs font-bold bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-lg text-slate-900 dark:text-white outline-none cursor-pointer hover:border-slate-300 transition-all"
                 >
                   <option value={currentMonthISO}>{formatMonthLabel(currentMonthISO)}</option>
                   {availableMonths
@@ -178,7 +137,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     ))}
                   <option value="all">Lifetime</option>
                 </select>
-                <ChevronDown className="w-3 h-3 text-slate-400 absolute right-2 top-2 pointer-events-none" />
+                <ChevronDown className="w-3 h-3 text-slate-400 absolute right-1.5 top-2 pointer-events-none" />
               </div>
 
               <button
@@ -187,6 +146,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 disabled={currentMonthIndex <= 0}
                 className="w-7 h-7 flex items-center justify-center border border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-lg text-slate-600 dark:text-slate-300 transition-all active:scale-95"
                 title="Next Month"
+                aria-label="Next Month"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -318,30 +278,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* ----------------- Category Budgets Quick Cards ----------------- */}
+      {/* ----------------- Category Spending Summary ----------------- */}
       <section>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <Target className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-              <h2 className="text-base font-bold text-slate-900 dark:text-white tracking-tight">
-                Category Spending & Budgets
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Spending for <span className="font-semibold text-slate-700 dark:text-slate-300">{monthLabel}</span>
-            </p>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight">
+              Category Spending
+            </h2>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('vault')}
-            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline self-start sm:self-auto"
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
           >
-            All Budgets in Vault →
+            Vault Budgets →
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
           {categories.map((cat) => {
             const hasMonthlyBudget = cat.monthly_budget > 0;
             const spentThisPeriod = selectedMonth === 'all' ? cat.spent_amount : (cat.spent_in_period || 0);
@@ -353,54 +308,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             return (
               <div
                 key={cat.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-col justify-between hover:shadow-xs transition"
+                onClick={() => onNavigate('add-expense', cat.id)}
+                role="button"
+                tabIndex={0}
+                className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-xs transition-all active:scale-[0.99] cursor-pointer"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">{cat.name}</h3>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('add-expense', cat.id)}
-                      className="px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition"
-                    >
-                      Spend
-                    </button>
-                  </div>
-
-                  <div className="mt-2.5">
-                    <div className="flex items-baseline justify-between">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Spent:</span>
-                      <span className="text-sm font-extrabold text-slate-900 dark:text-white font-mono-num">
-                        {formatINR(spentThisPeriod)}
-                      </span>
-                    </div>
-
-                    <div className="mt-1 flex items-center justify-between text-[11px]">
-                      <span className="text-slate-500 dark:text-slate-400">Target:</span>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenBudgetModal(cat)}
-                        className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                        title="Edit monthly budget"
-                      >
-                        {hasMonthlyBudget ? (
-                          <>
-                            <span className="font-mono-num">{formatINR(cat.monthly_budget)}</span>
-                            <Edit2 className="w-3 h-3 text-slate-400" />
-                          </>
-                        ) : (
-                          <span className="text-slate-400 underline decoration-dotted">
-                            + Set Cap
-                          </span>
-                        )}
-                      </button>
-                    </div>
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {cat.name}
+                    </span>
+                    <span className="text-xs font-black text-slate-900 dark:text-white font-mono-num tabular-nums shrink-0">
+                      {formatINR(spentThisPeriod)}
+                    </span>
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
                   {hasMonthlyBudget ? (
-                    <div>
+                    <div className="space-y-1">
                       <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
@@ -413,15 +339,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           style={{ width: `${pctOfBudget}%` }}
                         />
                       </div>
-                      <div className="mt-1 flex items-center justify-between text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                        <span>{isOverMonthlyBudget ? 'Over Budget' : `${100 - pctOfBudget}% left`}</span>
-                        <span className="font-mono-num">{pctOfBudget}%</span>
+                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono-num">
+                        <span>{isOverMonthlyBudget ? 'Over Budget' : `Cap: ${formatINR(cat.monthly_budget)}`}</span>
+                        <span>{pctOfBudget}%</span>
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
                       <span>Available:</span>
-                      <span className={`font-mono-num font-bold ${cat.remaining_balance < 0 ? 'text-rose-500' : 'text-slate-700 dark:text-slate-300'}`}>
+                      <span className={`font-mono-num font-semibold ${cat.remaining_balance < 0 ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
                         {formatINR(cat.remaining_balance)}
                       </span>
                     </div>
@@ -563,65 +489,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
       </section>
-
-      {/* Target Monthly Budget Modal */}
-      {budgetModalCategory && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Monthly Target: {budgetModalCategory.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setBudgetModalCategory(null)}
-                className="text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveBudget} className="space-y-4">
-              {budgetError && (
-                <div className="p-3 text-xs bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 rounded-xl">
-                  {budgetError}
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Budget Target (₹)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g. 5000"
-                  value={budgetInput}
-                  onChange={(e) => setBudgetInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-bold bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num"
-                  autoFocus
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setBudgetModalCategory(null)}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingBudget}
-                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
-                >
-                  Save Target
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

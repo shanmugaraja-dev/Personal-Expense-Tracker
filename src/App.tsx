@@ -379,14 +379,6 @@ export default function App() {
                 {activeNavLabel}
               </span>
             </div>
-            {/* Quick Bank Balance Badge on Mobile/Tablet (Hidden in Vault tab) */}
-            {activePage !== 'vault' && (
-              <div className="lg:hidden ml-1">
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 font-mono-num tabular-nums">
-                  {formatINR(bootstrap.totals.totalBankBalance)}
-                </span>
-              </div>
-            )}
           </div>
 
           {/* Minimal Header Actions: Only Theme Toggle + Profile */}

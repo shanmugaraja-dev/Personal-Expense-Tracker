@@ -304,24 +304,24 @@ export const VaultView: React.FC<VaultViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Sub Tabs Segmented Control: Accounts | Categories | Budgets | Transfers */}
-      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl flex items-center gap-1 overflow-x-auto scrollbar-none">
+      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl grid grid-cols-4 gap-1">
         <button
           type="button"
           onClick={() => setSubTab('accounts')}
-          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'accounts'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <Building2 className="w-4 h-4 shrink-0" />
-          <span className="truncate">Accounts ({bankAccounts.length})</span>
+          <span className="truncate">Accounts</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSubTab('categories')}
-          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'categories'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -334,20 +334,20 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('budgets')}
-          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'budgets'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <Target className="w-4 h-4 shrink-0" />
-          <span className="truncate">Budgets ({categories.length})</span>
+          <span className="truncate">Budgets</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSubTab('transfers')}
-          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'transfers'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'

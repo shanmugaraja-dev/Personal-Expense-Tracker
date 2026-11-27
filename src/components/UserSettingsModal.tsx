@@ -6,13 +6,13 @@ import {
   Moon,
   Bell,
   Smartphone,
-  Download,
   Send,
   Loader2,
   LogOut,
   ShieldCheck,
   CheckCircle2,
   AlertCircle,
+  Download,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { useTheme } from '../lib/theme';
@@ -54,20 +54,17 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       return;
     }
 
-    // Check standalone mode
     const isPwa =
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as any).standalone === true;
     setIsStandalone(isPwa);
 
-    // Listen for install prompt
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPrompt(e);
     };
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
 
-    // Check notification status
     void getSubscriptionStatus().then(setPushActive);
 
     return () => {
@@ -84,19 +81,19 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       if (pushActive) {
         await unsubscribeFromPushNotifications();
         setPushActive(false);
-        setFeedback({ type: 'success', message: 'Daily 9:00 PM reminder disabled.' });
+        setFeedback({ type: 'success', message: '9:00 PM reminder turned off.' });
       } else {
         await subscribeToPushNotifications();
         setPushActive(true);
         setFeedback({
           type: 'success',
-          message: 'Daily 9:00 PM reminder enabled! You will be reminded if no expense is logged today.',
+          message: '9:00 PM reminder active.',
         });
       }
     } catch (err: any) {
       setFeedback({
         type: 'error',
-        message: err?.message || 'Failed to update reminder settings.',
+        message: err?.message || 'Failed to update reminder.',
       });
     } finally {
       setPushLoading(false);
@@ -108,7 +105,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     setTestPushLoading(true);
     try {
       await sendTestPushNotification();
-      setFeedback({ type: 'success', message: 'Test notification sent! Check your notification tray.' });
+      setFeedback({ type: 'success', message: 'Test notification sent.' });
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -126,7 +123,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     if (outcome === 'accepted') {
       setIsStandalone(true);
       setInstallPrompt(null);
-      setFeedback({ type: 'success', message: 'Money Manager installed to Home Screen!' });
+      setFeedback({ type: 'success', message: 'App installed to Home Screen.' });
     }
   };
 
@@ -140,54 +137,51 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-5 shadow-2xl max-h-[92dvh] overflow-y-auto pb-safe z-10 animate-in slide-in-from-bottom duration-200">
+      <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto pb-safe z-10 animate-in slide-in-from-bottom duration-200">
         {/* Mobile drag handle */}
-        <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-2 sm:hidden shrink-0" />
+        <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-2 sm:hidden shrink-0" />
 
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <User className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">User Settings</h3>
-          </div>
+        <div className="flex items-center justify-between pb-2">
+          <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Settings</h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all touch-target flex items-center justify-center"
+            className="w-8 h-8 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all"
             aria-label="Close Settings"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {feedback && (
           <div
-            className={`p-3 rounded-2xl text-xs flex items-start gap-2 border ${
+            className={`px-3 py-2 rounded-xl text-xs flex items-center gap-2 border ${
               feedback.type === 'success'
                 ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
                 : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300'
             }`}
           >
             {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
             ) : (
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
             )}
             <span>{feedback.message}</span>
           </div>
         )}
 
         {/* Profile Card */}
-        <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center gap-3">
+        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center gap-3">
           {currentUser?.avatar_url ? (
             <img
               src={currentUser.avatar_url}
               alt={userDisplay}
-              className="w-12 h-12 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-xs shrink-0"
+              className="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-xs shrink-0"
               referrerPolicy="no-referrer"
             />
           ) : (
-            <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-lg shrink-0">
+            <div className="w-11 h-11 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-base shrink-0">
               {userDisplay.charAt(0).toUpperCase()}
             </div>
           )}
@@ -196,185 +190,151 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
                 {userDisplay}
               </span>
-              <span title="Google Verified">
-                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              </span>
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+            <div className="text-xs text-slate-400 truncate mt-0.5">
               {currentUser?.email || `@${currentUser?.username}`}
             </div>
           </div>
         </div>
 
-        {/* Section 1: Appearance / Theme */}
+        {/* Settings Group */}
         <div className="space-y-2">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            Appearance
-          </div>
-          <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 shadow-xs">
+          {/* Theme Row */}
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
                 {resolvedTheme === 'dark' ? (
                   <Moon className="w-4 h-4 text-indigo-400" />
                 ) : (
                   <Sun className="w-4 h-4 text-amber-500" />
                 )}
               </div>
-              <div>
-                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  {resolvedTheme === 'dark' ? 'Dark Theme' : 'Light Theme'}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Switch between light and dark modes
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-colors shadow-xs ${
-                resolvedTheme === 'dark'
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  : 'bg-amber-500 text-white hover:bg-amber-600'
-              }`}
-            >
-              Toggle to {resolvedTheme === 'dark' ? 'Light' : 'Dark'}
-            </button>
-          </div>
-        </div>
-
-        {/* Section 2: Notifications (9 PM Daily Reminder) */}
-        <div className="space-y-2">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            Daily 9:00 PM Reminder
-          </div>
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div
-                  className={`p-2 rounded-xl shrink-0 ${
-                    pushActive
-                      ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400'
-                      : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Bell className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      Push Notifications
-                    </span>
-                    <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                        pushActive
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                          : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {pushActive ? 'Enabled' : 'Disabled'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Sends an alert at 9:00 PM IST if no expenses or income were logged today.
-                  </div>
-                </div>
-              </div>
+              <span className="text-xs font-semibold text-slate-900 dark:text-white">Theme</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+            <div className="flex items-center p-0.5 bg-slate-200/70 dark:bg-slate-700/60 rounded-xl text-xs font-semibold">
               <button
                 type="button"
-                disabled={pushLoading}
-                onClick={handleTogglePush}
-                className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 shadow-xs ${
-                  pushActive
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
-                    : 'bg-blue-600 text-white hover:bg-blue-700'
+                onClick={() => { if (resolvedTheme === 'dark') toggleTheme(); }}
+                className={`px-3 py-1 rounded-lg transition-all ${
+                  resolvedTheme !== 'dark'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
                 }`}
               >
-                {pushLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{pushActive ? 'Turn Off Reminder' : 'Enable 9 PM Reminder'}</span>
+                Light
               </button>
+              <button
+                type="button"
+                onClick={() => { if (resolvedTheme !== 'dark') toggleTheme(); }}
+                className={`px-3 py-1 rounded-lg transition-all ${
+                  resolvedTheme === 'dark'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                }`}
+              >
+                Dark
+              </button>
+            </div>
+          </div>
 
+          {/* 9 PM Daily Reminder Row */}
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`p-2 rounded-xl ${
+                  pushActive
+                    ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
+                    : 'bg-white dark:bg-slate-700/80 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  9:00 PM Reminder
+                </div>
+                <div className="text-[10px] text-slate-400">
+                  {pushActive ? 'Active' : 'Off'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
               {pushActive && (
                 <button
                   type="button"
                   disabled={testPushLoading}
                   onClick={handleSendTestPush}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-600 rounded-xl flex items-center gap-1.5 shadow-xs transition-colors"
+                  className="px-2.5 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors"
+                  title="Send Test Notification"
                 >
-                  {testPushLoading ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                  ) : (
-                    <Send className="w-3.5 h-3.5 text-blue-600" />
-                  )}
-                  <span>Send Test Push</span>
+                  {testPushLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Test'}
                 </button>
               )}
+
+              <button
+                type="button"
+                disabled={pushLoading}
+                onClick={handleTogglePush}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  pushActive ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                    pushActive ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
             </div>
           </div>
-        </div>
 
-        {/* Section 3: App Install / PWA */}
-        <div className="space-y-2">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            Mobile App & Home Screen
-          </div>
-          <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 space-y-2">
-            <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400">
+          {/* Home Screen App Row */}
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/80 text-blue-600 dark:text-blue-400 shadow-xs">
                 <Smartphone className="w-4 h-4" />
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">
-                    Add to Home Screen
-                  </span>
-                  {isStandalone && (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                      Installed
-                    </span>
-                  )}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Launch Money Manager as a full-screen app.
-                </div>
-              </div>
+              <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                Home Screen App
+              </span>
             </div>
 
-            {installPrompt && !isStandalone && (
+            {isStandalone ? (
+              <span className="px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 rounded-full">
+                Installed
+              </span>
+            ) : installPrompt ? (
               <button
                 type="button"
                 onClick={handleInstallPwa}
-                className="w-full mt-2 py-2 px-3 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs flex items-center justify-center gap-2"
+                className="px-3 py-1 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs flex items-center gap-1 active:scale-95 transition-all"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>Install App on Device</span>
+                <Download className="w-3 h-3" />
+                <span>Install</span>
               </button>
-            )}
-
-            {!installPrompt && !isStandalone && (
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 space-y-1">
-                <div>• <strong>iPhone:</strong> In Safari, tap <span className="font-semibold">Share (⎋)</span> → <span className="font-semibold">Add to Home Screen</span>.</div>
-                <div>• <strong>Android:</strong> In Chrome, tap <span className="font-semibold">three dots (⋮)</span> → <span className="font-semibold">Install App</span>.</div>
-              </div>
+            ) : (
+              <span className="text-[11px] text-slate-400">
+                Share → Add to Home
+              </span>
             )}
           </div>
         </div>
 
-        {/* Section 4: Sign Out */}
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+        {/* Sign Out Action */}
+        <div className="pt-2">
           <button
             type="button"
             onClick={async () => {
               onClose();
               await onSignOut();
             }}
-            className="w-full py-2.5 px-4 text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 border border-rose-200 dark:border-rose-900/60 rounded-xl flex items-center justify-center gap-2 transition-colors"
+            className="w-full py-2.5 px-4 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl flex items-center justify-center gap-2 transition-all active:scale-98"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out of Money Manager</span>
+            <span>Sign Out</span>
           </button>
         </div>
       </div>
