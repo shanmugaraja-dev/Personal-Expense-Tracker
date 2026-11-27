@@ -7,21 +7,19 @@ export const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const DB_PATH = path.join(DATA_DIR, 'finance.db');
 
 export const DEFAULT_CATEGORIES = [
-  'Rent',
-  'Food',
+  'Housing & Rent',
+  'Food & Dining',
   'Groceries',
-  'Fuel',
-  'Vehicle Maintenance',
+  'Bills & Utilities',
+  'Daily Commute',
+  'Trips & Vacations',
+  'Health & Medical',
   'Shopping',
-  'Electricity',
-  'Internet',
-  'Medical',
-  'Travel',
-  'Family',
-  'House Savings',
-  'Emergency Savings',
-  'Personal',
-  'Other',
+  'Entertainment & OTT',
+  'Gifts & Donations',
+  'Investments & Savings',
+  'EMIs & Credit Cards',
+  'Personal & Other',
 ];
 
 export function roundMoney(val: number): number {
@@ -143,6 +141,29 @@ export function initializeSchema(db: Database.Database): void {
     db.pragma('foreign_keys = ON');
   }
 
+  const catTableExists = db
+    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='categories'`)
+    .get();
+  if (catTableExists && !hasColumn(db, 'categories', 'monthly_budget')) {
+    db.exec(`ALTER TABLE categories ADD COLUMN monthly_budget REAL NOT NULL DEFAULT 0;`);
+  }
+
+  const userTableExists = db
+    .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='users'`)
+    .get();
+  if (userTableExists) {
+    if (!hasColumn(db, 'users', 'google_id')) {
+      db.exec(`ALTER TABLE users ADD COLUMN google_id TEXT;`);
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_id ON users(google_id) WHERE google_id IS NOT NULL;`);
+    }
+    if (!hasColumn(db, 'users', 'email')) {
+      db.exec(`ALTER TABLE users ADD COLUMN email TEXT;`);
+    }
+    if (!hasColumn(db, 'users', 'avatar_url')) {
+      db.exec(`ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT '';`);
+    }
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS bank_accounts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -161,6 +182,7 @@ export function initializeSchema(db: Database.Database): void {
       name TEXT NOT NULL,
       is_default INTEGER NOT NULL DEFAULT 0,
       notes TEXT DEFAULT '',
+      monthly_budget REAL NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       UNIQUE(user_id, name)
     );
@@ -221,6 +243,37 @@ export function initializeSchema(db: Database.Database): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS account_transfers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      from_bank_id INTEGER NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+      to_bank_id INTEGER NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      transfer_date TEXT NOT NULL,
+      month TEXT NOT NULL,
+      tx_code TEXT NOT NULL,
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS recurring_bills (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      amount REAL NOT NULL,
+      category_id INTEGER NOT NULL REFERENCES categories(id),
+      bank_account_id INTEGER NOT NULL REFERENCES bank_accounts(id),
+      due_day INTEGER NOT NULL DEFAULT 1,
+      notes TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      last_paid_month TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_transfers_user ON account_transfers(user_id);
+    CREATE INDEX IF NOT EXISTS idx_transfers_date ON account_transfers(transfer_date);
+    CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_bills(user_id);
+
     CREATE TABLE IF NOT EXISTS app_settings (
       user_id INTEGER NOT NULL DEFAULT 0,
       key TEXT NOT NULL,
@@ -253,6 +306,91 @@ export function initializeSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_ledger_user_date ON transaction_ledger(user_id, tx_date);
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
   `);
+
+  migrateCategoriesToOptimizedV2(db);
+}
+
+export function migrateCategoriesToOptimizedV2(db: Database.Database): void {
+  const isMigrated = db
+    .prepare(`SELECT value FROM app_settings WHERE user_id = 0 AND key = 'categories_optimized_v2'`)
+    .get() as { value: string } | undefined;
+
+  if (isMigrated) return;
+
+  const users = db.prepare(`SELECT id FROM users`).all() as Array<{ id: number }>;
+  const now = new Date().toISOString();
+
+  db.transaction(() => {
+    for (const { id: userId } of users) {
+      const getCat = (name: string) =>
+        db
+          .prepare(`SELECT id, name FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE`)
+          .get(userId, name) as { id: number; name: string } | undefined;
+
+      const mergeCategories = (sourceName: string, targetName: string) => {
+        const source = getCat(sourceName);
+        const target = getCat(targetName);
+        if (!source) return;
+        if (!target) {
+          db.prepare(`UPDATE categories SET name = ? WHERE id = ?`).run(targetName, source.id);
+          return;
+        }
+        db.prepare(`UPDATE expense_transactions SET category_id = ? WHERE category_id = ?`).run(
+          target.id,
+          source.id
+        );
+        db.prepare(`UPDATE income_allocations SET category_id = ? WHERE category_id = ?`).run(
+          target.id,
+          source.id
+        );
+        db.prepare(`UPDATE transaction_ledger SET category_id = ? WHERE category_id = ?`).run(
+          target.id,
+          source.id
+        );
+        db.prepare(`DELETE FROM categories WHERE id = ?`).run(source.id);
+      };
+
+      const renames: [string, string][] = [
+        ['Rent', 'Housing & Rent'],
+        ['Food', 'Food & Dining'],
+        ['Electricity', 'Bills & Utilities'],
+        ['Fuel', 'Fuel & Vehicle'],
+        ['Travel', 'Travel & Commute'],
+        ['Medical', 'Health & Medical'],
+        ['Family', 'Gifts & Donations'],
+        ['House Savings', 'Investments & Savings'],
+        ['Personal', 'Personal & Other'],
+      ];
+
+      for (const [oldName, newName] of renames) {
+        const cat = getCat(oldName);
+        if (cat) {
+          const targetExists = getCat(newName);
+          if (targetExists) {
+            mergeCategories(oldName, newName);
+          } else {
+            db.prepare(`UPDATE categories SET name = ? WHERE id = ?`).run(newName, cat.id);
+          }
+        }
+      }
+
+      mergeCategories('Internet', 'Bills & Utilities');
+      mergeCategories('Vehicle Maintenance', 'Fuel & Vehicle');
+      mergeCategories('Emergency Savings', 'Investments & Savings');
+      mergeCategories('Other', 'Personal & Other');
+
+      const insCat = db.prepare(
+        `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`
+      );
+      for (const name of DEFAULT_CATEGORIES) {
+        insCat.run(userId, name, now);
+      }
+    }
+
+    db.prepare(
+      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (0, 'categories_optimized_v2', 'true', ?)`
+    ).run(now);
+  })();
 }
 
 export function seedDefaultCategoriesForUser(db: Database.Database, userId: number): void {
@@ -326,49 +464,78 @@ export interface CategorySummaryRow {
   name: string;
   is_default: number;
   notes: string;
+  monthly_budget: number;
   created_at: string;
   allocated_amount: number;
   spent_amount: number;
+  spent_in_period?: number;
   remaining_balance: number;
 }
 
 export function getCategorySummaries(
   db: Database.Database,
-  userId: number
+  userId: number,
+  periodMonth?: string
 ): CategorySummaryRow[] {
-  const rows = db
-    .prepare(
-      `
+  const hasPeriod = typeof periodMonth === 'string' && /^\d{4}-\d{2}$/.test(periodMonth);
+
+  const query = hasPeriod
+    ? `
       SELECT
         c.id,
         c.name,
         c.is_default,
         COALESCE(c.notes, '') AS notes,
+        COALESCE(c.monthly_budget, 0) AS monthly_budget,
         c.created_at,
         COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated_amount,
-        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent_amount
+        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent_amount,
+        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ? AND et.month = ?), 0) AS spent_in_period
       FROM categories c
       WHERE c.user_id = ?
       ORDER BY c.is_default DESC, c.id ASC
     `
-    )
-    .all(userId, userId) as Array<{
+    : `
+      SELECT
+        c.id,
+        c.name,
+        c.is_default,
+        COALESCE(c.notes, '') AS notes,
+        COALESCE(c.monthly_budget, 0) AS monthly_budget,
+        c.created_at,
+        COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated_amount,
+        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent_amount,
+        0 AS spent_in_period
+      FROM categories c
+      WHERE c.user_id = ?
+      ORDER BY c.is_default DESC, c.id ASC
+    `;
+
+  const params = hasPeriod ? [userId, userId, periodMonth, userId] : [userId, userId];
+
+  const rows = db.prepare(query).all(...params) as Array<{
     id: number;
     name: string;
     is_default: number;
     notes: string;
+    monthly_budget: number;
     created_at: string;
     allocated_amount: number;
     spent_amount: number;
+    spent_in_period: number;
   }>;
 
   return rows.map((r) => {
     const allocated = roundMoney(r.allocated_amount);
     const spent = roundMoney(r.spent_amount);
+    const spentPeriod = roundMoney(hasPeriod ? (r.spent_in_period || 0) : spent);
+    const budget = roundMoney(r.monthly_budget || 0);
     return {
       ...r,
+      monthly_budget: budget,
       allocated_amount: allocated,
       spent_amount: spent,
+      spent_in_period: spentPeriod,
       remaining_balance: roundMoney(allocated - spent),
     };
   });

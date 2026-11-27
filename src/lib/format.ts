@@ -94,9 +94,13 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
   }
 
   if (!res.ok) {
+    const errorObj =
+      typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
     const errMsg =
-      typeof parsed === 'object' && parsed !== null && 'error' in parsed
-        ? String((parsed as { error: string }).error)
+      errorObj?.message
+        ? String(errorObj.message)
+        : errorObj?.error
+        ? String(errorObj.error)
         : `Request failed with status ${res.status}`;
     throw new Error(errMsg);
   }

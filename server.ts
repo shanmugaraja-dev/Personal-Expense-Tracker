@@ -1,3 +1,5 @@
+import dotenv from 'dotenv';
+dotenv.config();
 import crypto from 'crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
@@ -5,6 +7,8 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { createServer as createViteServer } from 'vite';
+import { GoogleGenAI, Type } from '@google/genai';
+import { OAuth2Client } from 'google-auth-library';
 import {
   claimLegacyRowsForFirstUser,
   closeDb,
@@ -37,6 +41,8 @@ interface AuthUserRecord {
   id: number;
   username: string;
   display_name: string;
+  email?: string;
+  avatar_url?: string;
   created_at: string;
 }
 
@@ -119,7 +125,7 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
   const row = db
     .prepare(
       `
-      SELECT u.id, u.username, COALESCE(u.display_name, '') AS display_name, u.created_at, s.expires_at
+      SELECT u.id, u.username, COALESCE(u.display_name, '') AS display_name, COALESCE(u.email, '') AS email, COALESCE(u.avatar_url, '') AS avatar_url, u.created_at, s.expires_at
       FROM user_sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ?
@@ -139,6 +145,8 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     id: row.id,
     username: row.username,
     display_name: row.display_name,
+    email: row.email,
+    avatar_url: row.avatar_url,
     created_at: row.created_at,
   };
   req.sessionTokenHash = tokenHash;
@@ -514,6 +522,124 @@ async function startServer() {
     }
   });
 
+  app.post('/api/auth/google', async (req: Request, res: Response) => {
+    try {
+      const db = getDb();
+      const credential = typeof req.body.credential === 'string' ? req.body.credential : '';
+      if (!credential) {
+        throw new HttpError(400, 'Google credential token is required.');
+      }
+
+      const clientId =
+        process.env.GOOGLE_CLIENT_ID ||
+        '607681341515-m4pd8qmlosga6ino5g9c2cqho6ptm0j6.apps.googleusercontent.com';
+      const client = new OAuth2Client(clientId);
+
+      const ticket = await client.verifyIdToken({
+        idToken: credential,
+        audience: clientId,
+      });
+
+      const payload = ticket.getPayload();
+      if (!payload || !payload.sub) {
+        throw new HttpError(400, 'Invalid Google ID token payload.');
+      }
+
+      const googleId = payload.sub;
+      const email = payload.email || '';
+      const name =
+        payload.name || payload.given_name || (email ? email.split('@')[0] : 'Google User');
+      const picture = payload.picture || '';
+      const now = new Date().toISOString();
+
+      const result = db.transaction(() => {
+        // 1. Check if user already exists by google_id
+        let user = db
+          .prepare(
+            `SELECT id, username, COALESCE(display_name, '') AS display_name, COALESCE(email, '') AS email, COALESCE(avatar_url, '') AS avatar_url, created_at FROM users WHERE google_id = ?`
+          )
+          .get(googleId) as AuthUserRecord | undefined;
+
+        // 2. If not found by google_id, check if user exists by email to link account
+        if (!user && email) {
+          user = db
+            .prepare(
+              `SELECT id, username, COALESCE(display_name, '') AS display_name, COALESCE(email, '') AS email, COALESCE(avatar_url, '') AS avatar_url, created_at FROM users WHERE email = ? COLLATE NOCASE`
+            )
+            .get(email) as AuthUserRecord | undefined;
+
+          if (user) {
+            db.prepare(
+              `UPDATE users SET google_id = ?, avatar_url = COALESCE(NULLIF(avatar_url, ''), ?) WHERE id = ?`
+            ).run(googleId, picture, user.id);
+            user.avatar_url = user.avatar_url || picture;
+          }
+        }
+
+        // 3. If still no user, create a new user
+        if (!user) {
+          const userCountBefore = (
+            db.prepare(`SELECT COUNT(*) as cnt FROM users`).get() as { cnt: number }
+          ).cnt;
+
+          let baseUsername =
+            (email ? email.split('@')[0] : name).replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase() ||
+            'user';
+          if (baseUsername.length < 3) baseUsername = baseUsername + '_user';
+          let candidateUsername = baseUsername;
+          let counter = 1;
+          while (
+            db.prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`).get(candidateUsername)
+          ) {
+            candidateUsername = `${baseUsername}${counter}`;
+            counter++;
+          }
+
+          const dummyPasswordHash = hashPassword(crypto.randomBytes(32).toString('hex'));
+          const ins = db
+            .prepare(
+              `INSERT INTO users (username, display_name, password_hash, google_id, email, avatar_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(candidateUsername, name, dummyPasswordHash, googleId, email, picture, now);
+
+          const newUserId = Number(ins.lastInsertRowid);
+
+          if (userCountBefore === 0) {
+            claimLegacyRowsForFirstUser(db, newUserId);
+          }
+          seedDefaultCategoriesForUser(db, newUserId);
+
+          user = {
+            id: newUserId,
+            username: candidateUsername,
+            display_name: name,
+            email,
+            avatar_url: picture,
+            created_at: now,
+          };
+        } else {
+          if (picture && !user.avatar_url) {
+            db.prepare(`UPDATE users SET avatar_url = ? WHERE id = ?`).run(picture, user.id);
+            user.avatar_url = picture;
+          }
+          seedDefaultCategoriesForUser(db, user.id);
+        }
+
+        const token = createSessionForUser(db, user.id);
+        return { token, user };
+      })();
+
+      res.json(result);
+    } catch (err: any) {
+      console.error('Google auth error:', err);
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(401).json({ error: err?.message || 'Google authentication failed.' });
+      }
+    }
+  });
+
   app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     res.json({ user: req.user });
   });
@@ -573,8 +699,34 @@ async function startServer() {
     const bankAccounts = db
       .prepare(`SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
       .all(userId) as BankAccountRow[];
-    const categories = getCategorySummaries(db, userId);
 
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const monthQuery = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    const selectedMonth =
+      monthQuery === 'all'
+        ? 'all'
+        : isValidMonthStr(monthQuery)
+        ? monthQuery
+        : currentMonth;
+
+    // Distinct available months across both income and expense
+    const monthRows = db
+      .prepare(
+        `
+        SELECT DISTINCT month FROM (
+          SELECT month FROM income_transactions WHERE user_id = ?
+          UNION
+          SELECT month FROM expense_transactions WHERE user_id = ?
+        ) ORDER BY month DESC
+      `
+      )
+      .all(userId, userId) as Array<{ month: string }>;
+
+    const availableMonths = Array.from(
+      new Set([currentMonth, ...monthRows.map((r) => r.month)])
+    ).sort().reverse();
+
+    // Lifetime Aggregates
     const incomeAgg = db
       .prepare(
         `
@@ -604,11 +756,49 @@ async function startServer() {
       )
       .get(userId) as { totalExpenses: number };
 
+    // Period Filtered Aggregates
+    let periodIncome = 0;
+    let periodExpenses = 0;
+
+    if (selectedMonth === 'all') {
+      periodIncome = incomeAgg.totalIncome;
+      periodExpenses = expAgg.totalExpenses;
+    } else {
+      const pInc = db
+        .prepare(
+          `SELECT COALESCE(SUM(total_amount), 0) as s FROM income_transactions WHERE user_id = ? AND month = ?`
+        )
+        .get(userId, selectedMonth) as { s: number };
+      const pExp = db
+        .prepare(
+          `SELECT COALESCE(SUM(amount), 0) as s FROM expense_transactions WHERE user_id = ? AND month = ?`
+        )
+        .get(userId, selectedMonth) as { s: number };
+      periodIncome = pInc.s;
+      periodExpenses = pExp.s;
+    }
+
+    const periodNet = roundMoney(periodIncome - periodExpenses);
+    const savingsRate =
+      periodIncome > 0
+        ? Math.round(((periodIncome - periodExpenses) / periodIncome) * 100)
+        : 0;
+
+    const categories = getCategorySummaries(
+      db,
+      userId,
+      selectedMonth === 'all' ? undefined : selectedMonth
+    );
+
     const totalBankBalance = roundMoney(
       bankAccounts.reduce((acc, b) => acc + Number(b.current_balance || 0), 0)
     );
 
-    const recentTransactions = getUnifiedTransactions(db, userId, {}).slice(0, 8);
+    const recentTransactions = getUnifiedTransactions(
+      db,
+      userId,
+      selectedMonth === 'all' ? {} : { month: selectedMonth }
+    ).slice(0, 15);
 
     res.json({
       user: req.user,
@@ -619,6 +809,14 @@ async function startServer() {
         current_balance: roundMoney(b.current_balance),
       })),
       categories,
+      periodSummary: {
+        selectedMonth,
+        availableMonths,
+        periodIncome: roundMoney(periodIncome),
+        periodExpenses: roundMoney(periodExpenses),
+        periodNet,
+        savingsRate,
+      },
       totals: {
         totalBankBalance,
         totalIncome: roundMoney(incomeAgg.totalIncome),
@@ -835,6 +1033,850 @@ async function startServer() {
     }
   });
 
+  // Seed Cash in Hand account
+  app.post('/api/banks/seed-cash', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+
+      const existing = db
+        .prepare(
+          `SELECT * FROM bank_accounts WHERE user_id = ? AND (bank_name LIKE '%Cash%' OR nickname LIKE '%Cash%')`
+        )
+        .get(userId) as BankAccountRow | undefined;
+
+      if (existing) {
+        res.json({ bank: existing, existed: true });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const month = now.slice(0, 7);
+
+      const created = db.transaction(() => {
+        const result = db
+          .prepare(
+            `INSERT INTO bank_accounts (user_id, bank_name, nickname, opening_balance, current_balance, created_at, updated_at)
+             VALUES (?, 'Cash in Hand', 'Cash Wallet', 0, 0, ?, ?)`
+          )
+          .run(userId, now, now);
+
+        const bankId = Number(result.lastInsertRowid);
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'BANK_OPENING', 'bank_accounts', ?, ?, ?, ?, ?, NULL, 0, 'CREDIT', 'Opening balance for Cash in Hand (Cash Wallet)', ?)`
+        ).run(userId, bankId, `BNK-${String(bankId).padStart(4, '0')}`, today, month, bankId, now);
+
+        return db.prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`).get(bankId, userId);
+      })();
+
+      res.status(201).json({ bank: created, existed: false });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to create Cash Wallet.' });
+    }
+  });
+
+  // Account Transfers
+  app.get('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const rows = db
+        .prepare(
+          `
+          SELECT
+            t.*,
+            b1.bank_name AS from_bank_name,
+            b2.bank_name AS to_bank_name
+          FROM account_transfers t
+          JOIN bank_accounts b1 ON b1.id = t.from_bank_id
+          JOIN bank_accounts b2 ON b2.id = t.to_bank_id
+          WHERE t.user_id = ?
+          ORDER BY t.transfer_date DESC, t.id DESC
+        `
+        )
+        .all(userId);
+
+      res.json({ transfers: rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to fetch transfers.' });
+    }
+  });
+
+  app.post('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+
+      const fromBankId = Number(req.body.from_bank_id);
+      const toBankId = Number(req.body.to_bank_id);
+      const amount = parsePositiveAmount(req.body.amount, 'Transfer amount');
+      const transferDate = isValidDateStr(req.body.transfer_date)
+        ? req.body.transfer_date
+        : new Date().toISOString().slice(0, 10);
+      const month = transferDate.slice(0, 7);
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!fromBankId || !toBankId) {
+        throw new HttpError(400, 'Source and destination bank accounts are required.');
+      }
+      if (fromBankId === toBankId) {
+        throw new HttpError(400, 'Cannot transfer money to the same account.');
+      }
+
+      const fromBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(fromBankId, userId) as BankAccountRow | undefined;
+      const toBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(toBankId, userId) as BankAccountRow | undefined;
+
+      if (!fromBank || !toBank) {
+        throw new HttpError(404, 'One or both selected bank accounts do not exist.');
+      }
+
+      if (fromBank.current_balance < amount) {
+        throw new HttpError(
+          400,
+          `Insufficient balance in ${fromBank.bank_name}. Available: ${formatINR(fromBank.current_balance)}, Required: ${formatINR(amount)}.`
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      const created = db.transaction(() => {
+        const countRow = db
+          .prepare(`SELECT COUNT(*) as cnt FROM account_transfers WHERE user_id = ?`)
+          .get(userId) as { cnt: number };
+        const txCode = `TRF-${String(countRow.cnt + 1).padStart(4, '0')}`;
+
+        db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(fromBank.current_balance - amount), now, fromBankId, userId);
+
+        db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(toBank.current_balance + amount), now, toBankId, userId);
+
+        const insResult = db
+          .prepare(
+            `INSERT INTO account_transfers (user_id, from_bank_id, to_bank_id, amount, transfer_date, month, tx_code, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(userId, fromBankId, toBankId, amount, transferDate, month, txCode, notes, now);
+
+        const transferId = Number(insResult.lastInsertRowid);
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'DEBIT', ?, ?)`
+        ).run(
+          userId,
+          transferId,
+          txCode,
+          transferDate,
+          month,
+          fromBankId,
+          amount,
+          `Transfer out to ${toBank.bank_name}${toBank.nickname ? ` (${toBank.nickname})` : ''}`,
+          now
+        );
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
+        ).run(
+          userId,
+          transferId,
+          txCode,
+          transferDate,
+          month,
+          toBankId,
+          amount,
+          `Transfer in from ${fromBank.bank_name}${fromBank.nickname ? ` (${fromBank.nickname})` : ''}`,
+          now
+        );
+
+        return {
+          id: transferId,
+          from_bank_id: fromBankId,
+          from_bank_name: fromBank.bank_name,
+          to_bank_id: toBankId,
+          to_bank_name: toBank.bank_name,
+          amount,
+          transfer_date: transferDate,
+          month,
+          tx_code: txCode,
+          notes,
+          created_at: now,
+        };
+      })();
+
+      res.status(201).json({ transfer: created });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to execute transfer.' });
+      }
+    }
+  });
+
+  app.delete('/api/transfers/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const transferId = Number(req.params.id);
+
+      const transfer = db
+        .prepare(`SELECT * FROM account_transfers WHERE id = ? AND user_id = ?`)
+        .get(transferId, userId) as any;
+
+      if (!transfer) {
+        throw new HttpError(404, 'Transfer record not found.');
+      }
+
+      const fromBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(transfer.from_bank_id, userId) as BankAccountRow | undefined;
+      const toBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(transfer.to_bank_id, userId) as BankAccountRow | undefined;
+
+      if (!fromBank || !toBank) {
+        throw new HttpError(404, 'One or both bank accounts involved no longer exist.');
+      }
+
+      if (toBank.current_balance < transfer.amount) {
+        throw new HttpError(
+          400,
+          `Cannot reverse transfer. ${toBank.bank_name} current balance (${formatINR(toBank.current_balance)}) is less than transfer amount (${formatINR(transfer.amount)}).`
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      db.transaction(() => {
+        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
+          roundMoney(fromBank.current_balance + transfer.amount),
+          now,
+          fromBank.id
+        );
+        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
+          roundMoney(toBank.current_balance - transfer.amount),
+          now,
+          toBank.id
+        );
+
+        db.prepare(
+          `DELETE FROM transaction_ledger WHERE ref_table = 'account_transfers' AND ref_id = ? AND user_id = ?`
+        ).run(transferId, userId);
+        db.prepare(`DELETE FROM account_transfers WHERE id = ? AND user_id = ?`).run(transferId, userId);
+      })();
+
+      res.json({ success: true });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to reverse transfer.' });
+      }
+    }
+  });
+
+  // Seed Cash in Hand account
+  app.post('/api/banks/seed-cash', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+
+      const existing = db
+        .prepare(
+          `SELECT * FROM bank_accounts WHERE user_id = ? AND (bank_name LIKE '%Cash%' OR nickname LIKE '%Cash%')`
+        )
+        .get(userId) as BankAccountRow | undefined;
+
+      if (existing) {
+        res.json({ bank: existing, existed: true });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const month = now.slice(0, 7);
+
+      const created = db.transaction(() => {
+        const result = db
+          .prepare(
+            `INSERT INTO bank_accounts (user_id, bank_name, nickname, opening_balance, current_balance, created_at, updated_at)
+             VALUES (?, 'Cash in Hand', 'Cash Wallet', 0, 0, ?, ?)`
+          )
+          .run(userId, now, now);
+
+        const bankId = Number(result.lastInsertRowid);
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'BANK_OPENING', 'bank_accounts', ?, ?, ?, ?, ?, NULL, 0, 'CREDIT', 'Opening balance for Cash in Hand (Cash Wallet)', ?)`
+        ).run(userId, bankId, `BNK-${String(bankId).padStart(4, '0')}`, today, month, bankId, now);
+
+        return db.prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`).get(bankId, userId);
+      })();
+
+      res.status(201).json({ bank: created, existed: false });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to create Cash Wallet.' });
+    }
+  });
+
+  // Account Transfers
+  app.get('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const rows = db
+        .prepare(
+          `
+          SELECT
+            t.*,
+            b1.bank_name AS from_bank_name,
+            b2.bank_name AS to_bank_name
+          FROM account_transfers t
+          JOIN bank_accounts b1 ON b1.id = t.from_bank_id
+          JOIN bank_accounts b2 ON b2.id = t.to_bank_id
+          WHERE t.user_id = ?
+          ORDER BY t.transfer_date DESC, t.id DESC
+        `
+        )
+        .all(userId);
+
+      res.json({ transfers: rows });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to fetch transfers.' });
+    }
+  });
+
+  app.post('/api/transfers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+
+      const fromBankId = Number(req.body.from_bank_id);
+      const toBankId = Number(req.body.to_bank_id);
+      const amount = parsePositiveAmount(req.body.amount, 'Transfer amount');
+      const transferDate = isValidDateStr(req.body.transfer_date)
+        ? req.body.transfer_date
+        : new Date().toISOString().slice(0, 10);
+      const month = transferDate.slice(0, 7);
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!fromBankId || !toBankId) {
+        throw new HttpError(400, 'Source and destination bank accounts are required.');
+      }
+      if (fromBankId === toBankId) {
+        throw new HttpError(400, 'Cannot transfer money to the same account.');
+      }
+
+      const fromBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(fromBankId, userId) as BankAccountRow | undefined;
+      const toBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(toBankId, userId) as BankAccountRow | undefined;
+
+      if (!fromBank || !toBank) {
+        throw new HttpError(404, 'One or both selected bank accounts do not exist.');
+      }
+
+      if (fromBank.current_balance < amount) {
+        throw new HttpError(
+          400,
+          `Insufficient balance in ${fromBank.bank_name}. Available: ${formatINR(fromBank.current_balance)}, Required: ${formatINR(amount)}.`
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      const created = db.transaction(() => {
+        const countRow = db
+          .prepare(`SELECT COUNT(*) as cnt FROM account_transfers WHERE user_id = ?`)
+          .get(userId) as { cnt: number };
+        const txCode = `TRF-${String(countRow.cnt + 1).padStart(4, '0')}`;
+
+        db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(fromBank.current_balance - amount), now, fromBankId, userId);
+
+        db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(toBank.current_balance + amount), now, toBankId, userId);
+
+        const insResult = db
+          .prepare(
+            `INSERT INTO account_transfers (user_id, from_bank_id, to_bank_id, amount, transfer_date, month, tx_code, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(userId, fromBankId, toBankId, amount, transferDate, month, txCode, notes, now);
+
+        const transferId = Number(insResult.lastInsertRowid);
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'DEBIT', ?, ?)`
+        ).run(
+          userId,
+          transferId,
+          txCode,
+          transferDate,
+          month,
+          fromBankId,
+          amount,
+          `Transfer out to ${toBank.bank_name}${toBank.nickname ? ` (${toBank.nickname})` : ''}`,
+          now
+        );
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'TRANSFER', 'account_transfers', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
+        ).run(
+          userId,
+          transferId,
+          txCode,
+          transferDate,
+          month,
+          toBankId,
+          amount,
+          `Transfer in from ${fromBank.bank_name}${fromBank.nickname ? ` (${fromBank.nickname})` : ''}`,
+          now
+        );
+
+        return {
+          id: transferId,
+          from_bank_id: fromBankId,
+          from_bank_name: fromBank.bank_name,
+          to_bank_id: toBankId,
+          to_bank_name: toBank.bank_name,
+          amount,
+          transfer_date: transferDate,
+          month,
+          tx_code: txCode,
+          notes,
+          created_at: now,
+        };
+      })();
+
+      res.status(201).json({ transfer: created });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to execute transfer.' });
+      }
+    }
+  });
+
+  app.delete('/api/transfers/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const transferId = Number(req.params.id);
+
+      const transfer = db
+        .prepare(`SELECT * FROM account_transfers WHERE id = ? AND user_id = ?`)
+        .get(transferId, userId) as any;
+
+      if (!transfer) {
+        throw new HttpError(404, 'Transfer record not found.');
+      }
+
+      const fromBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(transfer.from_bank_id, userId) as BankAccountRow | undefined;
+      const toBank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(transfer.to_bank_id, userId) as BankAccountRow | undefined;
+
+      if (!fromBank || !toBank) {
+        throw new HttpError(404, 'One or both bank accounts involved no longer exist.');
+      }
+
+      if (toBank.current_balance < transfer.amount) {
+        throw new HttpError(
+          400,
+          `Cannot reverse transfer. ${toBank.bank_name} current balance (${formatINR(toBank.current_balance)}) is less than transfer amount (${formatINR(transfer.amount)}).`
+        );
+      }
+
+      const now = new Date().toISOString();
+
+      db.transaction(() => {
+        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
+          roundMoney(fromBank.current_balance + transfer.amount),
+          now,
+          fromBank.id
+        );
+        db.prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ?`).run(
+          roundMoney(toBank.current_balance - transfer.amount),
+          now,
+          toBank.id
+        );
+
+        db.prepare(
+          `DELETE FROM transaction_ledger WHERE ref_table = 'account_transfers' AND ref_id = ? AND user_id = ?`
+        ).run(transferId, userId);
+        db.prepare(`DELETE FROM account_transfers WHERE id = ? AND user_id = ?`).run(transferId, userId);
+      })();
+
+      res.json({ success: true });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to reverse transfer.' });
+      }
+    }
+  });
+
+  // Recurring Bills & Subscriptions
+  app.get('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const currentMonth = new Date().toISOString().slice(0, 7);
+
+      const rows = db
+        .prepare(
+          `
+          SELECT
+            r.*,
+            c.name AS category_name,
+            b.bank_name
+          FROM recurring_bills r
+          JOIN categories c ON c.id = r.category_id
+          JOIN bank_accounts b ON b.id = r.bank_account_id
+          WHERE r.user_id = ?
+          ORDER BY r.due_day ASC, r.id ASC
+        `
+        )
+        .all(userId) as any[];
+
+      const formatted = rows.map((r) => ({
+        ...r,
+        amount: roundMoney(r.amount),
+        is_paid_this_month: r.last_paid_month === currentMonth,
+      }));
+
+      res.json({ bills: formatted });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to fetch recurring bills.' });
+    }
+  });
+
+  app.post('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+      const amount = parsePositiveAmount(req.body.amount, 'Bill amount');
+      const categoryId = Number(req.body.category_id);
+      const bankAccountId = Number(req.body.bank_account_id);
+      const dueDay = Math.min(31, Math.max(1, Number(req.body.due_day) || 1));
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!title) {
+        throw new HttpError(400, 'Title is required for recurring bill.');
+      }
+      if (!categoryId || !bankAccountId) {
+        throw new HttpError(400, 'Category and Bank Account are required.');
+      }
+
+      const now = new Date().toISOString();
+      const result = db
+        .prepare(
+          `INSERT INTO recurring_bills (user_id, title, amount, category_id, bank_account_id, due_day, notes, is_active, last_paid_month, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?)`
+        )
+        .run(userId, title, amount, categoryId, bankAccountId, dueDay, notes, now);
+
+      res.status(201).json({ id: Number(result.lastInsertRowid) });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to create recurring bill.' });
+      }
+    }
+  });
+
+  app.delete('/api/recurring-bills/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const id = Number(req.params.id);
+      db.prepare(`DELETE FROM recurring_bills WHERE id = ? AND user_id = ?`).run(id, userId);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to delete recurring bill.' });
+    }
+  });
+
+  app.post('/api/recurring-bills/:id/pay', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const id = Number(req.params.id);
+
+      const bill = db
+        .prepare(`SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?`)
+        .get(id, userId) as any;
+
+      if (!bill) {
+        throw new HttpError(404, 'Recurring bill not found.');
+      }
+
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const currentMonth = today.slice(0, 7);
+
+      const bank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(bill.bank_account_id, userId) as BankAccountRow | undefined;
+
+      if (!bank) {
+        throw new HttpError(404, 'Bank account associated with this bill no longer exists.');
+      }
+
+      db.transaction(() => {
+        const txCode = generateTxCode(db, userId, 'EXP');
+
+        const expResult = db
+          .prepare(
+            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'Recurring Bill', ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            userId,
+            txCode,
+            today,
+            currentMonth,
+            bill.category_id,
+            bill.amount,
+            bill.bank_account_id,
+            bill.title,
+            bill.notes ? `${bill.notes} (Auto-paid recurring)` : 'Auto-paid recurring bill',
+            now,
+            now
+          );
+
+        const expId = Number(expResult.lastInsertRowid);
+
+        db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(bank.current_balance - bill.amount), now, bank.id, userId);
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
+        ).run(
+          userId,
+          expId,
+          txCode,
+          today,
+          currentMonth,
+          bank.id,
+          bill.category_id,
+          bill.amount,
+          `Recurring bill: ${bill.title}`,
+          now
+        );
+
+        db.prepare(`UPDATE recurring_bills SET last_paid_month = ? WHERE id = ?`).run(currentMonth, id);
+      })();
+
+      res.json({
+        success: true,
+        message: `Recorded expense of ${formatINR(bill.amount)} for "${bill.title}".`,
+      });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to pay recurring bill.' });
+      }
+    }
+  });
+
+  // Recurring Bills & Subscriptions
+  app.get('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const currentMonth = new Date().toISOString().slice(0, 7);
+
+      const rows = db
+        .prepare(
+          `
+          SELECT
+            r.*,
+            c.name AS category_name,
+            b.bank_name
+          FROM recurring_bills r
+          JOIN categories c ON c.id = r.category_id
+          JOIN bank_accounts b ON b.id = r.bank_account_id
+          WHERE r.user_id = ?
+          ORDER BY r.due_day ASC, r.id ASC
+        `
+        )
+        .all(userId) as any[];
+
+      const formatted = rows.map((r) => ({
+        ...r,
+        amount: roundMoney(r.amount),
+        is_paid_this_month: r.last_paid_month === currentMonth,
+      }));
+
+      res.json({ bills: formatted });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to fetch recurring bills.' });
+    }
+  });
+
+  app.post('/api/recurring-bills', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+      const amount = parsePositiveAmount(req.body.amount, 'Bill amount');
+      const categoryId = Number(req.body.category_id);
+      const bankAccountId = Number(req.body.bank_account_id);
+      const dueDay = Math.min(31, Math.max(1, Number(req.body.due_day) || 1));
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!title) {
+        throw new HttpError(400, 'Title is required for recurring bill.');
+      }
+      if (!categoryId || !bankAccountId) {
+        throw new HttpError(400, 'Category and Bank Account are required.');
+      }
+
+      const now = new Date().toISOString();
+      const result = db
+        .prepare(
+          `INSERT INTO recurring_bills (user_id, title, amount, category_id, bank_account_id, due_day, notes, is_active, last_paid_month, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?)`
+        )
+        .run(userId, title, amount, categoryId, bankAccountId, dueDay, notes, now);
+
+      res.status(201).json({ id: Number(result.lastInsertRowid) });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to create recurring bill.' });
+      }
+    }
+  });
+
+  app.delete('/api/recurring-bills/:id', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const id = Number(req.params.id);
+      db.prepare(`DELETE FROM recurring_bills WHERE id = ? AND user_id = ?`).run(id, userId);
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to delete recurring bill.' });
+    }
+  });
+
+  app.post('/api/recurring-bills/:id/pay', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const id = Number(req.params.id);
+
+      const bill = db
+        .prepare(`SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?`)
+        .get(id, userId) as any;
+
+      if (!bill) {
+        throw new HttpError(404, 'Recurring bill not found.');
+      }
+
+      const now = new Date().toISOString();
+      const today = now.slice(0, 10);
+      const currentMonth = today.slice(0, 7);
+
+      const bank = db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(bill.bank_account_id, userId) as BankAccountRow | undefined;
+
+      if (!bank) {
+        throw new HttpError(404, 'Bank account associated with this bill no longer exists.');
+      }
+
+      db.transaction(() => {
+        const txCode = generateTxCode(db, userId, 'EXP');
+
+        const expResult = db
+          .prepare(
+            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'Recurring Bill', ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            userId,
+            txCode,
+            today,
+            currentMonth,
+            bill.category_id,
+            bill.amount,
+            bill.bank_account_id,
+            bill.title,
+            bill.notes ? `${bill.notes} (Auto-paid recurring)` : 'Auto-paid recurring bill',
+            now,
+            now
+          );
+
+        const expId = Number(expResult.lastInsertRowid);
+
+        db.prepare(
+          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+        ).run(roundMoney(bank.current_balance - bill.amount), now, bank.id, userId);
+
+        db.prepare(
+          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+           VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
+        ).run(
+          userId,
+          expId,
+          txCode,
+          today,
+          currentMonth,
+          bank.id,
+          bill.category_id,
+          bill.amount,
+          `Recurring bill: ${bill.title}`,
+          now
+        );
+
+        db.prepare(`UPDATE recurring_bills SET last_paid_month = ? WHERE id = ?`).run(currentMonth, id);
+      })();
+
+      res.json({
+        success: true,
+        message: `Recorded expense of ${formatINR(bill.amount)} for "${bill.title}".`,
+      });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to pay recurring bill.' });
+      }
+    }
+  });
+
   // Categories
   app.get('/api/categories', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
@@ -979,6 +2021,37 @@ async function startServer() {
         res.status(err.status).json({ error: err.message });
       } else {
         res.status(500).json({ error: 'Failed to update category.' });
+      }
+    }
+  });
+
+  // Set Monthly Target Budget for a category
+  app.put('/api/categories/:id/budget', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const categoryId = Number(req.params.id);
+      if (!Number.isInteger(categoryId) || categoryId <= 0) {
+        throw new HttpError(400, 'Invalid category ID.');
+      }
+      const budget = parseNonNegativeAmount(req.body.monthly_budget, 'Monthly budget');
+      const cat = db
+        .prepare(`SELECT * FROM categories WHERE id = ? AND user_id = ?`)
+        .get(categoryId, userId);
+      if (!cat) {
+        throw new HttpError(404, 'Category not found.');
+      }
+      db.prepare(`UPDATE categories SET monthly_budget = ? WHERE id = ? AND user_id = ?`).run(
+        budget,
+        categoryId,
+        userId
+      );
+      res.json({ success: true, categoryId, monthly_budget: budget });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to update monthly budget.' });
       }
     }
   });
@@ -1577,13 +2650,6 @@ async function startServer() {
           throw new HttpError(404, 'Selected category not found.');
         }
 
-        if (catBalance.remaining < amount) {
-          throw new HttpError(
-            400,
-            `Insufficient category balance in "${catBalance.name}". Available: ${formatINR(catBalance.remaining)}, Expense: ${formatINR(amount)}.`
-          );
-        }
-
         if (bank.current_balance < amount) {
           throw new HttpError(
             400,
@@ -1646,6 +2712,390 @@ async function startServer() {
         res.status(err.status).json({ error: err.message });
       } else {
         res.status(500).json({ error: 'Failed to record expense.' });
+      }
+    }
+  });
+
+  // Batch Add Expenses
+  app.post('/api/expenses/batch', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const items = req.body.items;
+
+      if (!Array.isArray(items) || items.length === 0) {
+        throw new HttpError(400, 'Please provide an array of expenses to record.');
+      }
+
+      if (items.length > 50) {
+        throw new HttpError(400, 'Batch limit exceeded. You can record up to 50 expenses at once.');
+      }
+
+      const createdExpenses = db.transaction(() => {
+        const results: Array<{ id: number; tx_code: string; description: string; amount: number }> = [];
+        const now = new Date().toISOString();
+
+        // Track running balances in memory for the transaction
+        const bankBalances = new Map<number, { current_balance: number; bank_name: string }>();
+        const catBalances = new Map<number, { remaining: number; name: string }>();
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          const expenseDate = item.expense_date;
+          const month =
+            typeof item.month === 'string' && isValidMonthStr(item.month)
+              ? item.month
+              : isValidDateStr(expenseDate)
+              ? expenseDate.slice(0, 7)
+              : '';
+          const categoryId = Number(item.category_id);
+          const subcategory = typeof item.subcategory === 'string' ? item.subcategory.trim() : '';
+          const bankAccountId = Number(item.bank_account_id);
+          const description = typeof item.description === 'string' ? item.description.trim() : '';
+          const notes = typeof item.notes === 'string' ? item.notes.trim() : '';
+
+          if (!isValidDateStr(expenseDate)) {
+            throw new HttpError(400, `Item #${i + 1} ("${description || 'Expense'}"): Date must be in YYYY-MM-DD format.`);
+          }
+          if (!isValidMonthStr(month)) {
+            throw new HttpError(400, `Item #${i + 1}: Month must be in YYYY-MM format.`);
+          }
+          if (!Number.isInteger(categoryId) || categoryId <= 0) {
+            throw new HttpError(400, `Item #${i + 1}: Please select a valid category.`);
+          }
+          if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
+            throw new HttpError(400, `Item #${i + 1}: Please select a valid bank account.`);
+          }
+          if (!description) {
+            throw new HttpError(400, `Item #${i + 1}: Expense description is required.`);
+          }
+          const amount = parsePositiveAmount(item.amount, `Item #${i + 1} amount`);
+
+          // Bank balance check
+          if (!bankBalances.has(bankAccountId)) {
+            const bankRow = db
+              .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+              .get(bankAccountId, userId) as BankAccountRow | undefined;
+            if (!bankRow) {
+              throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
+            }
+            bankBalances.set(bankAccountId, {
+              current_balance: bankRow.current_balance,
+              bank_name: bankRow.bank_name,
+            });
+          }
+          const bankState = bankBalances.get(bankAccountId)!;
+          if (bankState.current_balance < amount) {
+            throw new HttpError(
+              400,
+              `Insufficient bank balance in "${bankState.bank_name}" for "${description}". Available: ${formatINR(bankState.current_balance)}, Expense: ${formatINR(amount)}.`
+            );
+          }
+
+          // Category balance check
+          if (!catBalances.has(categoryId)) {
+            const catRow = getCategoryBalance(db, userId, categoryId);
+            if (!catRow) {
+              throw new HttpError(404, `Item #${i + 1}: Category not found.`);
+            }
+            catBalances.set(categoryId, {
+              remaining: catRow.remaining,
+              name: catRow.name,
+            });
+          }
+          const catState = catBalances.get(categoryId)!;
+
+          // Generate code and insert
+          const txCode = generateTxCode(db, userId, 'EXP');
+          const expRes = db
+            .prepare(
+              `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              userId,
+              txCode,
+              expenseDate,
+              month,
+              categoryId,
+              subcategory,
+              amount,
+              bankAccountId,
+              description,
+              notes,
+              now,
+              now
+            );
+
+          const expenseId = Number(expRes.lastInsertRowid);
+          const nextBankBal = roundMoney(bankState.current_balance - amount);
+          bankState.current_balance = nextBankBal;
+
+          const nextCatRemaining = roundMoney(catState.remaining - amount);
+          catState.remaining = nextCatRemaining;
+
+          db.prepare(
+            `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+          ).run(nextBankBal, now, bankAccountId, userId);
+
+          db.prepare(
+            `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+             VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
+          ).run(
+            userId,
+            expenseId,
+            txCode,
+            expenseDate,
+            month,
+            bankAccountId,
+            categoryId,
+            amount,
+            `${catState.name}: ${description} (${bankState.bank_name})`,
+            now
+          );
+
+          results.push({
+            id: expenseId,
+            tx_code: txCode,
+            description,
+            amount,
+          });
+        }
+
+        return results;
+      })();
+
+      res.status(201).json({ success: true, count: createdExpenses.length, expenses: createdExpenses });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        console.error('Batch expense error:', err);
+        res.status(500).json({ error: 'Failed to record batch expenses.' });
+      }
+    }
+  });
+
+  // AI Parse Expenses Endpoint
+  app.post('/api/ai/parse-expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const rawText = typeof req.body.text === 'string' ? req.body.text.trim() : '';
+
+      if (!rawText) {
+        throw new HttpError(400, 'Please provide expense text to parse.');
+      }
+
+      // Check API Key: Priority 1: request body / header, Priority 2: process.env.GEMINI_API_KEY
+      const apiKey = (
+        (typeof req.body.apiKey === 'string' && req.body.apiKey.trim()) ||
+        (typeof req.headers['x-gemini-key'] === 'string' && req.headers['x-gemini-key'].trim()) ||
+        process.env.GEMINI_API_KEY ||
+        ''
+      ).trim();
+
+      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+        res.status(400).json({
+          error: 'GEMINI_API_KEY_REQUIRED',
+          message: 'Gemini API Key is missing. Please set GEMINI_API_KEY in your .env file or enter it in the AI input panel.',
+        });
+        return;
+      }
+
+      const clientDate = typeof req.body.clientDate === 'string' && isValidDateStr(req.body.clientDate)
+        ? req.body.clientDate
+        : new Date().toISOString().slice(0, 10);
+      const clientDay = typeof req.body.clientDay === 'string' ? req.body.clientDay : 'Today';
+
+      // Load user categories and banks
+      const catSummaries = getCategorySummaries(db, userId);
+      const bankAccounts = db
+        .prepare(`SELECT id, bank_name, nickname, current_balance FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId) as Array<{ id: number; bank_name: string; nickname: string; current_balance: number }>;
+
+      if (bankAccounts.length === 0) {
+        throw new HttpError(400, 'Please create at least one bank account before recording expenses.');
+      }
+
+      const defaultBank = bankAccounts[0];
+
+      const prompt = `You are a financial assistant for an Indian expense tracking app (RupeeLedger).
+Your job is to parse unstructured, shorthand, or multi-line expense text into structured JSON expense items.
+
+Reference Information:
+- Current Reference Date: ${clientDate}
+- Current Reference Day of Week: ${clientDay}
+- Default Bank Account ID: ${defaultBank.id} (${defaultBank.bank_name}${defaultBank.nickname ? ` - ${defaultBank.nickname}` : ''})
+
+Available Categories (You MUST assign categoryId from this list):
+${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })), null, 2)}
+
+Available Bank Accounts (Assign bankAccountId if mentioned, otherwise use Default Bank Account ID ${defaultBank.id}):
+${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nickname: b.nickname })), null, 2)}
+
+Instructions:
+1. Parse every distinct expense mentioned in the user's text. Shorthand like "tea 20" means description "Tea", amount 20.
+2. Resolve relative dates relative to Reference Date (${clientDate}, ${clientDay}):
+   - "today" or unspecified date -> ${clientDate}
+   - "yesterday" -> the calendar date 1 day before ${clientDate}
+   - "day before yesterday" -> 2 days before ${clientDate}
+   - Days of the week like "last wednesday", "on monday", "friday" -> calculate the exact YYYY-MM-DD date.
+   - Exact dates like "24 Nov", "24th", "2026-11-20" -> resolve to YYYY-MM-DD.
+3. Choose the closest matching categoryId from Available Categories:
+   - For tea, coffee, snacks, lunch, dinner, restaurant, swiggy, zomato -> Food & Dining.
+   - For supermarket, provisions, veggies, milk, groceries -> Groceries.
+   - For petrol, diesel, fuel, bike/car service, puncture, oil change, local auto, rapido, uber, ola, metro, local bus, toll, parking -> Daily Commute.
+   - For train tickets, IRCTC, flight, outstation travels, interstate bus, hotel booking, vacations, holiday trips -> Trips & Vacations.
+   - For EB, electricity, water, internet, wifi, mobile recharge, gas/lpg cylinder, dth -> Bills & Utilities.
+   - For rent, PG, house advance, society maintenance -> Housing & Rent.
+   - For doctor, medicine, pharmacy, hospital, clinic, lab tests -> Health & Medical.
+   - For movie, cinema, netflix, prime, hotstar, spotify, gaming -> Entertainment & OTT.
+   - For wedding/marriage gift, festival, birthday treat, family help -> Gifts & Donations.
+   - For mutual fund, SIP, stocks, gold, savings deposit -> Investments & Savings.
+   - For credit card bill, personal loan, bike EMI, emi -> EMIs & Credit Cards.
+   - For clothes, shoes, amazon, flipkart, gadgets -> Shopping.
+   - If unsure or general petty cash, choose "Personal & Other".
+4. If a specific bank is mentioned (e.g., "from SBI", "HDFC card", "via ICICI"), match its bankAccountId from Available Bank Accounts. Otherwise, use ${defaultBank.id}.
+5. Extract subcategory if there is a more specific tag (e.g., "Tea", "Uber", "Petrol", "Movie").
+6. The amount must always be a positive number.
+
+User Input Text:
+"""
+${rawText}
+"""
+`;
+
+      const ai = new GoogleGenAI({ apiKey });
+      const schemaConfig = {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          description: 'List of parsed expense items',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              description: { type: Type.STRING, description: 'Brief description of the expense' },
+              amount: { type: Type.NUMBER, description: 'Expense amount in INR' },
+              categoryId: { type: Type.INTEGER, description: 'ID of the matched category' },
+              categoryName: { type: Type.STRING, description: 'Name of the matched category' },
+              subcategory: { type: Type.STRING, description: 'Optional subcategory tag or empty string' },
+              bankAccountId: { type: Type.INTEGER, description: 'ID of the target bank account' },
+              date: { type: Type.STRING, description: 'Expense date in YYYY-MM-DD format' },
+            },
+            required: ['description', 'amount', 'categoryId', 'bankAccountId', 'date'],
+          },
+        },
+      };
+
+      const candidateModels = [
+        process.env.GEMINI_MODEL,
+        'gemini-3.5-flash-lite',
+        'gemini-3.1-flash-lite',
+        'gemini-3.7-flash',
+        'gemini-3.5-flash',
+      ].filter(Boolean) as string[];
+
+      const uniqueModels = Array.from(new Set(candidateModels));
+
+      let response: any = null;
+      let lastError: any = null;
+
+      for (const modelName of uniqueModels) {
+        try {
+          const timeoutPromise = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Timeout: ${modelName} took longer than 15s`)), 15000)
+          );
+          const generatePromise = ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: schemaConfig,
+          });
+
+          response = (await Promise.race([generatePromise, timeoutPromise])) as any;
+          if (response && response.text) {
+            break;
+          }
+        } catch (modelErr: any) {
+          lastError = modelErr;
+          console.warn(`Model ${modelName} failed or timed out:`, modelErr?.message || modelErr);
+        }
+      }
+
+      if (!response || !response.text) {
+        throw new HttpError(
+          502,
+          lastError?.message?.includes('high demand')
+            ? 'Gemini servers are currently experiencing high demand. Please try again in a few moments.'
+            : lastError?.message || 'Failed to parse expenses using Gemini AI.'
+        );
+      }
+
+      const parsedJson = JSON.parse(response.text || '[]');
+
+      // Enrich with current balances and validate IDs
+      const categoryMap = new Map(catSummaries.map((c) => [c.id, c]));
+      const bankMap = new Map(bankAccounts.map((b) => [b.id, b]));
+
+      const enrichedItems = (Array.isArray(parsedJson) ? parsedJson : []).map((item: any, idx: number) => {
+        let catId = Number(item.categoryId);
+        let cat = categoryMap.get(catId);
+        if (!cat) {
+          cat = catSummaries.find(
+            (c) => c.name.toLowerCase() === String(item.categoryName || '').toLowerCase()
+          ) || catSummaries[0];
+          catId = cat?.id ?? 1;
+        }
+
+        let bankId = Number(item.bankAccountId);
+        let bank = bankMap.get(bankId);
+        if (!bank) {
+          bank = defaultBank;
+          bankId = defaultBank.id;
+        }
+
+        const amt = roundMoney(Number(item.amount) || 0);
+        const expDate = isValidDateStr(item.date) ? item.date : clientDate;
+
+        return {
+          id: `ai-item-${Date.now()}-${idx}`,
+          description: String(item.description || 'Expense').trim(),
+          amount: amt,
+          category_id: catId,
+          category_name: cat ? cat.name : 'Unknown',
+          category_remaining: cat ? cat.remaining_balance : 0,
+          subcategory: String(item.subcategory || '').trim(),
+          bank_account_id: bankId,
+          bank_name: bank ? bank.bank_name : 'Default',
+          bank_balance: bank ? bank.current_balance : 0,
+          expense_date: expDate,
+          month: expDate.slice(0, 7),
+          is_over_budget: cat ? cat.remaining_balance < amt : false,
+          is_over_bank: bank ? bank.current_balance < amt : false,
+        };
+      });
+
+      res.json({ items: enrichedItems });
+    } catch (err: any) {
+      console.error('AI Parse error:', err);
+      const msg = err?.message || 'Failed to parse expenses using Gemini AI.';
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message, message: err.message });
+      } else if (err?.status === 402 || msg.includes('prepayment credits') || msg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(402).json({
+          error: 'Your Gemini prepayment credits are depleted. Please generate a free API key in Google AI Studio (aistudio.google.com) in a new project or recharge your prepayment balance.',
+          message: 'Your Gemini prepayment credits are depleted. Please generate a free API key in Google AI Studio (aistudio.google.com) in a new project or recharge your prepayment balance.',
+        });
+      } else if (err?.status === 400 || msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+        res.status(400).json({
+          error: 'The provided Gemini API Key is invalid. Please check your key at aistudio.google.com.',
+          message: 'The provided Gemini API Key is invalid. Please check your key at aistudio.google.com.',
+        });
+      } else {
+        res.status(500).json({
+          error: msg,
+          message: msg,
+        });
       }
     }
   });
@@ -1716,13 +3166,6 @@ async function startServer() {
           oldExpense.category_id === categoryId
             ? roundMoney(catBalance.remaining + oldExpense.amount)
             : catBalance.remaining;
-
-        if (effectiveCatRemaining < newAmount) {
-          throw new HttpError(
-            400,
-            `Insufficient category balance in "${catBalance.name}". Available: ${formatINR(effectiveCatRemaining)}, Required: ${formatINR(newAmount)}.`
-          );
-        }
 
         const effectiveBankBalance =
           oldExpense.bank_account_id === bankAccountId
@@ -2090,6 +3533,66 @@ async function startServer() {
         };
       });
 
+    // Month-over-Month Insights
+    let insights: any = null;
+    if (!isAll && isValidMonthStr(requestedMonth)) {
+      const [yearStr, monthNumStr] = requestedMonth.split('-');
+      const y = Number(yearStr);
+      const m = Number(monthNumStr);
+      const prevDate = new Date(Date.UTC(y, m - 2, 1));
+      const prevMonth = prevDate.toISOString().slice(0, 7);
+
+      const prevExp = (
+        db
+          .prepare(
+            `SELECT COALESCE(SUM(amount), 0) AS s FROM expense_transactions WHERE user_id = ? AND month = ?`
+          )
+          .get(userId, prevMonth) as { s: number }
+      ).s;
+
+      const currentExpenses = roundMoney(expenseSummary.totalExpenses);
+      const expenseDiff = roundMoney(currentExpenses - prevExp);
+      const expenseDiffPct =
+        prevExp > 0 ? Math.round(((currentExpenses - prevExp) / prevExp) * 100) : 0;
+
+      const topCat = categoryBreakdown.find((c) => c.spent_in_period > 0);
+      const topCatName = topCat ? topCat.name : 'None';
+      const topCatAmount = topCat ? roundMoney(topCat.spent_in_period) : 0;
+      const topCatPct =
+        currentExpenses > 0 ? Math.round((topCatAmount / currentExpenses) * 100) : 0;
+
+      const currentIncome = roundMoney(incomeSummary.totalIncome);
+      const savingsRate =
+        currentIncome > 0
+          ? Math.round(((currentIncome - currentExpenses) / currentIncome) * 100)
+          : 0;
+
+      let summaryText = '';
+      if (currentExpenses === 0) {
+        summaryText = `No expenses recorded for ${requestedMonth}.`;
+      } else if (prevExp === 0) {
+        summaryText = `You spent ${formatINR(currentExpenses)} in ${requestedMonth}. Your highest spending was in "${topCatName}" (${topCatPct}% of total).`;
+      } else if (expenseDiff < 0) {
+        summaryText = `Great job! You spent ${formatINR(Math.abs(expenseDiff))} less (${Math.abs(expenseDiffPct)}% reduction) compared to ${prevMonth}.`;
+      } else if (expenseDiff > 0) {
+        summaryText = `Spending increased by ${formatINR(expenseDiff)} (+${expenseDiffPct}%) compared to ${prevMonth}. Top category: "${topCatName}" (${formatINR(topCatAmount)}).`;
+      } else {
+        summaryText = `Spending was steady compared to ${prevMonth} (${formatINR(currentExpenses)}).`;
+      }
+
+      insights = {
+        prevMonth,
+        prevExpenses: roundMoney(prevExp),
+        expenseDiff,
+        expenseDiffPct,
+        topCategoryName: topCatName,
+        topCategoryAmount: topCatAmount,
+        topCategoryPct: topCatPct,
+        savingsRate,
+        summaryText,
+      };
+    }
+
     res.json({
       selectedMonth: requestedMonth,
       availableMonths,
@@ -2100,6 +3603,7 @@ async function startServer() {
         totalExpenses: roundMoney(expenseSummary.totalExpenses),
         netSavings: roundMoney(incomeSummary.totalIncome - expenseSummary.totalExpenses),
       },
+      insights,
       categoryBreakdown: categoryBreakdown.map((c) => ({
         ...c,
         allocated_in_period: roundMoney(c.allocated_in_period),

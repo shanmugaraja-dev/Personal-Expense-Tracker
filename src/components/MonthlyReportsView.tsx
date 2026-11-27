@@ -6,6 +6,9 @@ import {
   FileSpreadsheet,
   AlertCircle,
   CheckCircle2,
+  Sparkles,
+  TrendingUp,
+  TrendingDown,
 } from 'lucide-react';
 import type { MonthlyReportResponse } from '../types';
 import {
@@ -143,6 +146,89 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
       ) : (
         report && (
           <>
+            {/* Executive Financial Insights Banner */}
+            {report.insights && (
+              <div className="bg-gradient-to-r from-blue-50 via-indigo-50 to-slate-50 border border-blue-200/80 rounded-2xl p-5 shadow-xs space-y-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Monthly Financial Health & Insights
+                  </h3>
+                </div>
+
+                <p className="text-sm text-slate-700 leading-relaxed font-medium">
+                  {report.insights.summaryText}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className="bg-white/90 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                        Vs Last Month ({report.insights.prevMonth})
+                      </span>
+                      <span className="text-sm font-bold font-mono-num text-slate-900">
+                        {report.insights.prevExpenses > 0
+                          ? `${report.insights.expenseDiff >= 0 ? '+' : ''}${formatINR(report.insights.expenseDiff)}`
+                          : 'No prev data'}
+                      </span>
+                    </div>
+                    {report.insights.prevExpenses > 0 && (
+                      <span
+                        className={`text-xs font-bold px-2 py-0.5 rounded-full flex items-center gap-0.5 ${
+                          report.insights.expenseDiff <= 0
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}
+                      >
+                        {report.insights.expenseDiff <= 0 ? (
+                          <TrendingDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <TrendingUp className="w-3.5 h-3.5" />
+                        )}
+                        <span>{Math.abs(report.insights.expenseDiffPct)}%</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="bg-white/90 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
+                    <div className="min-w-0 pr-2">
+                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                        Top Spending Category
+                      </span>
+                      <span className="text-sm font-bold text-slate-900 truncate block">
+                        {report.insights.topCategoryName}
+                      </span>
+                    </div>
+                    <span className="text-xs font-bold font-mono-num text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full shrink-0">
+                      {report.insights.topCategoryPct}%
+                    </span>
+                  </div>
+
+                  <div className="bg-white/90 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                        Savings Rate
+                      </span>
+                      <span className="text-sm font-bold font-mono-num text-slate-900">
+                        {report.insights.savingsRate}% of income
+                      </span>
+                    </div>
+                    <span
+                      className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                        report.insights.savingsRate >= 20
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {report.insights.savingsRate >= 20 ? 'Healthy' : 'Low'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Summary KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
               <div className="bg-white border border-slate-200 rounded-xl p-4">

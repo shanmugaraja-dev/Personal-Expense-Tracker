@@ -17,15 +17,56 @@ export interface BankAccount {
   updated_at: string;
 }
 
+export interface AccountTransfer {
+  id: number;
+  from_bank_id: number;
+  from_bank_name: string;
+  to_bank_id: number;
+  to_bank_name: string;
+  amount: number;
+  transfer_date: string;
+  month: string;
+  tx_code: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface RecurringBill {
+  id: number;
+  title: string;
+  amount: number;
+  category_id: number;
+  category_name: string;
+  bank_account_id: number;
+  bank_name: string;
+  due_day: number;
+  notes: string;
+  is_active: number;
+  last_paid_month: string;
+  is_paid_this_month: boolean;
+  created_at: string;
+}
+
 export interface CategorySummary {
   id: number;
   name: string;
   is_default: number;
   notes: string;
+  monthly_budget: number;
   created_at: string;
   allocated_amount: number;
   spent_amount: number;
+  spent_in_period?: number;
   remaining_balance: number;
+}
+
+export interface PeriodSummary {
+  selectedMonth: string; // 'YYYY-MM' or 'all'
+  availableMonths: string[];
+  periodIncome: number;
+  periodExpenses: number;
+  periodNet: number;
+  savingsRate: number;
 }
 
 export interface AllocationItem {
@@ -61,6 +102,8 @@ export interface AuthUser {
   id: number;
   username: string;
   display_name: string;
+  email?: string;
+  avatar_url?: string;
   created_at: string;
 }
 
@@ -69,6 +112,7 @@ export interface BootstrapData {
   needsSetup: boolean;
   bankAccounts: BankAccount[];
   categories: CategorySummary[];
+  periodSummary?: PeriodSummary;
   totals: {
     totalBankBalance: number;
     totalIncome: number;
@@ -90,6 +134,18 @@ export interface AuditLogEntry {
   timestamp: string;
 }
 
+export interface MonthlyReportInsights {
+  prevMonth: string;
+  prevExpenses: number;
+  expenseDiff: number;
+  expenseDiffPct: number;
+  topCategoryName: string;
+  topCategoryAmount: number;
+  topCategoryPct: number;
+  savingsRate: number;
+  summaryText: string;
+}
+
 export interface MonthlyReportResponse {
   selectedMonth: string;
   availableMonths: string[];
@@ -100,6 +156,7 @@ export interface MonthlyReportResponse {
     totalExpenses: number;
     netSavings: number;
   };
+  insights?: MonthlyReportInsights;
   categoryBreakdown: Array<{
     id: number;
     name: string;
@@ -121,4 +178,38 @@ export interface MonthlyReportResponse {
     expenses: number;
     net: number;
   }>;
+}
+
+export interface AiParsedExpenseItem {
+  id: string;
+  description: string;
+  amount: number;
+  category_id: number;
+  category_name: string;
+  category_remaining: number;
+  subcategory: string;
+  bank_account_id: number;
+  bank_name: string;
+  bank_balance: number;
+  expense_date: string;
+  month: string;
+  is_over_budget: boolean;
+  is_over_bank: boolean;
+}
+
+export interface AiParseResponse {
+  items: AiParsedExpenseItem[];
+  error?: string;
+  message?: string;
+}
+
+export interface BatchExpensePayloadItem {
+  expense_date: string;
+  month?: string;
+  category_id: number;
+  subcategory?: string;
+  amount: number;
+  bank_account_id: number;
+  description: string;
+  notes?: string;
 }

@@ -1,7 +1,20 @@
-import React, { useState } from 'react';
-import { Building2, Plus, Pencil, Trash2, AlertCircle, CheckCircle2, X } from 'lucide-react';
-import type { BankAccount } from '../types';
-import { apiFetch, formatINR } from '../lib/format';
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  Plus,
+  Pencil,
+  Trash2,
+  AlertCircle,
+  CheckCircle2,
+  X,
+  ArrowLeftRight,
+  Wallet,
+  Loader2,
+  ArrowRight,
+  RotateCcw,
+} from 'lucide-react';
+import type { BankAccount, AccountTransfer } from '../types';
+import { apiFetch, formatDateShort, formatINR, todayISO } from '../lib/format';
 
 interface BankAccountsViewProps {
   bankAccounts: BankAccount[];
@@ -24,9 +37,46 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
   const [editNickname, setEditNickname] = useState('');
   const [editOpening, setEditOpening] = useState('');
 
+  // Transfer State
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [fromBankId, setFromBankId] = useState<number>(0);
+  const [toBankId, setToBankId] = useState<number>(0);
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferDate, setTransferDate] = useState(todayISO());
+  const [transferNotes, setTransferNotes] = useState('');
+  const [transferring, setTransferring] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+
+  // Transfers History State
+  const [transfers, setTransfers] = useState<AccountTransfer[]>([]);
+  const [loadingTransfers, setLoadingTransfers] = useState(false);
+  const [reversingId, setReversingId] = useState<number | null>(null);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const hasCashAccount = bankAccounts.some(
+    (b) =>
+      b.bank_name.toLowerCase().includes('cash') ||
+      (b.nickname && b.nickname.toLowerCase().includes('cash'))
+  );
+
+  const fetchTransfers = async () => {
+    setLoadingTransfers(true);
+    try {
+      const res = await apiFetch<{ transfers: AccountTransfer[] }>('/api/transfers');
+      setTransfers(res.transfers || []);
+    } catch {
+      // Ignore background fetch error
+    } finally {
+      setLoadingTransfers(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchTransfers();
+  }, []);
 
   const handleAddBank = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,6 +113,18 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to add bank account.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAddCashWallet = async () => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch('/api/banks/seed-cash', { method: 'POST' });
+      setSuccess('Cash in Hand (Cash Wallet) added.');
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create Cash Wallet.');
     }
   };
 
@@ -123,12 +185,81 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
     }
   };
 
+  const openTransfer = () => {
+    setTransferError(null);
+    if (bankAccounts.length < 2) {
+      setError('You need at least two accounts to transfer money.');
+      return;
+    }
+    setFromBankId(bankAccounts[0].id);
+    setToBankId(bankAccounts[1]?.id ?? bankAccounts[0].id);
+    setTransferAmount('');
+    setTransferNotes('');
+    setTransferDate(todayISO());
+    setShowTransferModal(true);
+  };
+
+  const handleExecuteTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTransferError(null);
+
+    const amt = Number(transferAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setTransferError('Please enter a valid transfer amount.');
+      return;
+    }
+    if (fromBankId === toBankId) {
+      setTransferError('Source and destination accounts must be different.');
+      return;
+    }
+
+    setTransferring(true);
+    try {
+      await apiFetch('/api/transfers', {
+        method: 'POST',
+        body: JSON.stringify({
+          from_bank_id: fromBankId,
+          to_bank_id: toBankId,
+          amount: amt,
+          transfer_date: transferDate,
+          notes: transferNotes.trim(),
+        }),
+      });
+      setShowTransferModal(false);
+      setSuccess('Transfer executed successfully.');
+      await Promise.all([onRefresh(), fetchTransfers()]);
+    } catch (err: any) {
+      setTransferError(err?.message || 'Transfer failed.');
+    } finally {
+      setTransferring(false);
+    }
+  };
+
+  const handleReverseTransfer = async (t: AccountTransfer) => {
+    if (!window.confirm(`Reverse transfer of ${formatINR(t.amount)} from ${t.to_bank_name} back to ${t.from_bank_name}?`)) {
+      return;
+    }
+    setReversingId(t.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/transfers/${t.id}`, { method: 'DELETE' });
+      setSuccess('Transfer reversed and balances restored.');
+      await Promise.all([onRefresh(), fetchTransfers()]);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to reverse transfer.');
+    } finally {
+      setReversingId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      {/* Header & Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            Bank Accounts
+            Bank Accounts & Wallets
           </h2>
           <p className="text-sm text-slate-500">
             Total Holdings:{' '}
@@ -137,18 +268,44 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
             </span>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setError(null);
-            setSuccess(null);
-            setShowAddForm((prev) => !prev);
-          }}
-          className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Bank Account</span>
-        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!hasCashAccount && (
+            <button
+              type="button"
+              onClick={handleAddCashWallet}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition"
+              title="Add a Cash in Hand account to track physical cash spending"
+            >
+              <Wallet className="w-3.5 h-3.5" />
+              <span>+ Add Cash Wallet</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={openTransfer}
+            disabled={bankAccounts.length < 2}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg transition disabled:opacity-50"
+            title="Transfer money between accounts (e.g. ATM cash withdrawal or bank to bank)"
+          >
+            <ArrowLeftRight className="w-4 h-4 text-slate-600" />
+            <span>Transfer Money</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setSuccess(null);
+              setShowAddForm((prev) => !prev);
+            }}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Account</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -168,10 +325,10 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
       {showAddForm && (
         <form
           onSubmit={handleAddBank}
-          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-xs"
         >
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-slate-900">New Bank Account</h3>
+            <h3 className="text-base font-semibold text-slate-900">New Account</h3>
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
@@ -184,12 +341,12 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Bank Name <span className="text-red-600">*</span>
+                Account / Bank Name <span className="text-red-600">*</span>
               </label>
               <input
                 type="text"
                 required
-                placeholder="e.g., HDFC, ICICI"
+                placeholder="e.g., HDFC, SBI, Cash in Hand"
                 value={bankName}
                 onChange={(e) => setBankName(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -217,14 +374,14 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
               </label>
               <input
                 type="text"
-                placeholder="e.g., Household Savings"
+                placeholder="e.g., Salary Account, Cash Wallet"
                 value={nickname}
                 onChange={(e) => setNickname(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
           </div>
-          <div className="flex justify-end gap-3">
+          <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
@@ -237,83 +394,287 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
               disabled={submitting}
               className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg"
             >
-              {submitting ? 'Saving...' : 'Save Bank Account'}
+              {submitting ? 'Adding...' : 'Save Account'}
             </button>
           </div>
         </form>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {bankAccounts.map((bank) => (
-          <div
-            key={bank.id}
-            className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between"
-          >
-            <div>
+      {/* Account Cards Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {bankAccounts.map((bank) => {
+          const isCash =
+            bank.bank_name.toLowerCase().includes('cash') ||
+            (bank.nickname && bank.nickname.toLowerCase().includes('cash'));
+          return (
+            <div
+              key={bank.id}
+              className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 hover:border-slate-300 transition"
+            >
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shrink-0">
-                    <Building2 className="w-4 h-4" />
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
+                      isCash
+                        ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
+                        : 'bg-blue-50 text-blue-600 border border-blue-200'
+                    }`}
+                  >
+                    {isCash ? <Wallet className="w-5 h-5" /> : <Building2 className="w-5 h-5" />}
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="text-base font-bold text-slate-900 truncate">
+                  <div>
+                    <h3 className="text-base font-semibold text-slate-900 leading-tight">
                       {bank.bank_name}
                     </h3>
-                    <p className="text-xs text-slate-500 truncate">
-                      {bank.nickname || 'No nickname'}
-                    </p>
+                    {bank.nickname && (
+                      <p className="text-xs text-slate-500 mt-0.5">{bank.nickname}</p>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => openEdit(bank)}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-md transition-colors"
-                    title="Edit bank account"
+                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-50 rounded-md transition"
+                    title="Edit account details"
                   >
-                    <Pencil className="w-4 h-4" />
+                    <Pencil className="w-3.5 h-3.5" />
                   </button>
                   {bankAccounts.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleDeleteBank(bank)}
-                      className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                      title="Delete bank account"
+                      className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition"
+                      title="Delete account"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="mt-5">
-                <div className="text-xs text-slate-500">Current Balance</div>
-                <div className="mt-1 text-2xl font-bold text-blue-600 font-mono-num">
+              <div className="pt-2 border-t border-slate-100 flex items-baseline justify-between">
+                <span className="text-xs text-slate-500">Current Balance</span>
+                <span
+                  className={`text-xl font-bold font-mono-num ${
+                    bank.current_balance < 0 ? 'text-red-600' : 'text-slate-900'
+                  }`}
+                >
                   {formatINR(bank.current_balance)}
-                </div>
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Opening: {formatINR(bank.opening_balance)}</span>
               </div>
             </div>
-
-            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>Opening balance</span>
-              <span className="font-mono-num text-slate-700 font-medium">
-                {formatINR(bank.opening_balance)}
-              </span>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {/* Transfer History Section */}
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ArrowLeftRight className="w-4 h-4 text-slate-500" />
+            <h3 className="text-sm font-bold text-slate-900">Inter-Account Transfers</h3>
+          </div>
+          <span className="text-xs text-slate-500">{transfers.length} records</span>
+        </div>
+
+        {transfers.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-400">
+            No transfers recorded yet. Use "Transfer Money" to move funds between bank accounts or record cash withdrawals.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto pr-1">
+            {transfers.map((t) => (
+              <div key={t.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 font-medium text-slate-800">
+                    <span className="font-semibold text-slate-900">{t.from_bank_name}</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className="font-semibold text-emerald-700">{t.to_bank_name}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2">
+                    <span>{formatDateShort(t.transfer_date)}</span>
+                    {t.notes && <span>• {t.notes}</span>}
+                    <span className="font-mono text-slate-400">({t.tx_code})</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className="font-bold text-slate-900 font-mono-num text-sm">
+                    {formatINR(t.amount)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleReverseTransfer(t)}
+                    disabled={reversingId === t.id}
+                    className="p-1 text-slate-400 hover:text-red-600 rounded transition"
+                    title="Reverse this transfer"
+                  >
+                    {reversingId === t.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Transfer Money Modal */}
+      {showTransferModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+                  <ArrowLeftRight className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Transfer Money</h3>
+                  <p className="text-xs text-slate-500">Between your own accounts / cash</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTransferModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-md"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {transferError && (
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{transferError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleExecuteTransfer} className="space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    From (Deduct)
+                  </label>
+                  <select
+                    value={fromBankId}
+                    onChange={(e) => setFromBankId(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {bankAccounts.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.bank_name} ({formatINR(b.current_balance)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    To (Credit)
+                  </label>
+                  <select
+                    value={toBankId}
+                    onChange={(e) => setToBankId(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
+                  >
+                    {bankAccounts.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.bank_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Transfer Amount (₹) <span className="text-red-600">*</span>
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="1"
+                  required
+                  placeholder="e.g., 5000"
+                  value={transferAmount}
+                  onChange={(e) => setTransferAmount(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm font-mono-num font-semibold border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={transferDate}
+                    onChange={(e) => setTransferDate(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
+                  <input
+                    type="text"
+                    placeholder="e.g., ATM withdrawal, HDFC bill"
+                    value={transferNotes}
+                    onChange={(e) => setTransferNotes(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                💡 Account transfers update your bank balances without affecting your monthly expense or income reports.
+              </p>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTransferModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={transferring}
+                  className="px-5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition flex items-center gap-1.5"
+                >
+                  {transferring ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Transferring...</span>
+                    </>
+                  ) : (
+                    <span>Execute Transfer</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Edit Bank Modal */}
       {editingBank && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-end sm:items-center justify-center sm:p-4">
           <div className="w-full sm:max-w-md bg-white border border-slate-200 rounded-t-2xl sm:rounded-xl p-5 sm:p-6 pb-safe">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900">Edit Bank Account</h3>
+              <h3 className="text-lg font-bold text-slate-900">Edit Account</h3>
               <button
                 type="button"
                 onClick={() => setEditingBank(null)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600"
+                className="p-1 text-slate-400 hover:text-slate-600"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -322,7 +683,7 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Bank Name <span className="text-red-600">*</span>
+                  Account Name <span className="text-red-600">*</span>
                 </label>
                 <input
                   type="text"
@@ -359,9 +720,6 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
                   onChange={(e) => setEditOpening(e.target.value)}
                   className="w-full min-h-[44px] px-3 py-2 text-sm font-mono-num border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
-                <p className="mt-1 text-xs text-slate-500">
-                  Adjusting opening balance updates current balance by the same difference.
-                </p>
               </div>
 
               <div className="flex justify-end gap-3 pt-2">

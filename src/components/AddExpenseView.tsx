@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Sparkles } from 'lucide-react';
 import type { BankAccount, CategorySummary, UnifiedTransaction } from '../types';
 import {
   apiFetch,
@@ -16,6 +16,7 @@ interface AddExpenseViewProps {
   editingExpense?: UnifiedTransaction | null;
   onCancelEdit?: () => void;
   onSuccess: () => Promise<void>;
+  onOpenAiQuickExpense?: () => void;
 }
 
 export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
@@ -25,6 +26,7 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
   editingExpense,
   onCancelEdit,
   onSuccess,
+  onOpenAiQuickExpense,
 }) => {
   const [expenseDate, setExpenseDate] = useState(
     editingExpense ? editingExpense.date : todayISO()
@@ -126,12 +128,6 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
       setError('Please enter an expense description.');
       return;
     }
-    if (insufficientCategory) {
-      setError(
-        `Insufficient category balance in "${selectedCategory?.name}". Available: ${formatINR(effectiveCatAvailable)}, Expense: ${formatINR(parsedAmount)}.`
-      );
-      return;
-    }
     if (insufficientBank) {
       setError(
         `Insufficient bank balance in "${selectedBank?.bank_name}". Available: ${formatINR(effectiveBankAvailable)}, Expense: ${formatINR(parsedAmount)}.`
@@ -191,15 +187,27 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
             Spending deducts from both the selected category balance and the selected bank account balance.
           </p>
         </div>
-        {editingExpense && onCancelEdit && (
-          <button
-            type="button"
-            onClick={onCancelEdit}
-            className="px-3.5 py-2 text-sm font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
-          >
-            Cancel Edit
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {!editingExpense && onOpenAiQuickExpense && (
+            <button
+              type="button"
+              onClick={onOpenAiQuickExpense}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 rounded-lg shadow-xs transition"
+            >
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              <span>AI Quick Add</span>
+            </button>
+          )}
+          {editingExpense && onCancelEdit && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="px-3.5 py-2 text-sm font-medium text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -341,18 +349,17 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
           </div>
         </div>
 
-        {(insufficientCategory || insufficientBank) && (
+        {insufficientCategory && (
+          <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+            <span>
+              ℹ️ Category "{selectedCategory?.name}" balance is {formatINR(effectiveCatAvailable)}. Recording this expense will place the category into deficit ({formatINR(effectiveCatAvailable - parsedAmount)}).
+            </span>
+          </div>
+        )}
+
+        {insufficientBank && (
           <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            {insufficientCategory && (
-              <div>
-                Selected category balance is insufficient ({formatINR(effectiveCatAvailable)} available vs {formatINR(parsedAmount)} required).
-              </div>
-            )}
-            {insufficientBank && (
-              <div>
-                Selected bank balance is insufficient ({formatINR(effectiveBankAvailable)} available vs {formatINR(parsedAmount)} required).
-              </div>
-            )}
+            Selected bank balance is insufficient ({formatINR(effectiveBankAvailable)} available vs {formatINR(parsedAmount)} required).
           </div>
         )}
 
@@ -386,7 +393,7 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={submitting || insufficientCategory || insufficientBank}
+            disabled={submitting || insufficientBank}
             className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
           >
             {submitting

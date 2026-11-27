@@ -246,10 +246,20 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                 )}
               </div>
               <div className="text-right shrink-0">
-                <div className="text-base font-bold font-mono-num text-slate-900">
+                <div
+                  className={`text-base font-bold font-mono-num ${
+                    cat.remaining_balance < 0 ? 'text-red-600' : 'text-slate-900'
+                  }`}
+                >
                   {formatINR(cat.remaining_balance)}
                 </div>
-                <div className="text-[11px] text-slate-500">Remaining</div>
+                <div className="text-[11px] text-slate-500">
+                  {cat.remaining_balance < 0 ? (
+                    <span className="text-red-600 font-medium">Overspent</span>
+                  ) : (
+                    'Remaining'
+                  )}
+                </div>
               </div>
             </div>
 

@@ -16,6 +16,7 @@ import {
   User,
   AlertCircle,
   CheckCircle2,
+  Sparkles,
 } from 'lucide-react';
 import type { AuthUser, BootstrapData, NavPage } from './types';
 import {
@@ -33,6 +34,7 @@ import { AddExpenseView } from './components/AddExpenseView';
 import { CategoriesView } from './components/CategoriesView';
 import { TransactionHistoryView } from './components/TransactionHistoryView';
 import { MonthlyReportsView } from './components/MonthlyReportsView';
+import { QuickAiExpenseModal } from './components/QuickAiExpenseModal';
 
 const NAV_ITEMS: Array<{
   id: NavPage;
@@ -76,6 +78,9 @@ export default function App() {
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [updatingPassword, setUpdatingPassword] = useState(false);
 
+  // AI Quick Expense modal state
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+
   const refreshAuthStatus = useCallback(async () => {
     try {
       const status = await apiFetch<{ hasUsers: boolean; hasLegacyData: boolean }>(
@@ -111,14 +116,21 @@ export default function App() {
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
 
-  const loadBootstrap = useCallback(async () => {
+  const [selectedDashboardMonth, setSelectedDashboardMonth] = useState<string>('');
+
+  const loadBootstrap = useCallback(async (monthParam?: string) => {
     setLoading(true);
     try {
       setLoadError(null);
-      const data = await apiFetch<BootstrapData>('/api/bootstrap');
+      const m = monthParam !== undefined ? monthParam : selectedDashboardMonth;
+      const qs = m ? `?month=${encodeURIComponent(m)}` : '';
+      const data = await apiFetch<BootstrapData>(`/api/bootstrap${qs}`);
       setBootstrap(data);
       if (data.user) {
         setCurrentUser(data.user);
+      }
+      if (data.periodSummary) {
+        setSelectedDashboardMonth(data.periodSummary.selectedMonth);
       }
     } catch (err) {
       setLoadError(
@@ -127,7 +139,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedDashboardMonth]);
 
   const handleAuthenticated = (nextToken: string, user: AuthUser) => {
     setAuthToken(nextToken);
@@ -306,15 +318,24 @@ export default function App() {
 
           <div className="pt-3 border-t border-slate-200 space-y-2">
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                <User className="w-3.5 h-3.5" />
-              </div>
+              {currentUser?.avatar_url ? (
+                <img
+                  src={currentUser.avatar_url}
+                  alt={userDisplay}
+                  className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-7 h-7 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                  <User className="w-3.5 h-3.5" />
+                </div>
+              )}
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-slate-900 truncate">
                   {userDisplay}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate">
-                  @{currentUser?.username}
+                  {currentUser?.email || `@${currentUser?.username}`}
                 </div>
               </div>
             </div>
@@ -454,19 +475,37 @@ export default function App() {
           </div>
 
           {/* Mobile compact balance display in header */}
-          <button
-            type="button"
-            onClick={() => handleNavigate('banks')}
-            className="sm:hidden text-right shrink-0 py-1 px-2 rounded-lg active:bg-slate-100"
-          >
-            <div className="text-[10px] text-slate-500 leading-tight">Bank Total</div>
-            <div className="text-xs font-bold text-blue-600 font-mono-num leading-tight">
-              {formatINR(bootstrap.totals.totalBankBalance)}
-            </div>
-          </button>
+          <div className="sm:hidden flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAiModalOpen(true)}
+              className="p-1.5 text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg"
+              title="AI Quick Add"
+            >
+              <Sparkles className="w-4 h-4 text-indigo-600" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigate('banks')}
+              className="text-right shrink-0 py-1 px-2 rounded-lg active:bg-slate-100"
+            >
+              <div className="text-[10px] text-slate-500 leading-tight">Bank Total</div>
+              <div className="text-xs font-bold text-blue-600 font-mono-num leading-tight">
+                {formatINR(bootstrap.totals.totalBankBalance)}
+              </div>
+            </button>
+          </div>
 
           {/* Tablet / Desktop Quick Actions */}
           <div className="hidden sm:flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAiModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <span>AI Quick Add</span>
+            </button>
             <button
               type="button"
               onClick={() => handleNavigate('add-money')}
@@ -489,7 +528,13 @@ export default function App() {
         {/* Viewport Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {activePage === 'dashboard' && (
-            <DashboardView data={bootstrap} onNavigate={handleNavigate} />
+            <DashboardView
+              data={bootstrap}
+              onNavigate={handleNavigate}
+              onOpenAiQuickExpense={() => setAiModalOpen(true)}
+              onMonthChange={(m) => { void loadBootstrap(m); }}
+              onRefresh={loadBootstrap}
+            />
           )}
           {activePage === 'banks' && (
             <BankAccountsView
@@ -511,6 +556,7 @@ export default function App() {
               categories={bootstrap.categories}
               preselectedCategoryId={preselectedCategoryId}
               onSuccess={loadBootstrap}
+              onOpenAiQuickExpense={() => setAiModalOpen(true)}
             />
           )}
           {activePage === 'categories' && (
@@ -623,6 +669,17 @@ export default function App() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* AI Quick Expense Modal */}
+      {bootstrap && (
+        <QuickAiExpenseModal
+          isOpen={aiModalOpen}
+          onClose={() => setAiModalOpen(false)}
+          bankAccounts={bootstrap.bankAccounts}
+          categories={bootstrap.categories}
+          onSuccess={loadBootstrap}
+        />
       )}
 
       {/* Fixed Mobile Bottom Navigation Bar (Thumb Zone, <=15% height) */}

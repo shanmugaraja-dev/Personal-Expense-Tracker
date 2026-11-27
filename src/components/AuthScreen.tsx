@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Lock,
   User,
@@ -8,9 +8,16 @@ import {
   ArrowRight,
   Database,
   ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { apiFetch } from '../lib/format';
+
+declare global {
+  interface Window {
+    google?: any;
+  }
+}
 
 interface AuthScreenProps {
   hasUsers: boolean;
@@ -30,7 +37,65 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const googleBtnRef = useRef<HTMLDivElement>(null);
+
+  const googleClientId =
+    (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID ||
+    '607681341515-m4pd8qmlosga6ino5g9c2cqho6ptm0j6.apps.googleusercontent.com';
+
+  useEffect(() => {
+    let interval: any;
+    const initGoogle = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return false;
+      try {
+        window.google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: async (response: { credential?: string }) => {
+            if (!response.credential) return;
+            setGoogleLoading(true);
+            setError(null);
+            try {
+              const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/google', {
+                method: 'POST',
+                body: JSON.stringify({ credential: response.credential }),
+              });
+              onAuthenticated(res.token, res.user);
+            } catch (err: any) {
+              setError(err?.message || 'Google sign-in failed. Please try again.');
+            } finally {
+              setGoogleLoading(false);
+            }
+          },
+        });
+
+        googleBtnRef.current.innerHTML = '';
+        window.google.accounts.id.renderButton(googleBtnRef.current, {
+          theme: 'outline',
+          size: 'large',
+          width: 380,
+          text: mode === 'register' ? 'signup_with' : 'signin_with',
+          shape: 'rectangular',
+        });
+        return true;
+      } catch (e) {
+        console.warn('Failed to init Google Sign-In:', e);
+        return false;
+      }
+    };
+
+    if (!initGoogle()) {
+      interval = setInterval(() => {
+        if (initGoogle()) clearInterval(interval);
+      }, 300);
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [mode, googleClientId]);
 
   const switchMode = (next: 'login' | 'register') => {
     setMode(next);
@@ -125,6 +190,27 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           >
             Create Account
           </button>
+        </div>
+
+        {/* Google Sign In Section */}
+        <div className="space-y-3">
+          <div className="w-full flex justify-center min-h-[44px]">
+            {googleLoading ? (
+              <div className="w-full py-2.5 flex items-center justify-center gap-2 text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                <span>Signing in with Google...</span>
+              </div>
+            ) : (
+              <div ref={googleBtnRef} className="w-full flex justify-center" />
+            )}
+          </div>
+
+          <div className="relative flex items-center justify-center py-1">
+            <div className="border-t border-slate-200 w-full" />
+            <span className="bg-white px-3 text-[11px] uppercase tracking-wider text-slate-400 font-medium absolute">
+              Or with username
+            </span>
+          </div>
         </div>
 
         {hasLegacyData && mode === 'register' && (
