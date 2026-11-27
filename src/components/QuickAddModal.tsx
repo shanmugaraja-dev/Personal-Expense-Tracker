@@ -359,67 +359,67 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4 transition-opacity">
+    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 transition-all">
       <div
         className="fixed inset-0"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <div className="relative w-full sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[92vh] sm:max-h-[85vh] z-10 overflow-hidden pb-safe">
-        {/* Mobile drag handle */}
-        <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 mb-1 sm:hidden" />
+      <div className="relative w-full sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85vh] z-10 overflow-hidden pb-safe transition-all animate-in slide-in-from-bottom duration-200">
+        {/* Mobile bottom sheet drag handle */}
+        <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 mb-1 sm:hidden shrink-0" />
 
         {/* Header with Segmented Tabs */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="p-3.5 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           {/* Segmented Control */}
-          <div className="flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto text-xs font-semibold">
+          <div className="flex-1 flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
             <button
               type="button"
               onClick={() => { setActiveTab('expense'); setError(null); }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                 activeTab === 'expense'
-                  ? 'bg-rose-500 text-white shadow-xs'
+                  ? 'bg-rose-500 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <MinusCircle className="w-3.5 h-3.5" />
+              <MinusCircle className="w-3.5 h-3.5 shrink-0" />
               <span>Expense</span>
             </button>
             <button
               type="button"
               onClick={() => { setActiveTab('income'); setError(null); }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                 activeTab === 'income'
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-emerald-600 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <PlusCircle className="w-3.5 h-3.5" />
+              <PlusCircle className="w-3.5 h-3.5 shrink-0" />
               <span>Income</span>
             </button>
             <button
               type="button"
               onClick={() => { setActiveTab('ai'); setError(null); }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                 activeTab === 'ai'
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-indigo-600 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span>AI Quick</span>
             </button>
             <button
               type="button"
               onClick={() => { setActiveTab('transfer'); setError(null); }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
+              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                 activeTab === 'transfer'
-                  ? 'bg-sky-600 text-white shadow-xs'
+                  ? 'bg-sky-600 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
               <span>Transfer</span>
             </button>
           </div>
@@ -427,7 +427,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all shrink-0"
+            aria-label="Close Modal"
           >
             <X className="w-5 h-5" />
           </button>
@@ -497,7 +498,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     </span>
                   )}
                 </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-36 overflow-y-auto pr-1">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
                   {categories.map((c) => {
                     const isSelected = expCategoryId === c.id;
                     const isLow = c.remaining_balance <= 0;
@@ -506,14 +507,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => setExpCategoryId(c.id)}
-                        className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
+                        className={`p-2.5 rounded-xl border text-left transition-all min-h-[46px] flex flex-col justify-between active:scale-95 touch-target ${
                           isSelected
-                            ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200 ring-1 ring-rose-500'
+                            ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200 ring-2 ring-rose-500/50'
                             : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
                         <div className="text-xs font-semibold truncate">{c.name}</div>
-                        <div className={`text-[10px] font-mono-num ${isLow ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <div className={`text-[10px] font-mono-num ${isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
                           {formatINR(c.remaining_balance)}
                         </div>
                       </button>
@@ -540,9 +541,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         key={b.id}
                         type="button"
                         onClick={() => setExpBankId(b.id)}
-                        className={`p-2.5 rounded-xl border text-left transition-all ${
+                        className={`p-2.5 rounded-xl border text-left transition-all min-h-[46px] active:scale-95 touch-target ${
                           isSelected
-                            ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 ring-1 ring-blue-500'
+                            ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/50'
                             : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >

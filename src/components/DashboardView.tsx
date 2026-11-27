@@ -316,28 +316,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* ----------------- Hero Total Balance + Streamlined Metrics ----------------- */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-5 items-stretch">
         {/* Total Bank Balance Card */}
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between shadow-xs">
+        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 sm:p-6 flex flex-col justify-between shadow-xs">
           <div>
             <button
               type="button"
               onClick={() => setShowBankBreakdown((prev) => !prev)}
               aria-expanded={showBankBreakdown}
-              className="w-full text-left group rounded-lg"
+              className="w-full text-left group rounded-lg active:opacity-80 transition-opacity"
             >
               <div className="flex items-center justify-between gap-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Total Bank Balance
                 </span>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 group-hover:underline whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400 group-hover:underline whitespace-nowrap shrink-0">
                   <span>
                     {showBankBreakdown ? 'Hide accounts' : `${bankAccounts.length} accounts`}
                   </span>
                   {showBankBreakdown ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                 </span>
               </div>
-              <div className="mt-2 text-3xl sm:text-4xl font-extrabold text-blue-600 dark:text-blue-400 font-mono-num tracking-tight">
+              <div className="mt-2 text-3xl sm:text-4xl font-extrabold text-blue-600 dark:text-blue-400 font-mono-num tracking-tight tabular-nums">
                 {formatINR(totals.totalBankBalance)}
               </div>
               <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
@@ -350,14 +350,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {bankAccounts.map((bank) => (
                   <div
                     key={bank.id}
-                    className="flex items-center justify-between gap-3 py-1.5 px-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs"
+                    className="flex items-center justify-between gap-3 py-2 px-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs"
                   >
                     <div className="flex items-center gap-2 truncate">
                       <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                       <span className="font-semibold text-slate-900 dark:text-white truncate">{bank.bank_name}</span>
                       {bank.nickname && <span className="text-slate-400">({bank.nickname})</span>}
                     </div>
-                    <span className="font-bold text-blue-600 dark:text-blue-400 font-mono-num shrink-0">
+                    <span className="font-bold text-blue-600 dark:text-blue-400 font-mono-num shrink-0 tabular-nums">
                       {formatINR(bank.current_balance)}
                     </span>
                   </div>
@@ -367,68 +367,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* 3 Metric Cards */}
-        <div className="lg:col-span-7 flex flex-col justify-between space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 h-full">
+        {/* 3 Metric Cards - 2 Columns on Mobile, 3 on Desktop */}
+        <div className="lg:col-span-7 flex flex-col justify-between">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 h-full">
             {/* 1. Period Income */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  {selectedMonth === 'all' ? 'Total Income' : 'Month Inflow'}
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                  {selectedMonth === 'all' ? 'Income' : 'Inflow'}
                 </span>
-                <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-lg">
-                  <ArrowUpRight className="w-4 h-4" />
+                <span className="p-1 sm:p-1.5 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-lg">
+                  <ArrowUpRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </span>
               </div>
-              <div className="mt-3">
-                <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num">
+              <div className="mt-2.5 sm:mt-3">
+                <div className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num tabular-nums truncate">
                   {formatINR(displayIncome)}
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">
+                <p className="mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] text-slate-400 truncate">
                   {selectedMonth === 'all' ? 'Lifetime inflows' : `Inflow in ${monthLabel}`}
                 </p>
               </div>
             </div>
 
             {/* 2. Period Expenses */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  {selectedMonth === 'all' ? 'Total Spent' : 'Month Outflow'}
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                  {selectedMonth === 'all' ? 'Spent' : 'Outflow'}
                 </span>
-                <span className="p-1.5 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 rounded-lg">
-                  <ArrowDownRight className="w-4 h-4" />
+                <span className="p-1 sm:p-1.5 bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 rounded-lg">
+                  <ArrowDownRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </span>
               </div>
-              <div className="mt-3">
-                <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 font-mono-num">
+              <div className="mt-2.5 sm:mt-3">
+                <div className="text-xl sm:text-2xl font-extrabold text-rose-600 dark:text-rose-400 font-mono-num tabular-nums truncate">
                   {formatINR(displayExpenses)}
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">
+                <p className="mt-0.5 sm:mt-1 text-[10px] sm:text-[11px] text-slate-400 truncate">
                   {selectedMonth === 'all' ? 'Lifetime outflows' : `Spent in ${monthLabel}`}
                 </p>
               </div>
             </div>
 
-            {/* 3. Net Cash Flow */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+            {/* 3. Net Cash Flow (Spans 2 columns on mobile) */}
+            <div className="col-span-2 sm:col-span-1 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Net Cash Flow
                 </span>
                 <span
-                  className={`p-1.5 rounded-lg ${
+                  className={`p-1 sm:p-1.5 rounded-lg ${
                     displayNet >= 0
                       ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400'
                       : 'bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400'
                   }`}
                 >
-                  <PiggyBank className="w-4 h-4" />
+                  <PiggyBank className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 </span>
               </div>
-              <div className="mt-3">
+              <div className="mt-2.5 sm:mt-3 flex sm:flex-col items-center sm:items-start justify-between sm:justify-start gap-2">
                 <div
-                  className={`text-2xl font-extrabold font-mono-num ${
+                  className={`text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums ${
                     displayNet >= 0
                       ? 'text-blue-600 dark:text-blue-400'
                       : 'text-amber-600 dark:text-amber-400'
@@ -437,7 +437,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {displayNet >= 0 ? '+' : ''}
                   {formatINR(displayNet)}
                 </div>
-                <div className="mt-1 flex items-center gap-1.5">
+                <div className="sm:mt-1 flex items-center gap-1.5">
                   <span
                     className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
                       displayNet >= 0

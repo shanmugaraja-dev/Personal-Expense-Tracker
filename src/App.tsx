@@ -369,8 +369,8 @@ export default function App() {
       {/* Main View Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean, De-cluttered Top Header Bar */}
-        <header className="h-14 lg:h-16 px-4 sm:px-8 border-b border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/60 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <header className="h-14 lg:h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/60 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30 transition-colors">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="lg:hidden">
               <AppLogo size="sm" showText={false} />
             </div>
@@ -379,15 +379,22 @@ export default function App() {
                 {activeNavLabel}
               </span>
             </div>
+            {/* Quick Bank Balance Badge on Mobile/Tablet */}
+            <div className="lg:hidden ml-1">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 font-mono-num tabular-nums">
+                {formatINR(bootstrap.totals.totalBankBalance)}
+              </span>
+            </div>
           </div>
 
           {/* Minimal Header Actions: Only Theme Toggle + Profile */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
-              className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all"
               title="Toggle Theme"
+              aria-label="Toggle Dark/Light Theme"
             >
               {resolvedTheme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -399,7 +406,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="flex items-center gap-1.5 p-0.5 rounded-full hover:ring-2 hover:ring-blue-500/40 transition-all focus:outline-none"
+              className="flex items-center gap-1.5 p-0.5 rounded-full hover:ring-2 hover:ring-blue-500/40 active:scale-95 transition-all focus:outline-none"
               title="User Profile & Settings"
               aria-label="User Profile & Settings"
             >
@@ -420,7 +427,7 @@ export default function App() {
         </header>
 
         {/* Viewport Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto">
           {activePage === 'dashboard' && (
             <DashboardView
               data={bootstrap}
@@ -479,49 +486,56 @@ export default function App() {
         />
       )}
 
-      {/* Mobile-First Bottom Navigation Bar with Prominent (+) Quick Add Button */}
+      {/* Mobile-First Bottom Navigation Bar with Prominent Floating (+) Quick Add Button */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800/80 pb-safe transition-colors"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80 pb-safe transition-colors shadow-lg shadow-slate-900/5"
       >
-        <div className="grid grid-cols-5 h-16 items-center px-2">
+        <div className="grid grid-cols-5 h-16 items-center px-1">
           {/* Tab 1: Home */}
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
-            className={`flex flex-col items-center justify-center min-h-[44px] gap-1 transition-colors ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'dashboard'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <LayoutDashboard className="w-5 h-5" />
-            <span className="text-[10px]">Home</span>
+            <LayoutDashboard className="w-5 h-5 stroke-[2.2]" />
+            <span className="text-[11px] tracking-tight">Home</span>
+            {activePage === 'dashboard' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
+            )}
           </button>
 
           {/* Tab 2: Activity */}
           <button
             type="button"
             onClick={() => handleNavigate('history')}
-            className={`flex flex-col items-center justify-center min-h-[44px] gap-1 transition-colors ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'history'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <History className="w-5 h-5" />
-            <span className="text-[10px]">Activity</span>
+            <History className="w-5 h-5 stroke-[2.2]" />
+            <span className="text-[11px] tracking-tight">Activity</span>
+            {activePage === 'history' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
+            )}
           </button>
 
-          {/* Center Action: Prominent (+) Quick Add Trigger */}
+          {/* Center Action: Floating Tactile (+) Quick Add Button */}
           <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={() => openQuickAdd('expense')}
-              className="w-12 h-12 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-lg hover:shadow-xl active:scale-95 transition-all -mt-4 border-2 border-white dark:border-slate-900"
+              className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-700 to-blue-500 hover:from-blue-600 hover:to-blue-400 text-white flex items-center justify-center shadow-lg shadow-blue-600/35 active:scale-90 transition-all -mt-5 border-[3px] border-slate-50 dark:border-[#090d16] touch-target"
               aria-label="Add Transaction"
+              title="Add Transaction"
             >
-              <Plus className="w-6 h-6 stroke-[2.5]" />
+              <Plus className="w-6 h-6 stroke-[2.8]" />
             </button>
           </div>
 
@@ -529,28 +543,34 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('vault')}
-            className={`flex flex-col items-center justify-center min-h-[44px] gap-1 transition-colors ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'vault'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Building2 className="w-5 h-5" />
-            <span className="text-[10px]">Vault</span>
+            <Building2 className="w-5 h-5 stroke-[2.2]" />
+            <span className="text-[11px] tracking-tight">Vault</span>
+            {activePage === 'vault' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
+            )}
           </button>
 
           {/* Tab 5: Analytics */}
           <button
             type="button"
             onClick={() => handleNavigate('reports')}
-            className={`flex flex-col items-center justify-center min-h-[44px] gap-1 transition-colors ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'reports'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <BarChart3 className="w-5 h-5" />
-            <span className="text-[10px]">Reports</span>
+            <BarChart3 className="w-5 h-5 stroke-[2.2]" />
+            <span className="text-[11px] tracking-tight">Reports</span>
+            {activePage === 'reports' && (
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
+            )}
           </button>
         </div>
       </nav>

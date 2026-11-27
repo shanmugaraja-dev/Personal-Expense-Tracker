@@ -255,45 +255,45 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 overflow-x-auto">
+      {/* Sub Tabs Segmented Control */}
+      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl flex items-center gap-1">
         <button
           type="button"
           onClick={() => setSubTab('accounts')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+          className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'accounts'
-              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800'
+              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <Building2 className="w-4 h-4" />
-          <span>Accounts ({bankAccounts.length})</span>
+          <Building2 className="w-4 h-4 shrink-0" />
+          <span className="truncate">Accounts ({bankAccounts.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSubTab('categories')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+          className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'categories'
-              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800'
+              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <Tags className="w-4 h-4" />
-          <span>Budgets ({categories.length})</span>
+          <Tags className="w-4 h-4 shrink-0" />
+          <span className="truncate">Budgets ({categories.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSubTab('transfers')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+          className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'transfers'
-              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800'
+              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <History className="w-4 h-4" />
-          <span>Transfers</span>
+          <History className="w-4 h-4 shrink-0" />
+          <span className="truncate">Transfers</span>
         </button>
       </div>
 
