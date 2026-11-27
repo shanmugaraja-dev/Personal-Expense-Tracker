@@ -137,7 +137,7 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
       if (field === 'amount') {
         const amt = roundMoney(Number(value) || 0);
         item.amount = amt;
-        item.is_over_budget = item.category_remaining < amt;
+        item.is_over_budget = (item.category_remaining ?? 0) < amt;
         item.is_over_bank = item.bank_balance < amt;
       }
 
@@ -424,7 +424,7 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
                               item.is_over_budget ? 'text-amber-700' : 'text-slate-500'
                             }`}
                           >
-                            Rem: {formatINR(item.category_remaining)}
+                            Rem: {formatINR(item.category_remaining ?? 0)}
                           </span>
                         </div>
                         <select
@@ -477,7 +477,7 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
                     ) : item.is_over_budget ? (
                       <p className="mt-2 text-[11px] text-amber-700 font-medium flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
-                        Notice: Category will be in deficit ({formatINR(item.category_remaining - item.amount)}).
+                        Notice: Category will be in deficit ({formatINR((item.category_remaining ?? 0) - item.amount)}).
                       </p>
                     ) : null}
                   </div>

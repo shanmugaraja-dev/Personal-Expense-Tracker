@@ -2621,7 +2621,6 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
   app.post('/api/ai/batch-expenses', requireAuth, (req, res) => {
     return (app as any)._router.handle({ ...req, url: '/api/expenses/batch', method: 'POST' }, res);
   });
-  });
 
   // AI Parse Expenses Endpoint
   app.post('/api/ai/parse-expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Loader2,
   AlertCircle,
+  ShieldCheck,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { apiFetch } from '../lib/format';
