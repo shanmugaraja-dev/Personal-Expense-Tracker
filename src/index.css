@@ -82,4 +82,13 @@
   html.dark ::-webkit-scrollbar-thumb:hover {
     background: rgba(100, 116, 139, 0.5);
   }
+
+  /* Google Sign-in iframe dark mode fix: ensure transparent background */
+  .google-signin-wrapper,
+  .google-signin-wrapper iframe,
+  iframe[src*="accounts.google.com"] {
+    color-scheme: light !important;
+    background: transparent !important;
+    background-color: transparent !important;
+  }
 }

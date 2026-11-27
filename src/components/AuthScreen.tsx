@@ -70,6 +70,21 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           text: 'continue_with',
           shape: 'pill',
         });
+
+        // Ensure any injected iframe gets a transparent background and light color-scheme to prevent dark mode white box
+        const applyIframeTransparency = () => {
+          if (!googleBtnRef.current) return;
+          const iframes = googleBtnRef.current.querySelectorAll('iframe');
+          iframes.forEach((ifr: HTMLIFrameElement) => {
+            ifr.style.colorScheme = 'light';
+            ifr.style.background = 'transparent';
+            ifr.style.backgroundColor = 'transparent';
+          });
+        };
+        applyIframeTransparency();
+        setTimeout(applyIframeTransparency, 50);
+        setTimeout(applyIframeTransparency, 200);
+
         return true;
       } catch (e) {
         console.warn('Failed to init Google Sign-In:', e);
@@ -113,7 +128,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         {/* 1-Tap Google Sign-In */}
         <div className="space-y-4 pt-2">
-          <div className="flex justify-center items-center min-h-[46px] w-full">
+          <div
+            style={{ colorScheme: 'light' }}
+            className="flex justify-center items-center min-h-[46px] w-full google-signin-wrapper"
+          >
             {googleLoading && (
               <div className="w-[280px] h-[44px] flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-full border border-slate-200 dark:border-slate-700">
                 <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
@@ -122,6 +140,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             )}
             <div
               ref={googleBtnRef}
+              style={{ colorScheme: 'light' }}
               className={`flex justify-center w-full ${googleLoading ? 'hidden' : ''}`}
             />
           </div>
