@@ -43,14 +43,41 @@ export function formatDateShort(isoDate: string): string {
   return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-let inMemoryAuthToken: string | null = null;
+const AUTH_TOKEN_KEY = 'money_manager_auth_token';
+
+let inMemoryAuthToken: string | null = (() => {
+  try {
+    return typeof window !== 'undefined' ? localStorage.getItem(AUTH_TOKEN_KEY) : null;
+  } catch {
+    return null;
+  }
+})();
 let onUnauthorizedCallback: (() => void) | null = null;
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) {
+        localStorage.setItem(AUTH_TOKEN_KEY, token);
+      } else {
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage issues
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (inMemoryAuthToken) return inMemoryAuthToken;
+  try {
+    if (typeof window !== 'undefined') {
+      inMemoryAuthToken = localStorage.getItem(AUTH_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore
+  }
   return inMemoryAuthToken;
 }
 
@@ -59,8 +86,9 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
 }
 
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
-  const authHeader: Record<string, string> = inMemoryAuthToken
-    ? { Authorization: `Bearer ${inMemoryAuthToken}` }
+  const token = getAuthToken();
+  const authHeader: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
     : {};
 
   const res = await fetch(url, {
@@ -112,8 +140,9 @@ export async function downloadAuthorizedFile(
   url: string,
   fallbackFilename: string
 ): Promise<void> {
-  const headers: Record<string, string> = inMemoryAuthToken
-    ? { Authorization: `Bearer ${inMemoryAuthToken}` }
+  const token = getAuthToken();
+  const headers: Record<string, string> = token
+    ? { Authorization: `Bearer ${token}` }
     : {};
 
   const res = await fetch(url, { headers });

@@ -14,6 +14,7 @@ import type { AuthUser, BootstrapData, NavPage } from './types';
 import {
   apiFetch,
   formatINR,
+  getAuthToken,
   setAuthToken,
   setUnauthorizedHandler,
 } from './lib/format';
@@ -49,8 +50,9 @@ export default function App() {
     hasLegacyData: boolean;
   }>({ checked: false, hasUsers: false, hasLegacyData: false });
 
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => getAuthToken());
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [validatingSession, setValidatingSession] = useState<boolean>(() => Boolean(getAuthToken()));
 
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -86,6 +88,7 @@ export default function App() {
     setBootstrap(null);
     setLoadError(null);
     setQuickAddOpen(false);
+    setValidatingSession(false);
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
 
@@ -94,13 +97,9 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, [clearSession]);
 
-  useEffect(() => {
-    void refreshAuthStatus();
-  }, [refreshAuthStatus]);
-
   const [selectedDashboardMonth, setSelectedDashboardMonth] = useState<string>('');
 
-  const loadBootstrap = useCallback(async (monthParam?: string) => {
+  const loadBootstrap = useCallback(async (monthParam?: string): Promise<void> => {
     setLoading(true);
     try {
       setLoadError(null);
@@ -118,10 +117,38 @@ export default function App() {
       setLoadError(
         err instanceof Error ? err.message : 'Unable to connect to database.'
       );
+      throw err;
     } finally {
       setLoading(false);
     }
   }, [selectedDashboardMonth]);
+
+  useEffect(() => {
+    let isMounted = true;
+    const init = async () => {
+      try {
+        await refreshAuthStatus();
+        const savedToken = getAuthToken();
+        if (savedToken) {
+          try {
+            await loadBootstrap();
+          } catch {
+            if (isMounted) {
+              clearSession();
+            }
+          }
+        }
+      } finally {
+        if (isMounted) {
+          setValidatingSession(false);
+        }
+      }
+    };
+    void init();
+    return () => {
+      isMounted = false;
+    };
+  }, [refreshAuthStatus, loadBootstrap, clearSession]);
 
   const handleAuthenticated = (nextToken: string, user: AuthUser) => {
     setAuthToken(nextToken);
@@ -166,7 +193,7 @@ export default function App() {
     setQuickAddOpen(true);
   };
 
-  if (!authStatus.checked) {
+  if (!authStatus.checked || validatingSession) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
         <div className="text-sm">Connecting to Money Manager...</div>
