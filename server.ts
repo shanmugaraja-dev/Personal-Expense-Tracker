@@ -23,6 +23,7 @@ import {
   initializeSchema,
   roundMoney,
   seedDefaultCategoriesForUser,
+  seedDefaultIncomeCategoriesForUser,
   verifyPassword,
 } from './server/db.ts';
 
@@ -708,6 +709,11 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     const userId = req.user!.id;
 
     await seedDefaultCategoriesForUser(db, userId);
+    await seedDefaultIncomeCategoriesForUser(db, userId);
+
+    const incomeCategories = (await db
+      .prepare(`SELECT * FROM income_categories WHERE user_id = ? ORDER BY id ASC`)
+      .all(userId)) as Array<{ id: number; name: string; is_default: number; notes: string }>;
 
     const bankAccounts = (await db
       .prepare(`SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
@@ -824,6 +830,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         current_balance: roundMoney(b.current_balance),
       })),
       categories,
+      incomeCategories,
       periodSummary: {
         selectedMonth,
         availableMonths,
@@ -1712,6 +1719,85 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  // Income Categories Endpoints
+  app.get('/api/income-categories', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      await seedDefaultIncomeCategoriesForUser(db, userId);
+      const rows = await db
+        .prepare(`SELECT * FROM income_categories WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId);
+      res.json({ incomeCategories: rows });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to fetch income categories.' });
+    }
+  });
+
+  app.post('/api/income-categories', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+      if (!name) {
+        throw new HttpError(400, 'Income category name is required.');
+      }
+
+      const duplicate = await db
+        .prepare(`SELECT id FROM income_categories WHERE user_id = ? AND LOWER(name) = LOWER(?)`)
+        .get(userId, name);
+      if (duplicate) {
+        throw new HttpError(409, `Income category "${name}" already exists.`);
+      }
+
+      const now = new Date().toISOString();
+      const result = await db
+        .prepare(
+          `INSERT INTO income_categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 0, ?, ?)`
+        )
+        .run(userId, name, notes, now);
+
+      const created = await db
+        .prepare(`SELECT * FROM income_categories WHERE id = ? AND user_id = ?`)
+        .get(Number(result.lastInsertRowid), userId);
+      res.status(201).json({ incomeCategory: created });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to create income category.' });
+      }
+    }
+  });
+
+  app.delete('/api/income-categories/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new HttpError(400, 'Invalid income category ID.');
+      }
+
+      const existing = (await db
+        .prepare(`SELECT * FROM income_categories WHERE id = ? AND user_id = ?`)
+        .get(id, userId)) as { id: number; name: string; is_default: number } | undefined;
+      if (!existing) {
+        throw new HttpError(404, 'Income category not found.');
+      }
+
+      await db.prepare(`DELETE FROM income_categories WHERE id = ? AND user_id = ?`).run(id, userId);
+      res.json({ success: true });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to delete income category.' });
+      }
+    }
+  });
+
   // Add Money (Income + Allocations)
   app.post('/api/income', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -2324,8 +2410,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         throw new HttpError(400, 'Batch limit exceeded. You can record up to 50 expenses at once.');
       }
 
-      const createdExpenses = await db.transaction(async () => {
-        const results: Array<{ id: number; tx_code: string; description: string; amount: number }> = [];
+      const createdTransactions = await db.transaction(async () => {
+        const results: Array<{ id: number; tx_code: string; description: string; amount: number; type: string }> = [];
         const now = new Date().toISOString();
 
         // Track running balances in memory for the transaction
@@ -2334,33 +2420,26 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
-          const expenseDate = item.expense_date;
+          const isIncome = item.type === 'income';
+          const txDate = item.expense_date || item.income_date || item.date;
           const month =
             typeof item.month === 'string' && isValidMonthStr(item.month)
               ? item.month
-              : isValidDateStr(expenseDate)
-              ? expenseDate.slice(0, 7)
+              : isValidDateStr(txDate)
+              ? txDate.slice(0, 7)
               : '';
-          const categoryId = Number(item.category_id);
-          const subcategory = typeof item.subcategory === 'string' ? item.subcategory.trim() : '';
           const bankAccountId = Number(item.bank_account_id);
           const description = typeof item.description === 'string' ? item.description.trim() : '';
           const notes = typeof item.notes === 'string' ? item.notes.trim() : '';
 
-          if (!isValidDateStr(expenseDate)) {
-            throw new HttpError(400, `Item #${i + 1} ("${description || 'Expense'}"): Date must be in YYYY-MM-DD format.`);
+          if (!isValidDateStr(txDate)) {
+            throw new HttpError(400, `Item #${i + 1} ("${description || 'Transaction'}"): Date must be in YYYY-MM-DD format.`);
           }
           if (!isValidMonthStr(month)) {
             throw new HttpError(400, `Item #${i + 1}: Month must be in YYYY-MM format.`);
           }
-          if (!Number.isInteger(categoryId) || categoryId <= 0) {
-            throw new HttpError(400, `Item #${i + 1}: Please select a valid category.`);
-          }
           if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
             throw new HttpError(400, `Item #${i + 1}: Please select a valid bank account.`);
-          }
-          if (!description) {
-            throw new HttpError(400, `Item #${i + 1}: Expense description is required.`);
           }
           const amount = parsePositiveAmount(item.amount, `Item #${i + 1} amount`);
 
@@ -2378,95 +2457,170 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
             });
           }
           const bankState = bankBalances.get(bankAccountId)!;
-          if (bankState.current_balance < amount) {
-            throw new HttpError(
-              400,
-              `Insufficient bank balance in "${bankState.bank_name}" for "${description}". Available: ${formatINR(bankState.current_balance)}, Expense: ${formatINR(amount)}.`
-            );
-          }
 
-          // Category balance check
-          if (!catBalances.has(categoryId)) {
-            const catRow = await getCategoryBalance(db, userId, categoryId);
-            if (!catRow) {
-              throw new HttpError(404, `Item #${i + 1}: Category not found.`);
-            }
-            catBalances.set(categoryId, {
-              remaining: catRow.remaining,
-              name: catRow.name,
-            });
-          }
-          const catState = catBalances.get(categoryId)!;
+          if (isIncome) {
+            const source = (typeof item.source === 'string' && item.source.trim()) || description || 'Salary';
+            const txCode = await generateTxCode(db, userId, 'INC');
 
-          // Generate code and insert
-          const txCode = await generateTxCode(db, userId, 'EXP');
-          const expRes = await db
-            .prepare(
-              `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            )
-            .run(
+            const incRes = await db
+              .prepare(
+                `INSERT INTO income_transactions (user_id, tx_code, income_date, month, source, total_amount, unallocated_amount, bank_account_id, notes, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .run(
+                userId,
+                txCode,
+                txDate,
+                month,
+                source,
+                amount,
+                amount, // unallocated initially
+                bankAccountId,
+                notes,
+                now,
+                now
+              );
+
+            const incomeId = Number(incRes.lastInsertRowid);
+            const nextBankBal = roundMoney(bankState.current_balance + amount);
+            bankState.current_balance = nextBankBal;
+
+            await db.prepare(
+              `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+            ).run(nextBankBal, now, bankAccountId, userId);
+
+            await db.prepare(
+              `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+               VALUES (?, 'INCOME', 'income_transactions', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
+            ).run(
               userId,
+              incomeId,
               txCode,
-              expenseDate,
+              txDate,
               month,
-              categoryId,
-              subcategory,
-              amount,
               bankAccountId,
-              description,
-              notes,
-              now,
+              amount,
+              `Income (${source}) credited to ${bankState.bank_name}`,
               now
             );
 
-          const expenseId = Number(expRes.lastInsertRowid);
-          const nextBankBal = roundMoney(bankState.current_balance - amount);
-          bankState.current_balance = nextBankBal;
+            results.push({
+              id: incomeId,
+              tx_code: txCode,
+              description: source,
+              amount,
+              type: 'income',
+            });
+          } else {
+            // Expense item
+            const categoryId = Number(item.category_id);
+            const subcategory = typeof item.subcategory === 'string' ? item.subcategory.trim() : '';
+            if (!Number.isInteger(categoryId) || categoryId <= 0) {
+              throw new HttpError(400, `Item #${i + 1}: Please select a valid category.`);
+            }
+            if (!description) {
+              throw new HttpError(400, `Item #${i + 1}: Expense description is required.`);
+            }
 
-          const nextCatRemaining = roundMoney(catState.remaining - amount);
-          catState.remaining = nextCatRemaining;
+            if (bankState.current_balance < amount) {
+              throw new HttpError(
+                400,
+                `Insufficient bank balance in "${bankState.bank_name}" for "${description}". Available: ${formatINR(bankState.current_balance)}, Expense: ${formatINR(amount)}.`
+              );
+            }
 
-          await db.prepare(
-            `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-          ).run(nextBankBal, now, bankAccountId, userId);
+            // Category balance check
+            if (!catBalances.has(categoryId)) {
+              const catRow = await getCategoryBalance(db, userId, categoryId);
+              if (!catRow) {
+                throw new HttpError(404, `Item #${i + 1}: Category not found.`);
+              }
+              catBalances.set(categoryId, {
+                remaining: catRow.remaining,
+                name: catRow.name,
+              });
+            }
+            const catState = catBalances.get(categoryId)!;
 
-          await db.prepare(
-            `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-             VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
-          ).run(
-            userId,
-            expenseId,
-            txCode,
-            expenseDate,
-            month,
-            bankAccountId,
-            categoryId,
-            amount,
-            `${catState.name}: ${description} (${bankState.bank_name})`,
-            now
-          );
+            const txCode = await generateTxCode(db, userId, 'EXP');
+            const expRes = await db
+              .prepare(
+                `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+              )
+              .run(
+                userId,
+                txCode,
+                txDate,
+                month,
+                categoryId,
+                subcategory,
+                amount,
+                bankAccountId,
+                description,
+                notes,
+                now,
+                now
+              );
 
-          results.push({
-            id: expenseId,
-            tx_code: txCode,
-            description,
-            amount,
-          });
+            const expenseId = Number(expRes.lastInsertRowid);
+            const nextBankBal = roundMoney(bankState.current_balance - amount);
+            bankState.current_balance = nextBankBal;
+
+            const nextCatRemaining = roundMoney(catState.remaining - amount);
+            catState.remaining = nextCatRemaining;
+
+            await db.prepare(
+              `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+            ).run(nextBankBal, now, bankAccountId, userId);
+
+            await db.prepare(
+              `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+               VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
+            ).run(
+              userId,
+              expenseId,
+              txCode,
+              txDate,
+              month,
+              bankAccountId,
+              categoryId,
+              amount,
+              `${catState.name}: ${description} (${bankState.bank_name})`,
+              now
+            );
+
+            results.push({
+              id: expenseId,
+              tx_code: txCode,
+              description,
+              amount,
+              type: 'expense',
+            });
+          }
         }
 
         return results;
       });
 
-      res.status(201).json({ success: true, count: createdExpenses.length, expenses: createdExpenses });
+      res.status(201).json({ success: true, count: createdTransactions.length, createdCount: createdTransactions.length, totalAmount: createdTransactions.reduce((acc, t) => acc + t.amount, 0), transactions: createdTransactions });
     } catch (err) {
       if (err instanceof HttpError) {
         res.status(err.status).json({ error: err.message });
       } else {
-        console.error('Batch expense error:', err);
-        res.status(500).json({ error: 'Failed to record batch expenses.' });
+        console.error('Batch transaction error:', err);
+        res.status(500).json({ error: 'Failed to record batch transactions.' });
       }
     }
+  });
+
+  // Aliases for batch recording
+  app.post('/api/transactions/batch', requireAuth, (req, res) => {
+    return (app as any)._router.handle({ ...req, url: '/api/expenses/batch', method: 'POST' }, res);
+  });
+  app.post('/api/ai/batch-expenses', requireAuth, (req, res) => {
+    return (app as any)._router.handle({ ...req, url: '/api/expenses/batch', method: 'POST' }, res);
+  });
   });
 
   // AI Parse Expenses Endpoint
@@ -2501,56 +2655,55 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         : new Date().toISOString().slice(0, 10);
       const clientDay = typeof req.body.clientDay === 'string' ? req.body.clientDay : 'Today';
 
-      // Load user categories and banks
+      // Load user categories, income sources, and banks
       const catSummaries = await getCategorySummaries(db, userId);
+      const incCategories = (await db
+        .prepare(`SELECT * FROM income_categories WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId)) as Array<{ id: number; name: string }>;
+      const incomeSourcesList = incCategories.map((c) => c.name);
+
       const bankAccounts = (await db
         .prepare(`SELECT id, bank_name, nickname, current_balance FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
         .all(userId)) as Array<{ id: number; bank_name: string; nickname: string; current_balance: number }>;
 
       if (bankAccounts.length === 0) {
-        throw new HttpError(400, 'Please create at least one bank account before recording expenses.');
+        throw new HttpError(400, 'Please create at least one bank account before recording transactions.');
       }
 
       const defaultBank = bankAccounts[0];
 
-      const prompt = `You are a financial assistant for an Indian expense tracking app (RupeeLedger).
-Your job is to parse unstructured, shorthand, or multi-line expense text into structured JSON expense items.
+      const prompt = `You are a financial assistant for an Indian personal finance app (RupeeLedger).
+Your job is to parse unstructured, shorthand, or multi-line financial text into structured JSON items, identifying whether each item is an EXPENSE or an INCOME.
 
 Reference Information:
 - Current Reference Date: ${clientDate}
 - Current Reference Day of Week: ${clientDay}
 - Default Bank Account ID: ${defaultBank.id} (${defaultBank.bank_name}${defaultBank.nickname ? ` - ${defaultBank.nickname}` : ''})
 
-Available Categories (You MUST assign categoryId from this list):
+Available Expense Categories (For expenses, pick closest categoryId):
 ${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })), null, 2)}
+
+Available Income Sources (For income, pick closest source):
+${JSON.stringify(incomeSourcesList, null, 2)}
 
 Available Bank Accounts (Assign bankAccountId if mentioned, otherwise use Default Bank Account ID ${defaultBank.id}):
 ${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nickname: b.nickname })), null, 2)}
 
 Instructions:
-1. Parse every distinct expense mentioned in the user's text. Shorthand like "tea 20" means description "Tea", amount 20.
-2. Resolve relative dates relative to Reference Date (${clientDate}, ${clientDay}):
+1. Classify each item into type: "income" or "expense":
+   - "income": money received, salary credited, client payment, freelance payout, bonus, dividend, interest, cash gift received, refund, cashback, rental income.
+   - "expense": money spent, paid, bought, food, coffee, groceries, petrol, rent, bills, shopping, subscription, etc.
+2. For "income":
+   - Match "source" to one of the Available Income Sources (or "Salary", "Freelance", "Business", "Investment", "Bonus", "Refund", "Gift", "Other").
+   - "description" should state the income description (e.g. "Monthly Salary", "Freelance Design").
+3. For "expense":
+   - Match "categoryId" from Available Expense Categories.
+   - Extract "subcategory" if specific (e.g. "Tea", "Uber", "Groceries", "Dinner").
+4. Resolve relative dates relative to Reference Date (${clientDate}, ${clientDay}):
    - "today" or unspecified date -> ${clientDate}
-   - "yesterday" -> the calendar date 1 day before ${clientDate}
-   - "day before yesterday" -> 2 days before ${clientDate}
-   - Days of the week like "last wednesday", "on monday", "friday" -> calculate the exact YYYY-MM-DD date.
-   - Exact dates like "24 Nov", "24th", "2026-11-20" -> resolve to YYYY-MM-DD.
-3. Choose the closest matching categoryId from Available Categories:
-   - For tea, coffee, snacks, lunch, dinner, restaurant, swiggy, zomato -> Food & Dining.
-   - For supermarket, provisions, veggies, milk, groceries -> Groceries.
-   - For petrol, diesel, fuel, bike/car service, puncture, oil change, local auto, rapido, uber, ola, metro, local bus, toll, parking -> Daily Commute.
-   - For train tickets, IRCTC, flight, outstation travels, interstate bus, hotel booking, vacations, holiday trips -> Trips & Vacations.
-   - For EB, electricity, water, internet, wifi, mobile recharge, gas/lpg cylinder, dth -> Bills & Utilities.
-   - For rent, PG, house advance, society maintenance -> Housing & Rent.
-   - For doctor, medicine, pharmacy, hospital, clinic, lab tests -> Health & Medical.
-   - For movie, cinema, netflix, prime, hotstar, spotify, gaming -> Entertainment & OTT.
-   - For wedding/marriage gift, festival, birthday treat, family help -> Gifts & Donations.
-   - For mutual fund, SIP, stocks, gold, savings deposit -> Investments & Savings.
-   - For credit card bill, personal loan, bike EMI, emi -> EMIs & Credit Cards.
-   - For clothes, shoes, amazon, flipkart, gadgets -> Shopping.
-   - If unsure or general petty cash, choose "Personal & Other".
-4. If a specific bank is mentioned (e.g., "from SBI", "HDFC card", "via ICICI"), match its bankAccountId from Available Bank Accounts. Otherwise, use ${defaultBank.id}.
-5. Extract subcategory if there is a more specific tag (e.g., "Tea", "Uber", "Petrol", "Movie").
+   - "yesterday" -> 1 day before ${clientDate}
+   - Exact dates -> YYYY-MM-DD.
+5. If a specific bank is mentioned (e.g. "to HDFC", "from SBI", "ICICI"), match its bankAccountId. Otherwise use ${defaultBank.id}.
 6. The amount must always be a positive number.
 
 User Input Text:
@@ -2564,19 +2717,21 @@ ${rawText}
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.ARRAY,
-          description: 'List of parsed expense items',
+          description: 'List of parsed transactions (expenses and income)',
           items: {
             type: Type.OBJECT,
             properties: {
-              description: { type: Type.STRING, description: 'Brief description of the expense' },
-              amount: { type: Type.NUMBER, description: 'Expense amount in INR' },
-              categoryId: { type: Type.INTEGER, description: 'ID of the matched category' },
-              categoryName: { type: Type.STRING, description: 'Name of the matched category' },
-              subcategory: { type: Type.STRING, description: 'Optional subcategory tag or empty string' },
-              bankAccountId: { type: Type.INTEGER, description: 'ID of the target bank account' },
-              date: { type: Type.STRING, description: 'Expense date in YYYY-MM-DD format' },
+              type: { type: Type.STRING, description: "'expense' or 'income'" },
+              description: { type: Type.STRING, description: 'Brief description' },
+              amount: { type: Type.NUMBER, description: 'Positive transaction amount in INR' },
+              source: { type: Type.STRING, description: 'Income source/category if income' },
+              categoryId: { type: Type.INTEGER, description: 'ID of matched category if expense' },
+              categoryName: { type: Type.STRING, description: 'Name of matched category if expense' },
+              subcategory: { type: Type.STRING, description: 'Optional subcategory tag if expense' },
+              bankAccountId: { type: Type.INTEGER, description: 'Target bank account ID' },
+              date: { type: Type.STRING, description: 'Date in YYYY-MM-DD format' },
             },
-            required: ['description', 'amount', 'categoryId', 'bankAccountId', 'date'],
+            required: ['type', 'description', 'amount', 'bankAccountId', 'date'],
           },
         },
       };
@@ -2620,7 +2775,7 @@ ${rawText}
           502,
           lastError?.message?.includes('high demand')
             ? 'Gemini servers are currently experiencing high demand. Please try again in a few moments.'
-            : lastError?.message || 'Failed to parse expenses using Gemini AI.'
+            : lastError?.message || 'Failed to parse financial text using Gemini AI.'
         );
       }
 
@@ -2631,13 +2786,19 @@ ${rawText}
       const bankMap = new Map(bankAccounts.map((b) => [b.id, b]));
 
       const enrichedItems = (Array.isArray(parsedJson) ? parsedJson : []).map((item: any, idx: number) => {
-        let catId = Number(item.categoryId);
-        let cat = categoryMap.get(catId);
-        if (!cat) {
-          cat = catSummaries.find(
-            (c) => c.name.toLowerCase() === String(item.categoryName || '').toLowerCase()
-          ) || catSummaries[0];
-          catId = cat?.id ?? 1;
+        const isIncome = String(item.type || '').toLowerCase() === 'income';
+        let catId: number | undefined = undefined;
+        let cat: any = null;
+
+        if (!isIncome) {
+          catId = Number(item.categoryId);
+          cat = categoryMap.get(catId);
+          if (!cat) {
+            cat = catSummaries.find(
+              (c) => c.name.toLowerCase() === String(item.categoryName || '').toLowerCase()
+            ) || catSummaries[0];
+            catId = cat?.id ?? 1;
+          }
         }
 
         let bankId = Number(item.bankAccountId);
@@ -2648,23 +2809,25 @@ ${rawText}
         }
 
         const amt = roundMoney(Number(item.amount) || 0);
-        const expDate = isValidDateStr(item.date) ? item.date : clientDate;
+        const txDate = isValidDateStr(item.date) ? item.date : clientDate;
 
         return {
           id: `ai-item-${Date.now()}-${idx}`,
-          description: String(item.description || 'Expense').trim(),
+          type: isIncome ? 'income' : 'expense',
+          description: String(item.description || (isIncome ? item.source || 'Income' : 'Expense')).trim(),
           amount: amt,
-          category_id: catId,
-          category_name: cat ? cat.name : 'Unknown',
-          category_remaining: cat ? cat.remaining_balance : 0,
-          subcategory: String(item.subcategory || '').trim(),
+          source: isIncome ? String(item.source || 'Salary').trim() : undefined,
+          category_id: isIncome ? undefined : catId,
+          category_name: isIncome ? undefined : (cat ? cat.name : 'Unknown'),
+          category_remaining: isIncome ? undefined : (cat ? cat.remaining_balance : 0),
+          subcategory: isIncome ? undefined : String(item.subcategory || '').trim(),
           bank_account_id: bankId,
           bank_name: bank ? bank.bank_name : 'Default',
           bank_balance: bank ? bank.current_balance : 0,
-          expense_date: expDate,
-          month: expDate.slice(0, 7),
-          is_over_budget: cat ? cat.remaining_balance < amt : false,
-          is_over_bank: bank ? bank.current_balance < amt : false,
+          expense_date: txDate,
+          month: txDate.slice(0, 7),
+          is_over_budget: !isIncome && cat ? cat.remaining_balance < amt : false,
+          is_over_bank: !isIncome && bank ? bank.current_balance < amt : false,
         };
       });
 
@@ -2691,6 +2854,10 @@ ${rawText}
         });
       }
     }
+  });
+
+  app.post('/api/ai/parse', requireAuth, (req, res) => {
+    return (app as any)._router.handle({ ...req, url: '/api/ai/parse-expenses', method: 'POST' }, res);
   });
 
   app.put('/api/expenses/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -3302,6 +3469,52 @@ ${rawText}
       ),
     ];
 
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="rupeeledger-transactions.csv"');
+    res.send(lines.join('\n'));
+  });
+
+  // Alias for reports transactions CSV download
+  app.get('/api/reports/transactions-csv', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    const userId = req.user!.id;
+    const month = typeof req.query.month === 'string' ? req.query.month : '';
+    const txs = await getUnifiedTransactions(db, userId, { month: month || 'all' });
+    const headers = [
+      'Transaction ID',
+      'Type',
+      'Date',
+      'Month',
+      'Bank Account',
+      'Source / Category',
+      'Subcategory / Allocations',
+      'Amount (INR)',
+      'Unallocated (INR)',
+      'Description',
+      'Notes',
+    ];
+    const lines = [
+      headers.join(','),
+      ...txs.map((t) =>
+        [
+          csvEscape(t.tx_code),
+          t.tx_type === 'income' ? 'INCOME' : 'EXPENSE',
+          csvEscape(t.date),
+          csvEscape(t.month),
+          csvEscape(t.bank_name),
+          csvEscape(t.tx_type === 'income' ? t.source : t.category_name),
+          csvEscape(
+            t.tx_type === 'income'
+              ? (t.allocations ?? []).map((a) => `${a.category_name}: ${a.amount}`).join('; ')
+              : t.subcategory || ''
+          ),
+          t.amount.toFixed(2),
+          t.tx_type === 'income' ? (t.unallocated_amount ?? 0).toFixed(2) : '',
+          csvEscape(t.tx_type === 'expense' ? t.description : `Income (${t.source})`),
+          csvEscape(t.notes),
+        ].join(',')
+      ),
+    ];
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="rupeeledger-transactions.csv"');
     res.send(lines.join('\n'));

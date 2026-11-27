@@ -192,7 +192,7 @@ export default function App() {
     setActivePage(page);
   };
 
-  const openQuickAdd = (tab: 'expense' | 'income' | 'ai' | 'transfer' = 'expense') => {
+  const openQuickAdd = (tab: 'expense' | 'income' | 'ai' | 'transfer' = 'ai') => {
     setQuickAddTab(tab);
     setQuickAddOpen(true);
   };
@@ -379,12 +379,14 @@ export default function App() {
                 {activeNavLabel}
               </span>
             </div>
-            {/* Quick Bank Balance Badge on Mobile/Tablet */}
-            <div className="lg:hidden ml-1">
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 font-mono-num tabular-nums">
-                {formatINR(bootstrap.totals.totalBankBalance)}
-              </span>
-            </div>
+            {/* Quick Bank Balance Badge on Mobile/Tablet (Hidden in Vault tab) */}
+            {activePage !== 'vault' && (
+              <div className="lg:hidden ml-1">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-900/50 font-mono-num tabular-nums">
+                  {formatINR(bootstrap.totals.totalBankBalance)}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Minimal Header Actions: Only Theme Toggle + Profile */}
@@ -441,6 +443,7 @@ export default function App() {
             <VaultView
               bankAccounts={bootstrap.bankAccounts}
               categories={bootstrap.categories}
+              incomeCategories={bootstrap.incomeCategories}
               totalBankBalance={bootstrap.totals.totalBankBalance}
               onRefresh={loadBootstrap}
               onOpenTransfer={() => openQuickAdd('transfer')}
@@ -480,6 +483,7 @@ export default function App() {
           onClose={() => setQuickAddOpen(false)}
           bankAccounts={bootstrap.bankAccounts}
           categories={bootstrap.categories}
+          incomeCategories={bootstrap.incomeCategories}
           preselectedCategoryId={preselectedCategoryId}
           initialTab={quickAddTab}
           onSuccess={loadBootstrap}
@@ -530,7 +534,7 @@ export default function App() {
           <div className="flex items-center justify-center">
             <button
               type="button"
-              onClick={() => openQuickAdd('expense')}
+              onClick={() => openQuickAdd('ai')}
               className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-700 to-blue-500 hover:from-blue-600 hover:to-blue-400 text-white flex items-center justify-center shadow-lg shadow-blue-600/35 active:scale-90 transition-all -mt-5 border-[3px] border-slate-50 dark:border-[#090d16] touch-target"
               aria-label="Add Transaction"
               title="Add Transaction"

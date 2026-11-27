@@ -22,6 +22,18 @@ export const DEFAULT_CATEGORIES = [
   'Personal & Other',
 ];
 
+export const DEFAULT_INCOME_CATEGORIES = [
+  'Salary',
+  'Freelance',
+  'Business',
+  'Investment',
+  'Rental Income',
+  'Bonus',
+  'Refund',
+  'Gift',
+  'Other',
+];
+
 export function roundMoney(val: number): number {
   return Math.round((val + Number.EPSILON) * 100) / 100;
 }
@@ -215,6 +227,16 @@ export async function initializeSchema(db: AppDb): Promise<void> {
       UNIQUE(user_id, name)
     );
 
+    CREATE TABLE IF NOT EXISTS income_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      is_default INTEGER NOT NULL DEFAULT 0,
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE(user_id, name)
+    );
+
     CREATE TABLE IF NOT EXISTS income_transactions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -364,6 +386,30 @@ export async function seedDefaultCategoriesForUser(db: AppDb, userId: number): P
     }
     await db.run(
       `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_categories_seeded', 'true', ?)`,
+      userId,
+      now
+    );
+  }
+}
+
+export async function seedDefaultIncomeCategoriesForUser(db: AppDb, userId: number): Promise<void> {
+  const now = new Date().toISOString();
+  const seeded = await db.get<{ value: string }>(
+    `SELECT value FROM app_settings WHERE user_id = ? AND key = 'default_income_categories_seeded'`,
+    userId
+  );
+
+  if (!seeded) {
+    for (const name of DEFAULT_INCOME_CATEGORIES) {
+      await db.run(
+        `INSERT OR IGNORE INTO income_categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
+        userId,
+        name,
+        now
+      );
+    }
+    await db.run(
+      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_income_categories_seeded', 'true', ?)`,
       userId,
       now
     );

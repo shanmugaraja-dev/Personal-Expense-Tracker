@@ -13,13 +13,17 @@ import {
   X,
   RotateCcw,
   History,
+  Target,
+  ArrowUpRight,
+  ArrowDownRight,
 } from 'lucide-react';
-import type { BankAccount, CategorySummary, AccountTransfer } from '../types';
+import type { BankAccount, CategorySummary, IncomeCategory, AccountTransfer } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
 
 interface VaultViewProps {
   bankAccounts: BankAccount[];
   categories: CategorySummary[];
+  incomeCategories?: IncomeCategory[];
   totalBankBalance: number;
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
@@ -28,10 +32,12 @@ interface VaultViewProps {
 export const VaultView: React.FC<VaultViewProps> = ({
   bankAccounts,
   categories,
+  incomeCategories = [],
   onRefresh,
   onOpenTransfer,
 }) => {
-  const [subTab, setSubTab] = useState<'accounts' | 'categories' | 'transfers'>('accounts');
+  const [subTab, setSubTab] = useState<'accounts' | 'categories' | 'budgets' | 'transfers'>('accounts');
+  const [catSection, setCatSection] = useState<'expense' | 'income'>('expense');
 
   // Account Add / Edit State
   const [showAddBank, setShowAddBank] = useState(false);
@@ -48,6 +54,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [showAddCat, setShowAddCat] = useState(false);
   const [newCatName, setNewCatName] = useState('');
   const [newCatNotes, setNewCatNotes] = useState('');
+
+  // Income Category Add State
+  const [showAddIncomeCat, setShowAddIncomeCat] = useState(false);
+  const [newIncomeCatName, setNewIncomeCatName] = useState('');
 
   const [budgetModalCat, setBudgetModalCat] = useState<CategorySummary | null>(null);
   const [budgetInput, setBudgetInput] = useState('');
@@ -210,6 +220,44 @@ export const VaultView: React.FC<VaultViewProps> = ({
     }
   };
 
+  const handleAddIncomeCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    if (!newIncomeCatName.trim()) {
+      setError('Income category name is required.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/income-categories', {
+        method: 'POST',
+        body: JSON.stringify({ name: newIncomeCatName.trim() }),
+      });
+      setNewIncomeCatName('');
+      setShowAddIncomeCat(false);
+      setSuccess('Income category created.');
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create income category.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteIncomeCategory = async (id: number, name: string) => {
+    if (!confirm(`Delete income category "${name}"?`)) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/income-categories/${id}`, { method: 'DELETE' });
+      setSuccess(`Deleted income category "${name}".`);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete income category.');
+    }
+  };
+
   const handleSaveBudget = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!budgetModalCat) return;
@@ -255,12 +303,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub Tabs Segmented Control */}
-      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl flex items-center gap-1">
+      {/* Sub Tabs Segmented Control: Accounts | Categories | Budgets | Transfers */}
+      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl flex items-center gap-1 overflow-x-auto scrollbar-none">
         <button
           type="button"
           onClick={() => setSubTab('accounts')}
-          className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'accounts'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -273,20 +321,33 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('categories')}
-          className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'categories'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
           <Tags className="w-4 h-4 shrink-0" />
+          <span className="truncate">Categories</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('budgets')}
+          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+            subTab === 'budgets'
+              ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Target className="w-4 h-4 shrink-0" />
           <span className="truncate">Budgets ({categories.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setSubTab('transfers')}
-          className={`flex-1 min-h-[40px] flex items-center justify-center gap-1.5 sm:gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`flex-1 min-w-[75px] min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'transfers'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -476,26 +537,63 @@ export const VaultView: React.FC<VaultViewProps> = ({
         </div>
       )}
 
-      {/* ================= SUBTAB: CATEGORIES ================= */}
+      {/* ================= SUBTAB: CATEGORIES (EXPENSE & INCOME) ================= */}
       {subTab === 'categories' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              Monthly Category Budgets
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowAddCat(!showAddCat)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 rounded-lg transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Category</span>
-            </button>
+          {/* Sub-toggle: Expense vs Income Categories */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCatSection('expense')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all active:scale-95 flex items-center gap-1.5 ${
+                  catSection === 'expense'
+                    ? 'bg-rose-500 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ArrowDownRight className="w-3.5 h-3.5" />
+                <span>Expense Categories ({categories.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCatSection('income')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all active:scale-95 flex items-center gap-1.5 ${
+                  catSection === 'income'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>Income Categories ({incomeCategories.length})</span>
+              </button>
+            </div>
+
+            {catSection === 'expense' ? (
+              <button
+                type="button"
+                onClick={() => setShowAddCat(!showAddCat)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 rounded-lg transition-colors shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Expense Category</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAddIncomeCat(!showAddIncomeCat)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 rounded-lg transition-colors shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Income Category</span>
+              </button>
+            )}
           </div>
 
-          {showAddCat && (
+          {/* Form to add Expense Category */}
+          {catSection === 'expense' && showAddCat && (
             <form onSubmit={handleAddCategory} className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-              <div className="text-xs font-bold text-slate-900 dark:text-white">Create Custom Category</div>
+              <div className="text-xs font-bold text-slate-900 dark:text-white">Create Expense Category</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
                   type="text"
@@ -524,13 +622,119 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
                 >
                   Create Category
                 </button>
               </div>
             </form>
           )}
+
+          {/* Form to add Income Category */}
+          {catSection === 'income' && showAddIncomeCat && (
+            <form onSubmit={handleAddIncomeCategory} className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+              <div className="text-xs font-bold text-slate-900 dark:text-white">Create Income Category / Source</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  required
+                  placeholder="Category Name (e.g. Consulting, Rental, Dividends)"
+                  value={newIncomeCatName}
+                  onChange={(e) => setNewIncomeCatName(e.target.value)}
+                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowAddIncomeCat(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                >
+                  Create Income Category
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Expense Categories List */}
+          {catSection === 'expense' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {categories.map((c) => (
+                <div
+                  key={c.id}
+                  className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 shadow-xs flex items-center justify-between"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">{c.name}</div>
+                    {c.notes && (
+                      <div className="text-[10px] text-slate-400 truncate max-w-[180px] mt-0.5">{c.notes}</div>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono-num font-semibold px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400">
+                    Rem: {formatINR(c.remaining_balance)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Income Categories List */}
+          {catSection === 'income' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {incomeCategories.map((inc) => (
+                <div
+                  key={inc.id}
+                  className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 shadow-xs flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold text-xs">
+                      {inc.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">{inc.name}</div>
+                      <span className="text-[10px] text-slate-400">
+                        {inc.is_default ? 'Standard Source' : 'Custom Source'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {!inc.is_default && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteIncomeCategory(inc.id, inc.name)}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg transition-colors"
+                      title="Delete category"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= SUBTAB: BUDGETS (WITHOUT ADD CATEGORY BUTTON) ================= */}
+      {subTab === 'budgets' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                Monthly Category Budgets
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Set monthly spending caps for each category
+              </p>
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {categories.map((c) => {

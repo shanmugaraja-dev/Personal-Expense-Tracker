@@ -17,6 +17,7 @@ import {
 import type {
   BankAccount,
   CategorySummary,
+  IncomeCategory,
   AiParsedExpenseItem,
   BatchExpensePayloadItem,
 } from '../types';
@@ -33,8 +34,9 @@ interface QuickAddModalProps {
   onClose: () => void;
   bankAccounts: BankAccount[];
   categories: CategorySummary[];
+  incomeCategories?: IncomeCategory[];
   preselectedCategoryId?: number;
-  initialTab?: 'expense' | 'income' | 'ai' | 'transfer';
+  initialTab?: 'ai' | 'expense' | 'income' | 'transfer';
   onSuccess: () => Promise<void>;
 }
 
@@ -49,11 +51,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   onClose,
   bankAccounts,
   categories,
+  incomeCategories = [],
   preselectedCategoryId,
-  initialTab = 'expense',
+  initialTab = 'ai',
   onSuccess,
 }) => {
-  const [activeTab, setActiveTab] = useState<'expense' | 'income' | 'ai' | 'transfer'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'ai' | 'expense' | 'income' | 'transfer'>(initialTab);
 
   useEffect(() => {
     if (isOpen) {
@@ -167,6 +170,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [incDate, setIncDate] = useState(todayISO());
   const [incNotes, setIncNotes] = useState('');
 
+  const availableIncomeSources = useMemo(() => {
+    if (incomeCategories && incomeCategories.length > 0) {
+      return incomeCategories.map((c) => c.name);
+    }
+    return ['Salary', 'Freelance', 'Bonus', 'Investment', 'Refund', 'Gift'];
+  }, [incomeCategories]);
+
   const selectedIncBank = useMemo(
     () => bankAccounts.find((b) => b.id === incBankId) ?? null,
     [bankAccounts, incBankId]
@@ -253,7 +263,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       if (res.items && res.items.length > 0) {
         setParsedAiItems(res.items);
       } else {
-        setError('Could not detect any expenses. Try e.g. "dinner 450, petrol 500".');
+        setError('Could not detect any expenses or incomes. Try e.g. "salary 75000, petrol 500, groceries 1200".');
       }
     } catch (err: any) {
       const msg = err?.message || err?.error || '';
@@ -271,11 +281,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
     try {
       const payload: BatchExpensePayloadItem[] = parsedAiItems.map((it) => ({
+        type: it.type || (it.source ? 'income' : 'expense'),
         amount: it.amount,
         category_id: it.category_id,
+        source: it.source || it.category_name || 'Income',
         subcategory: it.subcategory || '',
         bank_account_id: it.bank_account_id,
         expense_date: it.expense_date,
+        income_date: it.expense_date,
         description: it.description || '',
         notes: 'AI Quick Entry',
       }));
@@ -290,7 +303,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         body: JSON.stringify({ items: payload }),
       });
 
-      setSuccess(`Saved ${res.createdCount} expense(s) totaling ${formatINR(res.totalAmount)}.`);
+      setSuccess(`Saved ${res.createdCount} item(s) totaling ${formatINR(res.totalAmount)}.`);
       setParsedAiItems([]);
       setAiText('');
       await onSuccess();
@@ -298,7 +311,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         onClose();
       }, 700);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save parsed expenses.');
+      setError(err instanceof Error ? err.message : 'Failed to save parsed transactions.');
     } finally {
       setSubmitting(false);
     }
@@ -423,9 +436,24 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         {/* Mobile bottom sheet drag handle */}
         <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0" />
 
-        {/* Minimal Header with Segmented Tabs */}
+        {/* Minimal Header with Segmented Tabs: AI -> Expense -> Income -> Transfer */}
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex-1 flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
+            {/* Tab 1: AI Quick */}
+            <button
+              type="button"
+              onClick={() => { setActiveTab('ai'); setError(null); }}
+              className={`flex-1 min-w-[65px] min-h-[34px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg transition-all active:scale-95 ${
+                activeTab === 'ai'
+                  ? 'bg-indigo-600 text-white shadow-xs font-bold'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>AI</span>
+            </button>
+
+            {/* Tab 2: Expense */}
             <button
               type="button"
               onClick={() => { setActiveTab('expense'); setError(null); }}
@@ -438,6 +466,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <MinusCircle className="w-3.5 h-3.5 shrink-0" />
               <span>Expense</span>
             </button>
+
+            {/* Tab 3: Income */}
             <button
               type="button"
               onClick={() => { setActiveTab('income'); setError(null); }}
@@ -450,6 +480,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <PlusCircle className="w-3.5 h-3.5 shrink-0" />
               <span>Income</span>
             </button>
+
+            {/* Tab 4: Transfer */}
             <button
               type="button"
               onClick={() => { setActiveTab('transfer'); setError(null); }}
@@ -461,18 +493,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             >
               <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
               <span>Transfer</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => { setActiveTab('ai'); setError(null); }}
-              className={`flex-1 min-w-[65px] min-h-[34px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg transition-all active:scale-95 ${
-                activeTab === 'ai'
-                  ? 'bg-indigo-600 text-white shadow-xs font-bold'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>AI</span>
             </button>
           </div>
 
@@ -679,10 +699,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               {/* Income Source Chips */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Income Source
+                  Income Category / Source
                 </label>
-                <div className="flex flex-wrap gap-2">
-                  {['Salary', 'Freelance', 'Bonus', 'Investment', 'Refund', 'Gift'].map((src) => (
+                <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-0.5">
+                  {availableIncomeSources.map((src) => (
                     <button
                       key={src}
                       type="button"
@@ -879,22 +899,22 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </form>
           )}
 
-          {/* ================= TAB 4: AI QUICK ================= */}
+          {/* ================= TAB 1: AI QUICK ================= */}
           {activeTab === 'ai' && (
             <div className="space-y-4">
               <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/80 rounded-2xl space-y-1">
                 <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
                   <Sparkles className="w-4 h-4 text-amber-500" />
-                  <span>Gemini Natural Language Entry</span>
+                  <span>Gemini Natural Language Entry (Expense & Income)</span>
                 </div>
                 <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
-                  e.g. <span className="italic font-medium">"chai 20, dinner 450 with team, petrol 500"</span>
+                  Type naturally: <span className="italic font-medium">"salary 75000 in sbi, chai 20, dinner 450 with team, petrol 500"</span>
                 </p>
               </div>
 
               <textarea
                 rows={3}
-                placeholder="petrol 500&#10;groceries 1200&#10;dinner with friends 450"
+                placeholder="salary 75000 in sbi&#10;petrol 500&#10;groceries 1200&#10;freelance 15000"
                 value={aiText}
                 onChange={(e) => setAiText(e.target.value)}
                 className="w-full p-3 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 font-mono-num"
@@ -915,14 +935,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4 text-amber-300" />
-                      <span>Parse Expenses</span>
+                      <span>Parse Incomes & Expenses</span>
                     </>
                   )}
                 </button>
               ) : (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <span>Parsed {parsedAiItems.length} Expense(s):</span>
+                    <span>Parsed {parsedAiItems.length} Item(s):</span>
                     <button
                       type="button"
                       onClick={() => setParsedAiItems([])}
@@ -933,26 +953,49 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   </div>
 
                   <div className="space-y-2 max-h-48 overflow-y-auto">
-                    {parsedAiItems.map((item, idx) => (
-                      <div
-                        key={idx}
-                        className="p-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold text-slate-900 dark:text-white truncate">
-                            {item.description || 'Expense'}
+                    {parsedAiItems.map((item, idx) => {
+                      const isIncome = item.type === 'income' || Boolean(item.source);
+                      return (
+                        <div
+                          key={idx}
+                          className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                            isIncome
+                              ? 'bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
+                              : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                              <span
+                                className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-md ${
+                                  isIncome
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                                    : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-300'
+                                }`}
+                              >
+                                {isIncome ? 'Income' : 'Expense'}
+                              </span>
+                              <span className="truncate">{item.description || (isIncome ? item.source : 'Expense')}</span>
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {isIncome ? `Source: ${item.source || 'General'}` : item.category_name} • via {item.bank_name}
+                            </div>
                           </div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                            {item.category_name} • {item.bank_name}
+                          <div className="text-right shrink-0">
+                            <div
+                              className={`font-bold font-mono-num ${
+                                isIncome
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }`}
+                            >
+                              {isIncome ? '+' : '-'}
+                              {formatINR(item.amount)}
+                            </div>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <div className="font-bold text-rose-600 dark:text-rose-400 font-mono-num">
-                            {formatINR(item.amount)}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   <button
@@ -969,7 +1012,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     ) : (
                       <>
                         <Check className="w-4 h-4" />
-                        <span>Confirm & Save All</span>
+                        <span>Confirm & Save All ({parsedAiItems.length})</span>
                       </>
                     )}
                   </button>

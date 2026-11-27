@@ -159,15 +159,39 @@ export async function downloadAuthorizedFile(
   const filename = match?.[1] || fallbackFilename;
 
   const blob = await res.blob();
-  const objectUrl = URL.createObjectURL(blob);
+  const fileType = blob.type || (filename.endsWith('.csv') ? 'text/csv;charset=utf-8;' : 'application/octet-stream');
+
+  // Mobile Web Share API support (iOS Safari & Android Chrome)
+  if (typeof navigator !== 'undefined' && 'canShare' in navigator && navigator.share) {
+    try {
+      const file = new File([blob], filename, { type: fileType });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: filename,
+        });
+        return;
+      }
+    } catch (shareErr: any) {
+      if (shareErr.name === 'AbortError') return;
+      // Fallback to standard download if user dismissed or sharing failed
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(new Blob([blob], { type: fileType }));
   try {
     const link = document.createElement('a');
     link.href = objectUrl;
     link.download = filename;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    // Keep URL alive for 30s so mobile browsers can finish streaming to disk
+    setTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+    }, 30000);
   }
 }
