@@ -6,6 +6,7 @@ import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import type { AppDb } from './server/db.ts';
+import * as webpush from 'web-push';
 import { GoogleGenAI, Type } from '@google/genai';
 import { OAuth2Client } from 'google-auth-library';
 import {
@@ -3661,6 +3662,199 @@ ${rawText}
       } else {
         res.status(500).json({ error: 'Failed to restore JSON snapshot.' });
       }
+    }
+  });
+
+  // ================= NOTIFICATION & CRON ROUTES =================
+  const vapidPublicKey =
+    process.env.VAPID_PUBLIC_KEY ||
+    'BLhbRa6RsKCf4MOx-Xr5j0jfC7tTaGAw15DLwHEfDPivI1uzrH7zBTAy-YVYuC4Tu0Lu863tmFRQk1diRoijRJg';
+  const vapidPrivateKey =
+    process.env.VAPID_PRIVATE_KEY || 'bizfjDJC9nC1r4FAcrbYG8L_NZR5YhMMa5xCUybw5hc';
+  const vapidSubject = process.env.VAPID_SUBJECT || 'mailto:admin@moneymanager.app';
+
+  try {
+    webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  } catch (e) {
+    console.warn('VAPID initialization error:', e);
+  }
+
+  app.get('/api/notifications/vapid-public-key', (_req: Request, res: Response) => {
+    res.json({ publicKey: vapidPublicKey });
+  });
+
+  app.get('/api/notifications/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const row = (await db
+        .prepare(`SELECT COUNT(*) as count FROM push_subscriptions WHERE user_id = ?`)
+        .get(userId)) as { count: number } | undefined;
+      res.json({ subscribed: (row?.count ?? 0) > 0 });
+    } catch {
+      res.json({ subscribed: false });
+    }
+  });
+
+  app.post('/api/notifications/subscribe', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const { endpoint, keys } = req.body || {};
+
+      if (!endpoint || !keys?.p256dh || !keys?.auth) {
+        throw new HttpError(400, 'Invalid push subscription payload.');
+      }
+
+      const now = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(endpoint) DO UPDATE SET
+             user_id = excluded.user_id,
+             p256dh = excluded.p256dh,
+             auth = excluded.auth,
+             created_at = excluded.created_at`
+        )
+        .run(userId, endpoint, keys.p256dh, keys.auth, now);
+
+      res.json({ success: true, message: 'Push subscription active.' });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to save push subscription.' });
+      }
+    }
+  });
+
+  app.post('/api/notifications/unsubscribe', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const { endpoint } = req.body || {};
+
+      if (endpoint) {
+        await db.prepare(`DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`).run(userId, endpoint);
+      } else {
+        await db.prepare(`DELETE FROM push_subscriptions WHERE user_id = ?`).run(userId);
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to unsubscribe.' });
+    }
+  });
+
+  app.post('/api/notifications/test-push', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const subs = (await db
+        .prepare(`SELECT * FROM push_subscriptions WHERE user_id = ?`)
+        .all(userId)) as Array<{ id: number; endpoint: string; p256dh: string; auth: string }>;
+
+      if (subs.length === 0) {
+        throw new HttpError(400, 'No active push subscriptions found on your device.');
+      }
+
+      const payload = JSON.stringify({
+        title: 'Money Manager 🌙',
+        body: 'Notifications active! You will be reminded at 9 PM if you haven’t logged transactions.',
+        url: '/',
+      });
+
+      for (const s of subs) {
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: s.endpoint,
+              keys: { p256dh: s.p256dh, auth: s.auth },
+            },
+            payload
+          );
+        } catch (err: any) {
+          if (err.statusCode === 410 || err.statusCode === 404) {
+            await db.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).run(s.id);
+          }
+        }
+      }
+
+      res.json({ success: true, message: 'Test notification sent.' });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: err?.message || 'Failed to send test push notification.' });
+      }
+    }
+  });
+
+  async function triggerDailyReminder() {
+    const db = getDb();
+    const now = new Date();
+    const istTime = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+    const todayStr = istTime.toISOString().slice(0, 10);
+
+    const activeUsers = (await db
+      .prepare(`SELECT DISTINCT user_id FROM push_subscriptions`)
+      .all()) as Array<{ user_id: number }>;
+
+    let notificationsSent = 0;
+
+    for (const { user_id } of activeUsers) {
+      const txCountRow = (await db
+        .prepare(
+          `SELECT COUNT(*) as cnt FROM (
+            SELECT id FROM expense_transactions WHERE user_id = ? AND expense_date = ?
+            UNION ALL
+            SELECT id FROM income_transactions WHERE user_id = ? AND income_date = ?
+          )`
+        )
+        .get(user_id, todayStr, user_id, todayStr)) as { cnt: number } | undefined;
+
+      const txToday = txCountRow?.cnt ?? 0;
+
+      if (txToday === 0) {
+        const subs = (await db
+          .prepare(`SELECT * FROM push_subscriptions WHERE user_id = ?`)
+          .all(user_id)) as Array<{ id: number; endpoint: string; p256dh: string; auth: string }>;
+
+        const payload = JSON.stringify({
+          title: 'Money Manager 🌙',
+          body: "You haven't logged any expenses today. Take 10 seconds to keep your ledger up to date!",
+          url: '/',
+        });
+
+        for (const s of subs) {
+          try {
+            await webpush.sendNotification(
+              {
+                endpoint: s.endpoint,
+                keys: { p256dh: s.p256dh, auth: s.auth },
+              },
+              payload
+            );
+            notificationsSent++;
+          } catch (err: any) {
+            if (err.statusCode === 410 || err.statusCode === 404) {
+              await db.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).run(s.id);
+            }
+          }
+        }
+      }
+    }
+
+    return { sent: notificationsSent, date: todayStr };
+  }
+
+  // Cron endpoint (triggered by Vercel Cron at 15:30 UTC = 21:00 IST)
+  app.all('/api/cron/daily-reminder', async (_req: Request, res: Response) => {
+    try {
+      const result = await triggerDailyReminder();
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to run daily reminder cron.' });
     }
   });
 

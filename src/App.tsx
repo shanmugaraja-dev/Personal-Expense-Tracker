@@ -4,19 +4,11 @@ import {
   Building2,
   History,
   BarChart3,
-  Menu,
-  X,
   Plus,
   LogOut,
-  KeyRound,
   User,
-  AlertCircle,
-  CheckCircle2,
-  Sparkles,
   Sun,
   Moon,
-  Laptop,
-  ArrowLeftRight,
 } from 'lucide-react';
 import type { AuthUser, BootstrapData, NavPage } from './types';
 import {
@@ -26,6 +18,7 @@ import {
   setUnauthorizedHandler,
 } from './lib/format';
 import { useTheme } from './lib/theme';
+import { AppLogo } from './components/AppLogo';
 import { AuthScreen } from './components/AuthScreen';
 import { InitialBankSetup } from './components/InitialBankSetup';
 import { DashboardView } from './components/DashboardView';
@@ -48,7 +41,7 @@ const PRIMARY_NAV_ITEMS: Array<{
 ];
 
 export default function App() {
-  const { theme, resolvedTheme, setTheme, toggleTheme } = useTheme();
+  const { theme, resolvedTheme, toggleTheme } = useTheme();
 
   const [authStatus, setAuthStatus] = useState<{
     checked: boolean;
@@ -66,20 +59,10 @@ export default function App() {
   const [preselectedCategoryId, setPreselectedCategoryId] = useState<number | undefined>(
     undefined
   );
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddTab, setQuickAddTab] = useState<'expense' | 'income' | 'ai' | 'transfer'>('expense');
-
-  // Change Password modal state
-  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
-  const [updatingPassword, setUpdatingPassword] = useState(false);
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -102,8 +85,6 @@ export default function App() {
     setCurrentUser(null);
     setBootstrap(null);
     setLoadError(null);
-    setMobileMenuOpen(false);
-    setPasswordModalOpen(false);
     setQuickAddOpen(false);
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
@@ -135,7 +116,7 @@ export default function App() {
       }
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : 'Unable to connect to local finance database.'
+        err instanceof Error ? err.message : 'Unable to connect to database.'
       );
     } finally {
       setLoading(false);
@@ -154,43 +135,9 @@ export default function App() {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch {
-      // Clear local session regardless
+      // Clear session regardless
     } finally {
       clearSession();
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasswordError(null);
-    setPasswordSuccess(null);
-
-    if (newPassword.length < 6) {
-      setPasswordError('New password must be at least 6 characters.');
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setPasswordError('New passwords do not match.');
-      return;
-    }
-
-    setUpdatingPassword(true);
-    try {
-      await apiFetch('/api/auth/change-password', {
-        method: 'POST',
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      });
-      setPasswordSuccess('Password updated successfully.');
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmNewPassword('');
-    } catch (err) {
-      setPasswordError(err instanceof Error ? err.message : 'Failed to update password.');
-    } finally {
-      setUpdatingPassword(false);
     }
   };
 
@@ -208,12 +155,10 @@ export default function App() {
     }
     if (page === 'banks' || page === 'categories') {
       setActivePage('vault');
-      setMobileMenuOpen(false);
       return;
     }
     setPreselectedCategoryId(categoryId);
     setActivePage(page);
-    setMobileMenuOpen(false);
   };
 
   const openQuickAdd = (tab: 'expense' | 'income' | 'ai' | 'transfer' = 'expense') => {
@@ -224,7 +169,7 @@ export default function App() {
   if (!authStatus.checked) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
-        <div className="text-sm">Connecting to RupeeLedger...</div>
+        <div className="text-sm">Connecting to Money Manager...</div>
       </div>
     );
   }
@@ -242,7 +187,7 @@ export default function App() {
   if (loading && !bootstrap) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
-        <div className="text-sm">Loading your RupeeLedger vault...</div>
+        <div className="text-sm">Loading Money Manager...</div>
       </div>
     );
   }
@@ -297,39 +242,19 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 backdrop-blur-md">
         {/* Brand header */}
-        <div className="h-16 px-6 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-xs">
-              ₹
-            </div>
-            <span className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
-              RupeeLedger
-            </span>
-          </div>
-
+        <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
+          <AppLogo size="sm" />
           <button
             type="button"
             onClick={toggleTheme}
             className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            title="Toggle Light / Dark mode"
+            title="Toggle Theme"
           >
             {resolvedTheme === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-400" />
             ) : (
               <Moon className="w-4 h-4 text-slate-600" />
             )}
-          </button>
-        </div>
-
-        {/* Quick Add Action Button */}
-        <div className="p-4 pb-2">
-          <button
-            type="button"
-            onClick={() => openQuickAdd('expense')}
-            className="w-full py-2.5 px-4 text-xs font-bold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Quick Record</span>
           </button>
         </div>
 
@@ -345,7 +270,7 @@ export default function App() {
                 onClick={() => handleNavigate(item.id)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-xs font-semibold rounded-xl transition-all whitespace-nowrap ${
                   isActive
-                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shadow-xs'
+                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shadow-xs font-bold'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -388,40 +313,30 @@ export default function App() {
                   {userDisplay}
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                  @{currentUser?.username}
+                  {currentUser?.email || `@${currentUser?.username}`}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setPasswordModalOpen(true)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                title="Change Password"
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
-                title="Sign Out"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Sign Out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </aside>
 
       {/* Main View Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Header Bar */}
+        {/* Clean, De-cluttered Top Header Bar */}
         <header className="h-14 lg:h-16 px-4 sm:px-8 border-b border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/60 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <div className="lg:hidden w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-xs shrink-0">
-              ₹
+            <div className="lg:hidden">
+              <AppLogo size="sm" showText={false} />
             </div>
             <div className="flex items-center gap-2 text-sm truncate">
               <span className="font-extrabold text-slate-900 dark:text-white truncate">
@@ -430,9 +345,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* Header Actions */}
+          {/* Minimal Header Actions: Only Theme Toggle + Profile */}
           <div className="flex items-center gap-2 shrink-0">
-            {/* Theme Toggle Button */}
             <button
               type="button"
               onClick={toggleTheme}
@@ -446,25 +360,18 @@ export default function App() {
               )}
             </button>
 
-            {/* Quick AI button in header */}
-            <button
-              type="button"
-              onClick={() => openQuickAdd('ai')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 rounded-xl transition-colors border border-indigo-200 dark:border-indigo-800/60"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <span className="hidden sm:inline">AI Quick</span>
-            </button>
-
-            {/* Top Quick Add (Desktop) */}
-            <button
-              type="button"
-              onClick={() => openQuickAdd('expense')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Record</span>
-            </button>
+            {currentUser?.avatar_url ? (
+              <img
+                src={currentUser.avatar_url}
+                alt={userDisplay}
+                className="w-7 h-7 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 flex items-center justify-center text-xs font-bold">
+                {userDisplay.charAt(0).toUpperCase()}
+              </div>
+            )}
           </div>
         </header>
 
@@ -498,7 +405,7 @@ export default function App() {
           {activePage === 'reports' && (
             <MonthlyReportsView onRefreshBootstrap={loadBootstrap} />
           )}
-          {/* Backward compatibility for direct routes */}
+          {/* Backward compatibility */}
           {activePage === 'banks' && (
             <BankAccountsView
               bankAccounts={bootstrap.bankAccounts}
@@ -528,103 +435,10 @@ export default function App() {
         />
       )}
 
-      {/* Change Password Modal */}
-      {passwordModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">Change Password</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Account: @{currentUser?.username}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPasswordModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {passwordError && (
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-start gap-2 text-xs text-red-700 dark:text-red-300">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{passwordError}</span>
-              </div>
-            )}
-
-            {passwordSuccess && (
-              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{passwordSuccess}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleChangePassword} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Current Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  New Password (min 6 characters)
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Confirm New Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setPasswordModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-xl"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={updatingPassword}
-                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl disabled:opacity-60"
-                >
-                  {updatingPassword ? 'Updating...' : 'Update Password'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile-First Bottom Navigation Bar with Center Action (+) */}
+      {/* Mobile-First Bottom Navigation Bar with Prominent (+) Quick Add Button */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/90 dark:bg-slate-900/90 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800/80 pb-safe transition-colors"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800/80 pb-safe transition-colors"
       >
         <div className="grid grid-cols-5 h-16 items-center px-2">
           {/* Tab 1: Home */}
@@ -660,8 +474,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => openQuickAdd('expense')}
-              className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg hover:shadow-xl active:scale-95 transition-all -mt-4 border-2 border-white dark:border-slate-900"
-              aria-label="Record Expense or Income"
+              className="w-12 h-12 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-lg hover:shadow-xl active:scale-95 transition-all -mt-4 border-2 border-white dark:border-slate-900"
+              aria-label="Add Transaction"
             >
               <Plus className="w-6 h-6 stroke-[2.5]" />
             </button>

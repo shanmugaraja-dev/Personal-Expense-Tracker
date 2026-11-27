@@ -51,7 +51,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRefresh,
 }) => {
   const [showBankBreakdown, setShowBankBreakdown] = useState(false);
-  const [showLifetimeTotals, setShowLifetimeTotals] = useState(false);
 
   // Set Target Budget Modal State
   const [budgetModalCategory, setBudgetModalCategory] = useState<CategorySummary | null>(null);
@@ -366,32 +365,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             )}
           </div>
-
-          <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-            <button
-              type="button"
-              onClick={() => onNavigate('add-money')}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Money</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('add-expense')}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition"
-            >
-              <Minus className="w-3.5 h-3.5" />
-              <span>Add Expense</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('vault')}
-              className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition"
-            >
-              <span>Manage Vault</span>
-            </button>
-          </div>
         </div>
 
         {/* 3 Metric Cards */}
@@ -477,32 +450,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
             </div>
-          </div>
-
-          <div className="text-right">
-            <button
-              type="button"
-              onClick={() => setShowLifetimeTotals((prev) => !prev)}
-              className="text-xs text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition"
-            >
-              {showLifetimeTotals ? 'Hide envelope details' : 'Show envelope details'}
-            </button>
-            {showLifetimeTotals && (
-              <div className="mt-2 p-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 rounded-xl grid grid-cols-2 gap-4 text-xs text-left">
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">Total Lifetime Allocated:</span>
-                  <span className="font-bold text-slate-900 dark:text-white font-mono-num">
-                    {formatINR(totals.totalAllocated)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">Total Unallocated Income:</span>
-                  <span className="font-bold text-slate-900 dark:text-white font-mono-num">
-                    {formatINR(totals.totalUnallocated)}
-                  </span>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>

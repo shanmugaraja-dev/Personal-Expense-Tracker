@@ -302,6 +302,16 @@ export async function initializeSchema(db: AppDb): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_transfers_date ON account_transfers(transfer_date);
     CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_bills(user_id);
 
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+
     CREATE TABLE IF NOT EXISTS app_settings (
       user_id INTEGER NOT NULL DEFAULT 0,
       key TEXT NOT NULL,
