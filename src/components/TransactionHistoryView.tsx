@@ -12,7 +12,6 @@ import {
   Filter,
 } from 'lucide-react';
 import type {
-  AuditLogEntry,
   BankAccount,
   CategorySummary,
   UnifiedTransaction,
@@ -38,8 +37,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   categories,
   onRefreshBootstrap,
 }) => {
-  const [activeTab, setActiveTab] = useState<'ledger' | 'audit'>('ledger');
-
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [startDate, setStartDate] = useState<string>('');
@@ -50,7 +47,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
   const [transactions, setTransactions] = useState<UnifiedTransaction[]>([]);
   const [months, setMonths] = useState<string[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   const [selectedTx, setSelectedTx] = useState<UnifiedTransaction | null>(null);
@@ -86,24 +82,9 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     }
   }, [typeFilter, monthFilter, startDate, endDate, bankFilter, categoryFilter, search]);
 
-  const loadAuditLogs = useCallback(async () => {
-    try {
-      const res = await apiFetch<{ logs: AuditLogEntry[] }>('/api/audit-logs');
-      setAuditLogs(res.logs);
-    } catch {
-      // ignore
-    }
-  }, []);
-
   useEffect(() => {
     void loadTransactions();
   }, [loadTransactions]);
-
-  useEffect(() => {
-    if (activeTab === 'audit') {
-      void loadAuditLogs();
-    }
-  }, [activeTab, loadAuditLogs]);
 
   const handleDelete = async (tx: UnifiedTransaction) => {
     setError(null);
@@ -118,7 +99,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       setSuccess(`Deleted ${tx.tx_code} successfully.`);
       await onRefreshBootstrap();
       await loadTransactions();
-      await loadAuditLogs();
     } catch (err) {
       setConfirmDeleteTx(null);
       setError(err instanceof Error ? err.message : 'Failed to delete transaction.');
@@ -148,7 +128,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           onSuccess={async () => {
             await onRefreshBootstrap();
             await loadTransactions();
-            await loadAuditLogs();
             setSuccess(`Updated ${editingTx.tx_code}.`);
             setEditingTx(null);
           }}
@@ -164,7 +143,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         onSuccess={async () => {
           await onRefreshBootstrap();
           await loadTransactions();
-          await loadAuditLogs();
           setSuccess(`Updated ${editingTx.tx_code}.`);
           setEditingTx(null);
         }}
@@ -174,50 +152,25 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Header + View Switcher */}
+      {/* Header + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
             Transaction Activity
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Chronological ledger with filters and audit records
+            Chronological ledger with filters and detailed breakdown
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setActiveTab('ledger')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                activeTab === 'ledger'
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Ledger
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('audit')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                activeTab === 'audit'
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              Audit Log
-            </button>
-          </div>
-
           <button
             type="button"
             onClick={() => void downloadAuthorizedFile('/api/reports/transactions-csv', 'transactions.csv')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-xs"
           >
             <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Export CSV</span>
+            <span>Export CSV</span>
           </button>
         </div>
       </div>
@@ -236,9 +189,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         </div>
       )}
 
-      {activeTab === 'ledger' ? (
-        <>
-          {/* Search & Filter Bar */}
+      {/* Search & Filter Bar */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="relative flex-1">
@@ -439,35 +390,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               </div>
             )}
           </div>
-        </>
-      ) : (
-        /* Audit Log */
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
-          {auditLogs.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-              No audit records logged yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {auditLogs.map((log) => (
-                <div key={log.id} className="p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-slate-900 dark:text-white">
-                      {log.action} {log.entity_type} {log.tx_code && `(${log.tx_code})`}
-                    </span>
-                    <span className="text-[11px] text-slate-400 font-mono-num">
-                      {new Date(log.timestamp).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  <pre className="p-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl text-[11px] font-mono-num overflow-x-auto text-slate-700 dark:text-slate-300">
-                    {JSON.stringify(log.changed_values || log.original_values, null, 2)}
-                  </pre>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Transaction Detail Drawer / Modal */}
       {selectedTx && (

@@ -62,7 +62,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         window.google.accounts.id.renderButton(googleBtnRef.current, {
           theme: 'outline',
           size: 'large',
-          width: 320,
+          width: 280,
           text: 'continue_with',
           shape: 'pill',
         });
@@ -109,15 +109,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         {/* 1-Tap Google Sign-In */}
         <div className="space-y-4 pt-2">
-          <div className="flex justify-center min-h-[46px]">
-            {googleLoading ? (
-              <div className="w-full py-3 flex items-center justify-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 rounded-full border border-slate-200 dark:border-slate-700">
+          <div className="flex justify-center items-center min-h-[46px] w-full">
+            {googleLoading && (
+              <div className="w-[280px] h-[44px] flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 rounded-full border border-slate-200 dark:border-slate-700">
                 <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                 <span>Signing in...</span>
               </div>
-            ) : (
-              <div ref={googleBtnRef} className="flex justify-center" />
             )}
+            <div
+              ref={googleBtnRef}
+              className={`flex justify-center w-full ${googleLoading ? 'hidden' : ''}`}
+            />
           </div>
 
           <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">

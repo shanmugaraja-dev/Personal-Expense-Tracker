@@ -29,6 +29,7 @@ import { MonthlyReportsView } from './components/MonthlyReportsView';
 import { QuickAddModal } from './components/QuickAddModal';
 import { BankAccountsView } from './components/BankAccountsView';
 import { CategoriesView } from './components/CategoriesView';
+import { UserSettingsModal } from './components/UserSettingsModal';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavPage;
@@ -65,6 +66,9 @@ export default function App() {
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddTab, setQuickAddTab] = useState<'expense' | 'income' | 'ai' | 'transfer'>('expense');
+
+  // User Settings Modal state
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -322,7 +326,12 @@ export default function App() {
           </div>
 
           <div className="pt-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex items-center gap-2 min-w-0 text-left p-1.5 -ml-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex-1"
+              title="User Profile & Settings"
+            >
               {currentUser?.avatar_url ? (
                 <img
                   src={currentUser.avatar_url}
@@ -343,7 +352,7 @@ export default function App() {
                   {currentUser?.email || `@${currentUser?.username}`}
                 </div>
               </div>
-            </div>
+            </button>
 
             <button
               type="button"
@@ -387,18 +396,26 @@ export default function App() {
               )}
             </button>
 
-            {currentUser?.avatar_url ? (
-              <img
-                src={currentUser.avatar_url}
-                alt={userDisplay}
-                className="w-7 h-7 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 flex items-center justify-center text-xs font-bold">
-                {userDisplay.charAt(0).toUpperCase()}
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex items-center gap-1.5 p-0.5 rounded-full hover:ring-2 hover:ring-blue-500/40 transition-all focus:outline-none"
+              title="User Profile & Settings"
+              aria-label="User Profile & Settings"
+            >
+              {currentUser?.avatar_url ? (
+                <img
+                  src={currentUser.avatar_url}
+                  alt={userDisplay}
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
+                  {userDisplay.charAt(0).toUpperCase()}
+                </div>
+              )}
+            </button>
           </div>
         </header>
 
@@ -537,6 +554,14 @@ export default function App() {
           </button>
         </div>
       </nav>
+
+      {/* User Profile & Settings Modal */}
+      <UserSettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        currentUser={currentUser}
+        onSignOut={handleSignOut}
+      />
     </div>
   );
 }

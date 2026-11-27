@@ -208,42 +208,75 @@ async function getUnifiedTransactions(
     search?: string;
   }
 ) {
-  const incomes = (await db
-    .prepare(
-      `
-      SELECT
-        i.*,
-        b.bank_name,
-        COALESCE(b.nickname, '') AS bank_nickname
-      FROM income_transactions i
-      JOIN bank_accounts b ON b.id = i.bank_account_id
-      WHERE i.user_id = ?
-      ORDER BY i.income_date DESC, i.id DESC
-    `
-    )
-    .all(userId)) as Array<IncomeRow & { bank_name: string; bank_nickname: string }>;
+  const typeFilter = (filters.type || 'all').toLowerCase();
+  const needIncomes = typeFilter !== 'expense';
+  const needExpenses = typeFilter !== 'income';
 
-  const allocRows = (await db
-    .prepare(
-      `
-      SELECT
-        ia.income_id,
-        ia.category_id,
-        ia.amount,
-        c.name AS category_name
-      FROM income_allocations ia
-      JOIN income_transactions i ON i.id = ia.income_id
-      JOIN categories c ON c.id = ia.category_id
-      WHERE i.user_id = ?
-      ORDER BY ia.id ASC
-    `
-    )
-    .all(userId)) as Array<{
-    income_id: number;
-    category_id: number;
-    amount: number;
-    category_name: string;
-  }>;
+  const [incomes, allocRows, expenses] = await Promise.all([
+    needIncomes
+      ? (db
+          .prepare(
+            `
+            SELECT
+              i.*,
+              b.bank_name,
+              COALESCE(b.nickname, '') AS bank_nickname
+            FROM income_transactions i
+            JOIN bank_accounts b ON b.id = i.bank_account_id
+            WHERE i.user_id = ?
+            ORDER BY i.income_date DESC, i.id DESC
+          `
+          )
+          .all(userId) as Promise<Array<IncomeRow & { bank_name: string; bank_nickname: string }>>)
+      : Promise.resolve([]),
+    needIncomes
+      ? (db
+          .prepare(
+            `
+            SELECT
+              ia.income_id,
+              ia.category_id,
+              ia.amount,
+              c.name AS category_name
+            FROM income_allocations ia
+            JOIN income_transactions i ON i.id = ia.income_id
+            JOIN categories c ON c.id = ia.category_id
+            WHERE i.user_id = ?
+            ORDER BY ia.id ASC
+          `
+          )
+          .all(userId) as Promise<
+            Array<{
+              income_id: number;
+              category_id: number;
+              amount: number;
+              category_name: string;
+            }>
+          >)
+      : Promise.resolve([]),
+    needExpenses
+      ? (db
+          .prepare(
+            `
+            SELECT
+              e.*,
+              b.bank_name,
+              COALESCE(b.nickname, '') AS bank_nickname,
+              c.name AS category_name
+            FROM expense_transactions e
+            JOIN bank_accounts b ON b.id = e.bank_account_id
+            JOIN categories c ON c.id = e.category_id
+            WHERE e.user_id = ?
+            ORDER BY e.expense_date DESC, e.id DESC
+          `
+          )
+          .all(userId) as Promise<
+            Array<
+              ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }
+            >
+          >)
+      : Promise.resolve([]),
+  ]);
 
   const allocMap = new Map<
     number,
@@ -258,25 +291,6 @@ async function getUnifiedTransactions(
     });
     allocMap.set(row.income_id, list);
   }
-
-  const expenses = (await db
-    .prepare(
-      `
-      SELECT
-        e.*,
-        b.bank_name,
-        COALESCE(b.nickname, '') AS bank_nickname,
-        c.name AS category_name
-      FROM expense_transactions e
-      JOIN bank_accounts b ON b.id = e.bank_account_id
-      JOIN categories c ON c.id = e.category_id
-      WHERE e.user_id = ?
-      ORDER BY e.expense_date DESC, e.id DESC
-    `
-    )
-    .all(userId)) as Array<
-    ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }
-  >;
 
   const unified: Array<{
     uid: string;
@@ -349,7 +363,6 @@ async function getUnifiedTransactions(
     return b.created_at.localeCompare(a.created_at);
   });
 
-  const typeFilter = (filters.type || 'all').toLowerCase();
   const monthFilter = filters.month?.trim() || '';
   const startDate = filters.startDate?.trim() || '';
   const endDate = filters.endDate?.trim() || '';
@@ -2899,26 +2912,27 @@ ${rawText}
   app.get('/api/transactions', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
     const userId = req.user!.id;
-    const transactions = await getUnifiedTransactions(db, userId, {
-      type: typeof req.query.type === 'string' ? req.query.type : 'all',
-      month: typeof req.query.month === 'string' ? req.query.month : '',
-      startDate: typeof req.query.startDate === 'string' ? req.query.startDate : '',
-      endDate: typeof req.query.endDate === 'string' ? req.query.endDate : '',
-      bankId: typeof req.query.bankId === 'string' ? req.query.bankId : '',
-      categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : '',
-      search: typeof req.query.search === 'string' ? req.query.search : '',
-    });
-
-    const monthsRows = (await db
-      .prepare(
+    const [transactions, monthsRows] = await Promise.all([
+      getUnifiedTransactions(db, userId, {
+        type: typeof req.query.type === 'string' ? req.query.type : 'all',
+        month: typeof req.query.month === 'string' ? req.query.month : '',
+        startDate: typeof req.query.startDate === 'string' ? req.query.startDate : '',
+        endDate: typeof req.query.endDate === 'string' ? req.query.endDate : '',
+        bankId: typeof req.query.bankId === 'string' ? req.query.bankId : '',
+        categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : '',
+        search: typeof req.query.search === 'string' ? req.query.search : '',
+      }),
+      (db
+        .prepare(
+          `
+          SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
+          UNION
+          SELECT DISTINCT month FROM expense_transactions WHERE user_id = ?
+          ORDER BY month DESC
         `
-        SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
-        UNION
-        SELECT DISTINCT month FROM expense_transactions WHERE user_id = ?
-        ORDER BY month DESC
-      `
-      )
-      .all(userId, userId)) as Array<{ month: string }>;
+        )
+        .all(userId, userId) as Promise<Array<{ month: string }>>),
+    ]);
 
     res.json({
       transactions,
@@ -2976,161 +2990,179 @@ ${rawText}
 
     const isAll = requestedMonth === 'all';
 
-    const incomeSummary = (
-      isAll
-        ? await db
-            .prepare(
-              `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ?`
-            )
-            .get(userId)
-        : await db
-            .prepare(
-              `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, requestedMonth)
-    ) as { totalIncome: number; unallocatedIncome: number };
-
-    const expenseSummary = (
-      isAll
-        ? await db
-            .prepare(
-              `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`
-            )
-            .get(userId)
-        : await db
-            .prepare(
-              `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, requestedMonth)
-    ) as { totalExpenses: number };
-
-    const totalAllocated = roundMoney(incomeSummary.totalIncome - incomeSummary.unallocatedIncome);
-
-    const categoryParams: unknown[] = isAll
-      ? [userId, userId, userId, userId, userId]
-      : [userId, requestedMonth, userId, requestedMonth, userId, userId, userId];
-
-    const categoryBreakdown = (await db
-      .prepare(
-        `
-        SELECT
-          c.id,
-          c.name,
-          COALESCE((
-            SELECT SUM(ia.amount)
-            FROM income_allocations ia
-            JOIN income_transactions i ON i.id = ia.income_id
-            WHERE ia.category_id = c.id AND i.user_id = ? ${isAll ? '' : 'AND i.month = ?'}
-          ), 0) AS allocated_in_period,
-          COALESCE((
-            SELECT SUM(et.amount)
-            FROM expense_transactions et
-            WHERE et.category_id = c.id AND et.user_id = ? ${isAll ? '' : 'AND et.month = ?'}
-          ), 0) AS spent_in_period,
-          COALESCE((
-            SELECT SUM(ia2.amount)
-            FROM income_allocations ia2
-            JOIN income_transactions i2 ON i2.id = ia2.income_id
-            WHERE ia2.category_id = c.id AND i2.user_id = ?
-          ), 0) -
-          COALESCE((
-            SELECT SUM(et2.amount)
-            FROM expense_transactions et2
-            WHERE et2.category_id = c.id AND et2.user_id = ?
-          ), 0) AS cumulative_remaining
-        FROM categories c
-        WHERE c.user_id = ?
-        ORDER BY spent_in_period DESC, allocated_in_period DESC, c.id ASC
-      `
-      )
-      .all(...categoryParams)) as Array<{
-      id: number;
-      name: string;
-      allocated_in_period: number;
-      spent_in_period: number;
-      cumulative_remaining: number;
-    }>;
-
-    const bankParams: unknown[] = isAll
-      ? [userId, userId, userId]
-      : [userId, requestedMonth, userId, requestedMonth, userId];
-
-    const bankBreakdown = (await db
-      .prepare(
-        `
-        SELECT
-          b.id,
-          b.bank_name,
-          COALESCE(b.nickname, '') AS nickname,
-          b.current_balance,
-          COALESCE((
-            SELECT SUM(i.total_amount)
-            FROM income_transactions i
-            WHERE i.bank_account_id = b.id AND i.user_id = ? ${isAll ? '' : 'AND i.month = ?'}
-          ), 0) AS inflow_in_period,
-          COALESCE((
-            SELECT SUM(e.amount)
-            FROM expense_transactions e
-            WHERE e.bank_account_id = b.id AND e.user_id = ? ${isAll ? '' : 'AND e.month = ?'}
-          ), 0) AS outflow_in_period
-        FROM bank_accounts b
-        WHERE b.user_id = ?
-        ORDER BY b.id ASC
-      `
-      )
-      .all(...bankParams)) as Array<{
-      id: number;
-      bank_name: string;
-      nickname: string;
-      current_balance: number;
-      inflow_in_period: number;
-      outflow_in_period: number;
-    }>;
-
-    const monthlyTrend = await Promise.all(
-      availableMonths
-        .slice()
-        .reverse()
-        .map(async (m) => {
-          const inc = (
-            (await db
-              .prepare(
-                `SELECT COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? AND month = ?`
-              )
-              .get(userId, m)) as { val: number }
-          ).val;
-          const exp = (
-            (await db
-              .prepare(
-                `SELECT COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? AND month = ?`
-              )
-              .get(userId, m)) as { val: number }
-          ).val;
-          return {
-            month: m,
-            income: roundMoney(inc),
-            expenses: roundMoney(exp),
-            net: roundMoney(inc - exp),
-          };
-        })
-    );
-
-    // Month-over-Month Insights
-    let insights: any = null;
+    let prevMonth = '';
     if (!isAll && isValidMonthStr(requestedMonth)) {
       const [yearStr, monthNumStr] = requestedMonth.split('-');
       const y = Number(yearStr);
       const m = Number(monthNumStr);
       const prevDate = new Date(Date.UTC(y, m - 2, 1));
-      const prevMonth = prevDate.toISOString().slice(0, 7);
+      prevMonth = prevDate.toISOString().slice(0, 7);
+    }
 
-      const prevExp = (
-        (await db
-          .prepare(
-            `SELECT COALESCE(SUM(amount), 0) AS s FROM expense_transactions WHERE user_id = ? AND month = ?`
-          )
-          .get(userId, prevMonth)) as { s: number }
-      ).s;
+    const categoryParams: unknown[] = isAll
+      ? [userId, userId, userId, userId, userId]
+      : [userId, requestedMonth, userId, requestedMonth, userId, userId, userId];
+
+    const bankParams: unknown[] = isAll
+      ? [userId, userId, userId]
+      : [userId, requestedMonth, userId, requestedMonth, userId];
+
+    const [
+      incomeSummary,
+      expenseSummary,
+      categoryBreakdown,
+      bankBreakdown,
+      incByMonthRows,
+      expByMonthRows,
+      prevExpRow,
+    ] = await Promise.all([
+      (isAll
+        ? db
+            .prepare(
+              `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ?`
+            )
+            .get(userId)
+        : db
+            .prepare(
+              `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ? AND month = ?`
+            )
+            .get(userId, requestedMonth)) as Promise<{ totalIncome: number; unallocatedIncome: number }>,
+
+      (isAll
+        ? db
+            .prepare(
+              `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`
+            )
+            .get(userId)
+        : db
+            .prepare(
+              `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ? AND month = ?`
+            )
+            .get(userId, requestedMonth)) as Promise<{ totalExpenses: number }>,
+
+      db
+        .prepare(
+          `
+          SELECT
+            c.id,
+            c.name,
+            COALESCE((
+              SELECT SUM(ia.amount)
+              FROM income_allocations ia
+              JOIN income_transactions i ON i.id = ia.income_id
+              WHERE ia.category_id = c.id AND i.user_id = ? ${isAll ? '' : 'AND i.month = ?'}
+            ), 0) AS allocated_in_period,
+            COALESCE((
+              SELECT SUM(et.amount)
+              FROM expense_transactions et
+              WHERE et.category_id = c.id AND et.user_id = ? ${isAll ? '' : 'AND et.month = ?'}
+            ), 0) AS spent_in_period,
+            COALESCE((
+              SELECT SUM(ia2.amount)
+              FROM income_allocations ia2
+              JOIN income_transactions i2 ON i2.id = ia2.income_id
+              WHERE ia2.category_id = c.id AND i2.user_id = ?
+            ), 0) -
+            COALESCE((
+              SELECT SUM(et2.amount)
+              FROM expense_transactions et2
+              WHERE et2.category_id = c.id AND et2.user_id = ?
+            ), 0) AS cumulative_remaining
+          FROM categories c
+          WHERE c.user_id = ?
+          ORDER BY spent_in_period DESC, allocated_in_period DESC, c.id ASC
+        `
+        )
+        .all(...categoryParams) as Promise<
+        Array<{
+          id: number;
+          name: string;
+          allocated_in_period: number;
+          spent_in_period: number;
+          cumulative_remaining: number;
+        }>
+      >,
+
+      db
+        .prepare(
+          `
+          SELECT
+            b.id,
+            b.bank_name,
+            COALESCE(b.nickname, '') AS nickname,
+            b.current_balance,
+            COALESCE((
+              SELECT SUM(i.total_amount)
+              FROM income_transactions i
+              WHERE i.bank_account_id = b.id AND i.user_id = ? ${isAll ? '' : 'AND i.month = ?'}
+            ), 0) AS inflow_in_period,
+            COALESCE((
+              SELECT SUM(e.amount)
+              FROM expense_transactions e
+              WHERE e.bank_account_id = b.id AND e.user_id = ? ${isAll ? '' : 'AND e.month = ?'}
+            ), 0) AS outflow_in_period
+          FROM bank_accounts b
+          WHERE b.user_id = ?
+          ORDER BY b.id ASC
+        `
+        )
+        .all(...bankParams) as Promise<
+        Array<{
+          id: number;
+          bank_name: string;
+          nickname: string;
+          current_balance: number;
+          inflow_in_period: number;
+          outflow_in_period: number;
+        }>
+      >,
+
+      db
+        .prepare(
+          `SELECT month, COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? GROUP BY month`
+        )
+        .all(userId) as Promise<Array<{ month: string; val: number }>>,
+
+      db
+        .prepare(
+          `SELECT month, COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? GROUP BY month`
+        )
+        .all(userId) as Promise<Array<{ month: string; val: number }>>,
+
+      prevMonth
+        ? (db
+            .prepare(
+              `SELECT COALESCE(SUM(amount), 0) AS s FROM expense_transactions WHERE user_id = ? AND month = ?`
+            )
+            .get(userId, prevMonth) as Promise<{ s: number }>)
+        : Promise.resolve({ s: 0 }),
+    ]);
+
+    const totalAllocated = roundMoney(incomeSummary.totalIncome - incomeSummary.unallocatedIncome);
+
+    const incMap = new Map<string, number>();
+    for (const r of incByMonthRows) incMap.set(r.month, r.val);
+    const expMap = new Map<string, number>();
+    for (const r of expByMonthRows) expMap.set(r.month, r.val);
+
+    const monthlyTrend = availableMonths
+      .slice()
+      .reverse()
+      .map((m) => {
+        const inc = incMap.get(m) || 0;
+        const exp = expMap.get(m) || 0;
+        return {
+          month: m,
+          income: roundMoney(inc),
+          expenses: roundMoney(exp),
+          net: roundMoney(inc - exp),
+        };
+      });
+
+    // Month-over-Month Insights
+    let insights: any = null;
+    if (!isAll && isValidMonthStr(requestedMonth)) {
+      const prevExp = prevExpRow?.s || 0;
 
       const currentExpenses = roundMoney(expenseSummary.totalExpenses);
       const expenseDiff = roundMoney(currentExpenses - prevExp);

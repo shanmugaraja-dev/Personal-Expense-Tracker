@@ -13,19 +13,9 @@ import {
   X,
   RotateCcw,
   History,
-  Bell,
-  Smartphone,
-  Send,
-  Download,
 } from 'lucide-react';
 import type { BankAccount, CategorySummary, AccountTransfer } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
-import {
-  getSubscriptionStatus,
-  subscribeToPushNotifications,
-  unsubscribeFromPushNotifications,
-  sendTestPushNotification,
-} from '../lib/push';
 
 interface VaultViewProps {
   bankAccounts: BankAccount[];
@@ -38,11 +28,10 @@ interface VaultViewProps {
 export const VaultView: React.FC<VaultViewProps> = ({
   bankAccounts,
   categories,
-  totalBankBalance,
   onRefresh,
   onOpenTransfer,
 }) => {
-  const [subTab, setSubTab] = useState<'accounts' | 'categories' | 'transfers' | 'reminders'>('accounts');
+  const [subTab, setSubTab] = useState<'accounts' | 'categories' | 'transfers'>('accounts');
 
   // Account Add / Edit State
   const [showAddBank, setShowAddBank] = useState(false);
@@ -69,12 +58,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [loadingTransfers, setLoadingTransfers] = useState(false);
   const [reversingId, setReversingId] = useState<number | null>(null);
 
-  // Reminders & PWA State
-  const [pushActive, setPushActive] = useState(false);
-  const [pushLoading, setPushLoading] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
-  const [isStandalone, setIsStandalone] = useState(false);
-
   // Common UI State
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,26 +68,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
       b.bank_name.toLowerCase().includes('cash') ||
       (b.nickname && b.nickname.toLowerCase().includes('cash'))
   );
-
-  useEffect(() => {
-    // Check if running in standalone PWA mode
-    const isPwa = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true;
-    setIsStandalone(isPwa);
-
-    // Listen for PWA install prompt
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e);
-    };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-
-    // Check push status
-    void getSubscriptionStatus().then(setPushActive);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-    };
-  }, []);
 
   const fetchTransfers = async () => {
     setLoadingTransfers(true);
@@ -123,48 +86,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
       void fetchTransfers();
     }
   }, [subTab]);
-
-  const handleTogglePush = async () => {
-    setError(null);
-    setSuccess(null);
-    setPushLoading(true);
-    try {
-      if (pushActive) {
-        await unsubscribeFromPushNotifications();
-        setPushActive(false);
-        setSuccess('Daily 9 PM reminder disabled.');
-      } else {
-        await subscribeToPushNotifications();
-        setPushActive(true);
-        setSuccess('Daily 9 PM reminder activated! You will be reminded if no expense is logged.');
-      }
-    } catch (err: any) {
-      setError(err?.message || 'Failed to update reminder settings.');
-    } finally {
-      setPushLoading(false);
-    }
-  };
-
-  const handleSendTestPush = async () => {
-    setError(null);
-    setSuccess(null);
-    try {
-      await sendTestPushNotification();
-      setSuccess('Test notification dispatched to your device!');
-    } catch (err: any) {
-      setError(err?.message || 'Failed to send test push notification.');
-    }
-  };
-
-  const handleInstallPwa = async () => {
-    if (!installPrompt) return;
-    installPrompt.prompt();
-    const { outcome } = await installPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsStandalone(true);
-      setInstallPrompt(null);
-    }
-  };
 
   const handleAddBank = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -334,44 +255,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Vault Balance Card */}
-      <div className="bg-gradient-to-br from-blue-600 to-indigo-700 dark:from-slate-900 dark:to-indigo-950 rounded-3xl p-5 sm:p-7 text-white shadow-lg">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div className="text-xs uppercase tracking-wider text-blue-100 dark:text-indigo-300 font-semibold">
-              Total Holdings
-            </div>
-            <div className="text-2xl sm:text-3xl font-extrabold mt-1 font-mono-num">
-              {formatINR(totalBankBalance)}
-            </div>
-            <div className="text-xs text-blue-100/80 dark:text-slate-400 mt-1">
-              Combined balance across {bankAccounts.length} account{bankAccounts.length === 1 ? '' : 's'}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenTransfer}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-blue-700 bg-white hover:bg-blue-50 rounded-xl shadow-xs transition-colors"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-              <span>Transfer Funds</span>
-            </button>
-            {!hasCashAccount && (
-              <button
-                type="button"
-                onClick={handleAddCashWallet}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-white/20 hover:bg-white/30 rounded-xl backdrop-blur-xs transition-colors"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>+ Cash Wallet</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
       {/* Sub Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 overflow-x-auto">
         <button
@@ -412,19 +295,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
           <History className="w-4 h-4" />
           <span>Transfers</span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('reminders')}
-          className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-            subTab === 'reminders'
-              ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          <Bell className="w-4 h-4" />
-          <span>9 PM Reminder & App</span>
-        </button>
       </div>
 
       {error && (
@@ -444,18 +314,43 @@ export const VaultView: React.FC<VaultViewProps> = ({
       {/* ================= SUBTAB: ACCOUNTS ================= */}
       {subTab === 'accounts' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              Active Bank Accounts & Wallets
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowAddBank(!showAddBank)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 rounded-lg transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Account</span>
-            </button>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                Active Bank Accounts & Wallets
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {bankAccounts.length} account{bankAccounts.length === 1 ? '' : 's'} registered
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenTransfer}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-xl shadow-xs transition-colors"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 text-blue-600" />
+                <span>Transfer Funds</span>
+              </button>
+              {!hasCashAccount && (
+                <button
+                  type="button"
+                  onClick={handleAddCashWallet}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 rounded-xl transition-colors"
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>+ Cash Wallet</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowAddBank(!showAddBank)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors shadow-xs"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Account</span>
+              </button>
+            </div>
           </div>
 
           {showAddBank && (
@@ -758,100 +653,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         </div>
       )}
 
-      {/* ================= SUBTAB: REMINDERS & PWA ================= */}
-      {subTab === 'reminders' && (
-        <div className="space-y-4">
-          {/* Card 1: 9 PM Daily Reminder */}
-          <div className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 space-y-4 shadow-xs">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center ${pushActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}`}>
-                  <Bell className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    <span>Daily 9:00 PM Push Notification</span>
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${pushActive ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}`}>
-                      {pushActive ? 'Active' : 'Inactive'}
-                    </span>
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Sends a quiet reminder to your phone at 9:00 PM if no transactions were logged that day.
-                  </p>
-                </div>
-              </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                disabled={pushLoading}
-                onClick={handleTogglePush}
-                className={`px-4 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-2 ${
-                  pushActive
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300'
-                    : 'bg-blue-600 text-white hover:bg-blue-700 shadow-xs'
-                }`}
-              >
-                {pushLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{pushActive ? 'Turn Off Reminder' : 'Enable 9 PM Reminder'}</span>
-              </button>
-
-              {pushActive && (
-                <button
-                  type="button"
-                  onClick={handleSendTestPush}
-                  className="px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 rounded-xl flex items-center gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Send Test Notification</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Card 2: Install Mobile App (PWA) */}
-          <div className="bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-2xl p-5 space-y-4 shadow-xs">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                <Smartphone className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <span>Add Money Manager to Home Screen</span>
-                  {isStandalone && (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                      Installed
-                    </span>
-                  )}
-                </h4>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Install as a standalone native app on Android and iPhone with no browser address bar.
-                </p>
-              </div>
-            </div>
-
-            {installPrompt && !isStandalone && (
-              <button
-                type="button"
-                onClick={handleInstallPwa}
-                className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs flex items-center gap-2"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Install on Home Screen Now</span>
-              </button>
-            )}
-
-            <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs space-y-2">
-              <div className="font-semibold text-slate-800 dark:text-slate-200">How to install manually:</div>
-              <ul className="list-disc list-inside space-y-1 text-slate-600 dark:text-slate-400">
-                <li><strong className="text-slate-800 dark:text-slate-200">iPhone (Safari):</strong> Tap the <span className="font-semibold">Share icon (⎋)</span> at the bottom of Safari, scroll down and tap <span className="font-semibold">"Add to Home Screen"</span>.</li>
-                <li><strong className="text-slate-800 dark:text-slate-200">Android (Chrome):</strong> Tap the <span className="font-semibold">three dots (⋮)</span> in the top right corner and tap <span className="font-semibold">"Install app"</span> or <span className="font-semibold">"Add to Home screen"</span>.</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Target Budget Modal */}
       {budgetModalCat && (
