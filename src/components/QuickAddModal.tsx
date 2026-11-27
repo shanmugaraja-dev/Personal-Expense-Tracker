@@ -10,9 +10,6 @@ import {
   Loader2,
   Calendar,
   Building2,
-  Tag,
-  FileText,
-  Trash2,
   Check,
   ChevronDown,
   ChevronUp,
@@ -25,7 +22,7 @@ import type {
 } from '../types';
 import {
   apiFetch,
-  currentMonthISO,
+  formatDateShort,
   formatINR,
   roundMoney,
   todayISO,
@@ -40,6 +37,12 @@ interface QuickAddModalProps {
   initialTab?: 'expense' | 'income' | 'ai' | 'transfer';
   onSuccess: () => Promise<void>;
 }
+
+const getYesterdayISO = (): string => {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
 
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   isOpen,
@@ -64,6 +67,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const todayStr = useMemo(() => todayISO(), []);
+  const yesterdayStr = useMemo(() => getYesterdayISO(), []);
 
   // ================= EXPENSE FORM =================
   const [expAmount, setExpAmount] = useState('');
@@ -146,7 +152,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 700);
+      }, 600);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to record expense.');
     } finally {
@@ -160,6 +166,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [incBankId, setIncBankId] = useState<number>(bankAccounts[0]?.id ?? 0);
   const [incDate, setIncDate] = useState(todayISO());
   const [incNotes, setIncNotes] = useState('');
+
+  const selectedIncBank = useMemo(
+    () => bankAccounts.find((b) => b.id === incBankId) ?? null,
+    [bankAccounts, incBankId]
+  );
 
   const parsedIncAmount = useMemo(() => {
     const n = Number(incAmount);
@@ -191,7 +202,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           total_amount: parsedIncAmount,
           bank_account_id: incBankId,
           notes: incNotes.trim(),
-          allocations: [], // Auto-assigned or manual
+          allocations: [],
         }),
       });
 
@@ -201,7 +212,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 700);
+      }, 600);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add income.');
     } finally {
@@ -211,8 +222,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
   // ================= AI PARSE FORM =================
   const [aiText, setAiText] = useState('');
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem('user_gemini_api_key') || '');
-  const [showApiKeyInput, setShowApiKeyInput] = useState(false);
+  const [apiKey] = useState(() => localStorage.getItem('user_gemini_api_key') || '');
   const [aiParsing, setAiParsing] = useState(false);
   const [parsedAiItems, setParsedAiItems] = useState<AiParsedExpenseItem[]>([]);
 
@@ -247,15 +257,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       }
     } catch (err: any) {
       const msg = err?.message || err?.error || '';
-      if (
-        err?.error === 'GEMINI_API_KEY_REQUIRED' ||
-        msg.includes('GEMINI_API_KEY_REQUIRED') ||
-        msg.includes('prepayment credits') ||
-        msg.includes('invalid')
-      ) {
-        setShowApiKeyInput(true);
-      }
-      setError(msg || 'Failed to parse AI prompt.');
+      setError(msg || 'Failed to parse text. Please try again.');
     } finally {
       setAiParsing(false);
     }
@@ -268,15 +270,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     setSuccess(null);
 
     try {
-      const payload: BatchExpensePayloadItem[] = parsedAiItems.map((item) => ({
-        expense_date: item.expense_date,
-        month: item.month,
-        amount: item.amount,
-        category_id: item.category_id,
-        subcategory: item.subcategory || '',
-        bank_account_id: item.bank_account_id,
-        description: item.description,
-        notes: (item as any).notes || '',
+      const payload: BatchExpensePayloadItem[] = parsedAiItems.map((it) => ({
+        amount: it.amount,
+        category_id: it.category_id,
+        subcategory: it.subcategory || '',
+        bank_account_id: it.bank_account_id,
+        expense_date: it.expense_date,
+        description: it.description || '',
+        notes: 'AI Quick Entry',
       }));
 
       const res = await apiFetch<{
@@ -295,7 +296,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 900);
+      }, 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save parsed expenses.');
     } finally {
@@ -348,7 +349,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 700);
+      }, 600);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to execute transfer.');
     } finally {
@@ -357,6 +358,58 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   };
 
   if (!isOpen) return null;
+
+  // Reusable 1-Tap Date Selector
+  const renderDateSelector = (currentDate: string, setDate: (d: string) => void) => {
+    const isToday = currentDate === todayStr;
+    const isYesterday = currentDate === yesterdayStr;
+    const isCustom = !isToday && !isYesterday;
+
+    return (
+      <div className="flex items-center justify-center gap-1.5 py-1">
+        <button
+          type="button"
+          onClick={() => setDate(todayStr)}
+          className={`px-3 py-1 text-xs font-semibold rounded-full transition-all active:scale-95 ${
+            isToday
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          Today
+        </button>
+        <button
+          type="button"
+          onClick={() => setDate(yesterdayStr)}
+          className={`px-3 py-1 text-xs font-semibold rounded-full transition-all active:scale-95 ${
+            isYesterday
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          Yesterday
+        </button>
+        <label
+          className={`relative inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-full transition-all active:scale-95 cursor-pointer ${
+            isCustom
+              ? 'bg-blue-600 text-white shadow-xs'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Calendar className="w-3.5 h-3.5 shrink-0" />
+          <span>{isCustom ? formatDateShort(currentDate) : 'Pick Date'}</span>
+          <input
+            type="date"
+            value={currentDate}
+            onChange={(e) => {
+              if (e.target.value) setDate(e.target.value);
+            }}
+            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+          />
+        </label>
+      </div>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 transition-all">
@@ -368,16 +421,15 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
       <div className="relative w-full sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85vh] z-10 overflow-hidden pb-safe transition-all animate-in slide-in-from-bottom duration-200">
         {/* Mobile bottom sheet drag handle */}
-        <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-3 mb-1 sm:hidden shrink-0" />
+        <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0" />
 
-        {/* Header with Segmented Tabs */}
-        <div className="p-3.5 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          {/* Segmented Control */}
+        {/* Minimal Header with Segmented Tabs */}
+        <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex-1 flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
             <button
               type="button"
               onClick={() => { setActiveTab('expense'); setError(null); }}
-              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
+              className={`flex-1 min-w-[65px] min-h-[34px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg transition-all active:scale-95 ${
                 activeTab === 'expense'
                   ? 'bg-rose-500 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -389,7 +441,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             <button
               type="button"
               onClick={() => { setActiveTab('income'); setError(null); }}
-              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
+              className={`flex-1 min-w-[65px] min-h-[34px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg transition-all active:scale-95 ${
                 activeTab === 'income'
                   ? 'bg-emerald-600 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -400,51 +452,51 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => { setActiveTab('ai'); setError(null); }}
-              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
-                activeTab === 'ai'
-                  ? 'bg-indigo-600 text-white shadow-xs font-bold'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>AI Quick</span>
-            </button>
-            <button
-              type="button"
               onClick={() => { setActiveTab('transfer'); setError(null); }}
-              className={`flex-1 min-w-[70px] min-h-[36px] flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
+              className={`flex-1 min-w-[65px] min-h-[34px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg transition-all active:scale-95 ${
                 activeTab === 'transfer'
-                  ? 'bg-sky-600 text-white shadow-xs font-bold'
+                  ? 'bg-blue-600 text-white shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
               <span>Transfer</span>
             </button>
+            <button
+              type="button"
+              onClick={() => { setActiveTab('ai'); setError(null); }}
+              className={`flex-1 min-w-[65px] min-h-[34px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg transition-all active:scale-95 ${
+                activeTab === 'ai'
+                  ? 'bg-indigo-600 text-white shadow-xs font-bold'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>AI</span>
+            </button>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all shrink-0"
-            aria-label="Close Modal"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all shrink-0 ml-1"
+            aria-label="Close"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           {error && (
-            <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
+            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-start gap-2 text-xs text-red-700 dark:text-red-300 animate-in fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
           )}
 
           {success && (
-            <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{success}</span>
             </div>
@@ -453,13 +505,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           {/* ================= TAB 1: EXPENSE ================= */}
           {activeTab === 'expense' && (
             <form onSubmit={handleCreateExpense} className="space-y-4">
-              {/* Big Prominent Amount Field */}
-              <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 text-center">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Expense Amount
-                </label>
-                <div className="flex items-center justify-center">
-                  <span className="text-2xl sm:text-3xl font-bold text-rose-500 mr-1.5">₹</span>
+              {/* Minimal Hero Amount */}
+              <div className="pt-1 pb-2 text-center">
+                <div className="inline-flex items-center justify-center">
+                  <span className="text-3xl sm:text-4xl font-bold text-rose-500 mr-1.5 select-none">₹</span>
                   <input
                     type="number"
                     step="any"
@@ -469,71 +518,56 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     placeholder="0"
                     value={expAmount}
                     onChange={(e) => setExpAmount(e.target.value)}
-                    className="w-48 text-center text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white bg-transparent outline-none font-mono-num placeholder-slate-300 dark:placeholder-slate-700"
+                    className="w-48 sm:w-56 text-center text-4xl sm:text-5xl font-black text-slate-900 dark:text-white bg-transparent outline-none font-mono-num tabular-nums placeholder-slate-300 dark:placeholder-slate-700 tracking-tight"
                   />
                 </div>
-
-                {/* Quick Amount Suggestion Chips */}
-                <div className="flex items-center justify-center gap-2 mt-3">
-                  {[50, 100, 200, 500, 1000].map((chip) => (
-                    <button
-                      key={chip}
-                      type="button"
-                      onClick={() => setExpAmount(String((Number(expAmount) || 0) + chip))}
-                      className="px-2.5 py-1 text-xs font-semibold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-rose-400 active:scale-95 transition-all"
-                    >
-                      +{chip}
-                    </button>
-                  ))}
-                </div>
+                {/* 1-Tap Date Selector */}
+                {renderDateSelector(expDate, setExpDate)}
               </div>
 
-              {/* Category Selection */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+              {/* Minimal Category Selection */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span>Category</span>
                   {selectedExpCategory && (
-                    <span className="text-[11px] text-slate-500 font-mono-num">
+                    <span className="text-[11px] text-slate-500 font-mono-num font-normal">
                       Remaining: {formatINR(selectedExpCategory.remaining_balance)}
                     </span>
                   )}
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto pr-1">
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-0.5">
                   {categories.map((c) => {
                     const isSelected = expCategoryId === c.id;
-                    const isLow = c.remaining_balance <= 0;
                     return (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => setExpCategoryId(c.id)}
-                        className={`p-2.5 rounded-xl border text-left transition-all min-h-[46px] flex flex-col justify-between active:scale-95 touch-target ${
+                        className={`px-3 py-2.5 rounded-xl text-left transition-all active:scale-95 flex items-center justify-between border ${
                           isSelected
-                            ? 'border-rose-500 bg-rose-50/70 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200 ring-2 ring-rose-500/50'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                            ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-500 text-rose-900 dark:text-rose-200 ring-1 ring-rose-500 font-semibold'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300 hover:border-slate-300'
                         }`}
                       >
-                        <div className="text-xs font-semibold truncate">{c.name}</div>
-                        <div className={`text-[10px] font-mono-num ${isLow ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}>
-                          {formatINR(c.remaining_balance)}
-                        </div>
+                        <span className="text-xs truncate">{c.name}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-rose-600 shrink-0 ml-1" />}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Paid From Account */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>Paid From Account</span>
+              {/* Unified Account Selector */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span>Paid From</span>
                   {selectedExpBank && (
-                    <span className="text-[11px] text-slate-500 font-mono-num">
+                    <span className="text-[11px] text-slate-500 font-mono-num font-normal">
                       Balance: {formatINR(selectedExpBank.current_balance)}
                     </span>
                   )}
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                </div>
+                <div className="flex flex-wrap gap-2">
                   {bankAccounts.map((b) => {
                     const isSelected = expBankId === b.id;
                     return (
@@ -541,84 +575,73 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         key={b.id}
                         type="button"
                         onClick={() => setExpBankId(b.id)}
-                        className={`p-2.5 rounded-xl border text-left transition-all min-h-[46px] active:scale-95 touch-target ${
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center gap-1.5 border ${
                           isSelected
-                            ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 text-blue-900 dark:text-blue-200 ring-2 ring-blue-500/50'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/60 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
+                            ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-900 dark:text-blue-200 ring-1 ring-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300'
                         }`}
                       >
-                        <div className="text-xs font-semibold truncate">
-                          {b.nickname ? `${b.bank_name} (${b.nickname})` : b.bank_name}
-                        </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono-num">
-                          {formatINR(b.current_balance)}
-                        </div>
+                        <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span>{b.bank_name}</span>
+                        {b.nickname && <span className="text-[10px] text-slate-400">({b.nickname})</span>}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Quick Description */}
+              {/* Description & Optional Notes */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Description / Merchant (Optional)
-                </label>
                 <input
                   type="text"
-                  placeholder="e.g. Swiggy, Fuel, Coffee with friends"
+                  placeholder="Description / Merchant (e.g. Swiggy, Fuel, Coffee)"
                   value={expDescription}
                   onChange={(e) => setExpDescription(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-rose-500/40"
                 />
               </div>
 
-              {/* Advanced Options Toggle (Date, Notes, Subcategory) */}
-              <div className="pt-1">
+              {/* Advanced Fields Toggle (Subcategory, Notes) */}
+              <div>
                 <button
                   type="button"
                   onClick={() => setShowExpAdvanced(!showExpAdvanced)}
-                  className="flex items-center gap-1 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                  className="flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                 >
-                  <span>{showExpAdvanced ? 'Hide additional fields' : '+ Add date, subcategory or notes'}</span>
-                  {showExpAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                  <span>{showExpAdvanced ? 'Hide extra details' : '+ Add subcategory or notes'}</span>
+                  {showExpAdvanced ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
 
                 {showExpAdvanced && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800">
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">Date</label>
-                      <input
-                        type="date"
-                        value={expDate}
-                        onChange={(e) => setExpDate(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">Subcategory</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Snacks, Breakfast"
-                        value={expSubcategory}
-                        onChange={(e) => setExpSubcategory(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <input
+                      type="text"
+                      placeholder="Subcategory (e.g. Dinner, Snacks)"
+                      value={expSubcategory}
+                      onChange={(e) => setExpSubcategory(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Notes / Tags"
+                      value={expNotes}
+                      onChange={(e) => setExpNotes(e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                    />
                   </div>
                 )}
               </div>
 
-              {/* Submit Button */}
+              {/* Submit CTA */}
               <button
                 type="submit"
                 disabled={submitting || parsedExpAmount <= 0}
-                className="w-full min-h-[48px] py-3 px-4 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
+                className="w-full min-h-[48px] py-3 px-4 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 rounded-2xl shadow-md shadow-rose-600/20 transition-all flex items-center justify-center gap-2 active:scale-98"
               >
                 {submitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Saving Expense...</span>
+                    <span>Saving...</span>
                   </>
                 ) : (
                   <>
@@ -633,12 +656,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           {/* ================= TAB 2: INCOME ================= */}
           {activeTab === 'income' && (
             <form onSubmit={handleCreateIncome} className="space-y-4">
-              <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 text-center">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Income Amount
-                </label>
-                <div className="flex items-center justify-center">
-                  <span className="text-2xl sm:text-3xl font-bold text-emerald-600 dark:text-emerald-400 mr-1.5">₹</span>
+              {/* Minimal Hero Amount */}
+              <div className="pt-1 pb-2 text-center">
+                <div className="inline-flex items-center justify-center">
+                  <span className="text-3xl sm:text-4xl font-bold text-emerald-500 mr-1.5 select-none">₹</span>
                   <input
                     type="number"
                     step="any"
@@ -648,25 +669,28 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     placeholder="0"
                     value={incAmount}
                     onChange={(e) => setIncAmount(e.target.value)}
-                    className="w-56 text-center text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white bg-transparent outline-none font-mono-num placeholder-slate-300 dark:placeholder-slate-700"
+                    className="w-48 sm:w-56 text-center text-4xl sm:text-5xl font-black text-slate-900 dark:text-white bg-transparent outline-none font-mono-num tabular-nums placeholder-slate-300 dark:placeholder-slate-700 tracking-tight"
                   />
                 </div>
+                {/* 1-Tap Date Selector */}
+                {renderDateSelector(incDate, setIncDate)}
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              {/* Income Source Chips */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Income Source
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="flex flex-wrap gap-2">
                   {['Salary', 'Freelance', 'Bonus', 'Investment', 'Refund', 'Gift'].map((src) => (
                     <button
                       key={src}
                       type="button"
                       onClick={() => setIncSource(src)}
-                      className={`p-2 rounded-xl text-xs font-semibold border transition-all ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all active:scale-95 ${
                         incSource === src
-                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 ring-1 ring-emerald-500 font-bold'
+                          : 'border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-300'
                       }`}
                     >
                       {src}
@@ -675,45 +699,60 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Deposit Into Account
-                </label>
-                <select
-                  value={incBankId}
-                  onChange={(e) => setIncBankId(Number(e.target.value))}
-                  className="w-full px-3 py-2.5 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} — Current: {formatINR(b.current_balance)}
-                    </option>
-                  ))}
-                </select>
+              {/* Deposit Into Account Chips */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span>Deposit Into</span>
+                  {selectedIncBank && (
+                    <span className="text-[11px] text-slate-500 font-mono-num font-normal">
+                      Balance: {formatINR(selectedIncBank.current_balance)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {bankAccounts.map((b) => {
+                    const isSelected = incBankId === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setIncBankId(b.id)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center gap-1.5 border ${
+                          isSelected
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-500'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <Building2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>{b.bank_name}</span>
+                        {b.nickname && <span className="text-[10px] text-slate-400">({b.nickname})</span>}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
+              {/* Optional Notes */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Notes (Optional)
-                </label>
                 <input
                   type="text"
-                  placeholder="e.g. Monthly paycheck or client project payout"
+                  placeholder="Notes (e.g. Monthly paycheck or client payout)"
                   value={incNotes}
                   onChange={(e) => setIncNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-emerald-500/40"
                 />
               </div>
 
+              {/* Submit CTA */}
               <button
                 type="submit"
                 disabled={submitting || parsedIncAmount <= 0}
-                className="w-full min-h-[48px] py-3 px-4 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
+                className="w-full min-h-[48px] py-3 px-4 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-2xl shadow-md shadow-emerald-600/20 transition-all flex items-center justify-center gap-2 active:scale-98"
               >
                 {submitting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Crediting Income...</span>
+                    <span>Crediting...</span>
                   </>
                 ) : (
                   <>
@@ -725,18 +764,131 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </form>
           )}
 
-          {/* ================= TAB 3: AI QUICK ================= */}
+          {/* ================= TAB 3: TRANSFER ================= */}
+          {activeTab === 'transfer' && (
+            <form onSubmit={handleCreateTransfer} className="space-y-4">
+              {/* Minimal Hero Amount */}
+              <div className="pt-1 pb-2 text-center">
+                <div className="inline-flex items-center justify-center">
+                  <span className="text-3xl sm:text-4xl font-bold text-blue-500 mr-1.5 select-none">₹</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="1"
+                    required
+                    autoFocus
+                    placeholder="0"
+                    value={transferAmount}
+                    onChange={(e) => setTransferAmount(e.target.value)}
+                    className="w-48 sm:w-56 text-center text-4xl sm:text-5xl font-black text-slate-900 dark:text-white bg-transparent outline-none font-mono-num tabular-nums placeholder-slate-300 dark:placeholder-slate-700 tracking-tight"
+                  />
+                </div>
+                {/* 1-Tap Date Selector */}
+                {renderDateSelector(transferDate, setTransferDate)}
+              </div>
+
+              {/* From Account Chips */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Transfer From
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {bankAccounts.map((b) => {
+                    const isSelected = transferFromId === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setTransferFromId(b.id)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center gap-1.5 border ${
+                          isSelected
+                            ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-900 dark:text-blue-200 ring-1 ring-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span>{b.bank_name}</span>
+                        <span className="text-[10px] font-mono-num text-slate-400">({formatINR(b.current_balance)})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* To Account Chips */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Transfer To
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {bankAccounts.map((b) => {
+                    const isSelected = transferToId === b.id;
+                    const isSame = transferFromId === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled={isSame}
+                        onClick={() => setTransferToId(b.id)}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center gap-1.5 border ${
+                          isSame
+                            ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                            : isSelected
+                            ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-900 dark:text-blue-200 ring-1 ring-blue-500'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span>{b.bank_name}</span>
+                        <span className="text-[10px] font-mono-num text-slate-400">({formatINR(b.current_balance)})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Optional Notes */}
+              <div>
+                <input
+                  type="text"
+                  placeholder="Notes (e.g. ATM withdrawal or self transfer)"
+                  value={transferNotes}
+                  onChange={(e) => setTransferNotes(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"
+                />
+              </div>
+
+              {/* Submit CTA */}
+              <button
+                type="submit"
+                disabled={submitting || parsedTransferAmount <= 0}
+                className="w-full min-h-[48px] py-3 px-4 text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-2xl shadow-md shadow-blue-600/20 transition-all flex items-center justify-center gap-2 active:scale-98"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Executing Transfer...</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowLeftRight className="w-4 h-4" />
+                    <span>Transfer {parsedTransferAmount > 0 ? `(${formatINR(parsedTransferAmount)})` : ''}</span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+
+          {/* ================= TAB 4: AI QUICK ================= */}
           {activeTab === 'ai' && (
             <div className="space-y-4">
-              <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/80 rounded-2xl space-y-2">
+              <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/80 rounded-2xl space-y-1">
                 <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
                   <Sparkles className="w-4 h-4 text-amber-500" />
                   <span>Gemini Natural Language Entry</span>
                 </div>
-                <p className="text-xs text-indigo-700 dark:text-indigo-300">
-                  Type or paste one or more expenses naturally, e.g.:
-                  <br />
-                  <span className="italic font-medium">"chai 20, dinner 450 with team from hdfc, petrol 500"</span>
+                <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
+                  e.g. <span className="italic font-medium">"chai 20, dinner 450 with team, petrol 500"</span>
                 </p>
               </div>
 
@@ -745,7 +897,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 placeholder="petrol 500&#10;groceries 1200&#10;dinner with friends 450"
                 value={aiText}
                 onChange={(e) => setAiText(e.target.value)}
-                className="w-full p-3 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-mono-num"
+                className="w-full p-3 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 font-mono-num"
               />
 
               {parsedAiItems.length === 0 ? (
@@ -753,7 +905,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   type="button"
                   onClick={handleParseAi}
                   disabled={aiParsing || !aiText.trim()}
-                  className="w-full min-h-[46px] py-2.5 px-4 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+                  className="w-full min-h-[46px] py-2.5 px-4 text-sm font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
                 >
                   {aiParsing ? (
                     <>
@@ -807,7 +959,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     type="button"
                     onClick={handleSaveAiItems}
                     disabled={submitting}
-                    className="w-full min-h-[46px] py-2.5 px-4 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+                    className="w-full min-h-[46px] py-2.5 px-4 text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-2xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
                   >
                     {submitting ? (
                       <>
@@ -824,97 +976,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 </div>
               )}
             </div>
-          )}
-
-          {/* ================= TAB 4: TRANSFER ================= */}
-          {activeTab === 'transfer' && (
-            <form onSubmit={handleCreateTransfer} className="space-y-4">
-              <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 text-center">
-                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1">
-                  Transfer Amount
-                </label>
-                <div className="flex items-center justify-center">
-                  <span className="text-2xl sm:text-3xl font-bold text-sky-600 dark:text-sky-400 mr-1.5">₹</span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="1"
-                    required
-                    autoFocus
-                    placeholder="0"
-                    value={transferAmount}
-                    onChange={(e) => setTransferAmount(e.target.value)}
-                    className="w-48 text-center text-3xl sm:text-4xl font-extrabold text-slate-900 dark:text-white bg-transparent outline-none font-mono-num placeholder-slate-300 dark:placeholder-slate-700"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    From Account
-                  </label>
-                  <select
-                    value={transferFromId}
-                    onChange={(e) => setTransferFromId(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
-                  >
-                    {bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.bank_name} ({formatINR(b.current_balance)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    To Account
-                  </label>
-                  <select
-                    value={transferToId}
-                    onChange={(e) => setTransferToId(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
-                  >
-                    {bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.bank_name} ({formatINR(b.current_balance)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Notes (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. ATM withdrawal or self-transfer"
-                  value={transferNotes}
-                  onChange={(e) => setTransferNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || parsedTransferAmount <= 0}
-                className="w-full min-h-[48px] py-3 px-4 text-sm font-bold text-white bg-sky-600 hover:bg-sky-700 disabled:opacity-50 rounded-xl shadow-md transition-all flex items-center justify-center gap-2 active:scale-98"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Transferring...</span>
-                  </>
-                ) : (
-                  <>
-                    <ArrowLeftRight className="w-4 h-4" />
-                    <span>Transfer {parsedTransferAmount > 0 ? `(${formatINR(parsedTransferAmount)})` : ''}</span>
-                  </>
-                )}
-              </button>
-            </form>
           )}
         </div>
       </div>
