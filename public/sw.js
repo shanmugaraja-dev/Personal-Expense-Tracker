@@ -30,7 +30,7 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Cache-first for static icons/assets, network-first for navigation
+// Cache-first for static icons/assets, network-first with dynamic asset caching for offline shell
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
@@ -41,11 +41,27 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(event.request).catch(() => {
-      return caches.match(event.request).then((cached) => {
-        return cached || caches.match('/');
-      });
-    })
+    fetch(event.request)
+      .then((response) => {
+        // Dynamically cache Vite assets so the app works 100% offline
+        if (
+          response.status === 200 &&
+          (url.pathname.startsWith('/assets/') ||
+            url.pathname.endsWith('.js') ||
+            url.pathname.endsWith('.css') ||
+            url.pathname.endsWith('.png') ||
+            url.pathname.endsWith('.svg'))
+        ) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      })
+      .catch(() => {
+        return caches.match(event.request).then((cached) => {
+          return cached || caches.match('/') || caches.match('/index.html');
+        });
+      })
   );
 });
 

@@ -16,6 +16,8 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { apiFetch, formatINR, todayISO, roundMoney } from '../lib/format';
+import { enqueueSyncItem } from '../lib/offlineDb';
+import { syncManager } from '../lib/syncWorker';
 import type { AiParsedExpenseItem } from '../types';
 
 interface WidgetQuickAiViewProps {
@@ -173,13 +175,6 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
         notes: 'Recorded via Mobile AI Widget',
       }));
 
-      await apiFetch('/api/expenses/batch', {
-        method: 'POST',
-        body: JSON.stringify({ items: payload }),
-      });
-
-      if ('vibrate' in navigator) navigator.vibrate([100, 50, 100]);
-
       const expCount = parsedItems.filter((i) => i.type !== 'income').length;
       const incCount = parsedItems.filter((i) => i.type === 'income').length;
       const summaryMsg = [
@@ -189,11 +184,53 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
         .filter(Boolean)
         .join(' & ');
 
-      setSaveSuccess(`Recorded ${summaryMsg} to Vault!`);
+      if (!navigator.onLine) {
+        await enqueueSyncItem({
+          endpoint: '/api/expenses/batch',
+          method: 'POST',
+          body: { items: payload },
+          label: `Batch: ${summaryMsg}`,
+        });
+        await syncManager.updatePendingCount();
+        setSaveSuccess(`Recorded ${summaryMsg} (Saved offline, will sync automatically!)`);
+      } else {
+        await apiFetch('/api/expenses/batch', {
+          method: 'POST',
+          body: JSON.stringify({ items: payload }),
+        });
+        setSaveSuccess(`Recorded ${summaryMsg} to Vault!`);
+      }
+
+      if ('vibrate' in navigator) navigator.vibrate([100, 50, 100]);
       setParsedItems([]);
       setInputText('');
     } catch (err: any) {
-      setParseError(err?.message || 'Failed to save transactions.');
+      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
+        const payload = parsedItems.map((it) => ({
+          type: it.type || 'expense',
+          expense_date: it.expense_date,
+          month: it.month || it.expense_date.slice(0, 7),
+          category_id: it.category_id,
+          subcategory: it.subcategory,
+          amount: it.amount,
+          bank_account_id: it.bank_account_id,
+          description: it.description,
+          source: it.source,
+          notes: 'Recorded via Mobile AI Widget',
+        }));
+        await enqueueSyncItem({
+          endpoint: '/api/expenses/batch',
+          method: 'POST',
+          body: { items: payload },
+          label: `Batch transactions`,
+        });
+        await syncManager.updatePendingCount();
+        setSaveSuccess(`Saved offline! Will sync automatically when connection restores.`);
+        setParsedItems([]);
+        setInputText('');
+      } else {
+        setParseError(err?.message || 'Failed to save transactions.');
+      }
     } finally {
       setSaving(false);
     }

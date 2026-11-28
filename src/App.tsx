@@ -31,6 +31,9 @@ import { BankAccountsView } from './components/BankAccountsView';
 import { CategoriesView } from './components/CategoriesView';
 import { UserSettingsModal } from './components/UserSettingsModal';
 import { WidgetQuickAiView } from './components/WidgetQuickAiView';
+import { WifiOff, RefreshCw, CloudUpload } from 'lucide-react';
+import { saveOfflineBootstrap, getOfflineBootstrap } from './lib/offlineDb';
+import { useNetworkSync } from './lib/syncWorker';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavPage;
@@ -155,6 +158,7 @@ export default function App() {
       } catch {
         // ignore
       }
+      void saveOfflineBootstrap(data);
       if (data.user) {
         setCurrentUser(data.user);
       }
@@ -172,6 +176,21 @@ export default function App() {
       setLoading(false);
     }
   }, [selectedDashboardMonth, bootstrap]);
+
+  // Background Network Sync & Offline Status
+  const { isOnline, isSyncing, pendingCount, syncNow } = useNetworkSync(loadBootstrap);
+
+  useEffect(() => {
+    if (!bootstrap) {
+      void getOfflineBootstrap().then((cached) => {
+        if (cached) {
+          setBootstrap(cached);
+          if (cached.user) setCurrentUser(cached.user);
+          if (cached.periodSummary) setSelectedDashboardMonth(cached.periodSummary.selectedMonth);
+        }
+      });
+    }
+  }, [bootstrap]);
 
   useEffect(() => {
     let isMounted = true;
@@ -441,8 +460,35 @@ export default function App() {
             </div>
           </div>
 
-          {/* Minimal Header Actions: Profile */}
+          {/* Minimal Header Actions: Offline Status & Profile */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!isOnline ? (
+              <div
+                className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shadow-xs"
+                title={pendingCount > 0 ? `${pendingCount} transaction(s) pending sync` : 'Offline Mode'}
+              >
+                <WifiOff className="w-3 h-3 text-amber-600 dark:text-amber-400" />
+                <span className="hidden xs:inline">Offline</span>
+                {pendingCount > 0 && <span className="font-mono-num">({pendingCount})</span>}
+              </div>
+            ) : isSyncing ? (
+              <div className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800 animate-pulse shadow-xs">
+                <RefreshCw className="w-3 h-3 animate-spin text-blue-600" />
+                <span className="hidden xs:inline">Syncing...</span>
+              </div>
+            ) : pendingCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-200 transition-colors shadow-xs active:scale-95"
+                title="Click to sync pending transactions now"
+              >
+                <CloudUpload className="w-3 h-3 text-indigo-600" />
+                <span className="hidden xs:inline">Sync</span>
+                <span className="font-mono-num">({pendingCount})</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}

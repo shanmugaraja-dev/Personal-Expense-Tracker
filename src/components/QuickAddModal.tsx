@@ -28,6 +28,8 @@ import {
   roundMoney,
   todayISO,
 } from '../lib/format';
+import { enqueueSyncItem } from '../lib/offlineDb';
+import { syncManager } from '../lib/syncWorker';
 
 interface QuickAddModalProps {
   isOpen: boolean;
@@ -132,32 +134,62 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       return;
     }
 
+    const expensePayload = {
+      expense_date: expDate,
+      month: expDate.slice(0, 7),
+      amount: parsedExpAmount,
+      category_id: expCategoryId,
+      subcategory: expSubcategory.trim(),
+      bank_account_id: expBankId,
+      description: expDescription.trim(),
+      notes: expNotes.trim(),
+    };
+
     setSubmitting(true);
     try {
-      await apiFetch('/api/expenses', {
-        method: 'POST',
-        body: JSON.stringify({
-          expense_date: expDate,
-          month: expDate.slice(0, 7),
-          amount: parsedExpAmount,
-          category_id: expCategoryId,
-          subcategory: expSubcategory.trim(),
-          bank_account_id: expBankId,
-          description: expDescription.trim(),
-          notes: expNotes.trim(),
-        }),
-      });
+      if (!navigator.onLine) {
+        await enqueueSyncItem({
+          endpoint: '/api/expenses',
+          method: 'POST',
+          body: expensePayload,
+          label: `Expense: ${expDescription.trim() || 'Expense'} (${formatINR(parsedExpAmount)})`,
+        });
+        await syncManager.updatePendingCount();
+        setSuccess(`Saved offline! Will sync automatically when connected.`);
+      } else {
+        await apiFetch('/api/expenses', {
+          method: 'POST',
+          body: JSON.stringify(expensePayload),
+        });
+        setSuccess(`Expense of ${formatINR(parsedExpAmount)} recorded.`);
+      }
 
-      setSuccess(`Expense of ${formatINR(parsedExpAmount)} recorded.`);
       setExpAmount('');
       setExpDescription('');
       setExpNotes('');
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 600);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to record expense.');
+      }, 700);
+    } catch (err: any) {
+      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
+        await enqueueSyncItem({
+          endpoint: '/api/expenses',
+          method: 'POST',
+          body: expensePayload,
+          label: `Expense: ${expDescription.trim() || 'Expense'} (${formatINR(parsedExpAmount)})`,
+        });
+        await syncManager.updatePendingCount();
+        setSuccess(`Saved offline! Will sync automatically when connected.`);
+        setExpAmount('');
+        setExpDescription('');
+        setExpNotes('');
+        setTimeout(() => {
+          onClose();
+        }, 700);
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to record expense.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -201,30 +233,59 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       return;
     }
 
+    const incomePayload = {
+      income_date: incDate,
+      month: incDate.slice(0, 7),
+      source: incSource.trim() || 'Salary',
+      total_amount: parsedIncAmount,
+      bank_account_id: incBankId,
+      notes: incNotes.trim(),
+      allocations: [],
+    };
+
     setSubmitting(true);
     try {
-      await apiFetch('/api/incomes', {
-        method: 'POST',
-        body: JSON.stringify({
-          income_date: incDate,
-          month: incDate.slice(0, 7),
-          source: incSource.trim() || 'Salary',
-          total_amount: parsedIncAmount,
-          bank_account_id: incBankId,
-          notes: incNotes.trim(),
-          allocations: [],
-        }),
-      });
+      if (!navigator.onLine) {
+        await enqueueSyncItem({
+          endpoint: '/api/incomes',
+          method: 'POST',
+          body: incomePayload,
+          label: `Income: ${incomePayload.source} (${formatINR(parsedIncAmount)})`,
+        });
+        await syncManager.updatePendingCount();
+        setSuccess(`Income saved offline! Will sync automatically when connected.`);
+      } else {
+        await apiFetch('/api/incomes', {
+          method: 'POST',
+          body: JSON.stringify(incomePayload),
+        });
+        setSuccess(`Income of ${formatINR(parsedIncAmount)} credited.`);
+      }
 
-      setSuccess(`Income of ${formatINR(parsedIncAmount)} credited.`);
       setIncAmount('');
       setIncNotes('');
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 600);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add income.');
+      }, 700);
+    } catch (err: any) {
+      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
+        await enqueueSyncItem({
+          endpoint: '/api/incomes',
+          method: 'POST',
+          body: incomePayload,
+          label: `Income: ${incomePayload.source} (${formatINR(parsedIncAmount)})`,
+        });
+        await syncManager.updatePendingCount();
+        setSuccess(`Income saved offline! Will sync automatically when connected.`);
+        setIncAmount('');
+        setIncNotes('');
+        setTimeout(() => {
+          onClose();
+        }, 700);
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to add income.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -343,28 +404,57 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       return;
     }
 
+    const transferPayload = {
+      from_bank_id: transferFromId,
+      to_bank_id: transferToId,
+      amount: parsedTransferAmount,
+      transfer_date: transferDate,
+      notes: transferNotes.trim(),
+    };
+
     setSubmitting(true);
     try {
-      await apiFetch('/api/transfers', {
-        method: 'POST',
-        body: JSON.stringify({
-          from_bank_id: transferFromId,
-          to_bank_id: transferToId,
-          amount: parsedTransferAmount,
-          transfer_date: transferDate,
-          notes: transferNotes.trim(),
-        }),
-      });
+      if (!navigator.onLine) {
+        await enqueueSyncItem({
+          endpoint: '/api/transfers',
+          method: 'POST',
+          body: transferPayload,
+          label: `Transfer: ${formatINR(parsedTransferAmount)}`,
+        });
+        await syncManager.updatePendingCount();
+        setSuccess(`Transfer saved offline! Will sync automatically when connected.`);
+      } else {
+        await apiFetch('/api/transfers', {
+          method: 'POST',
+          body: JSON.stringify(transferPayload),
+        });
+        setSuccess(`Transferred ${formatINR(parsedTransferAmount)} successfully.`);
+      }
 
-      setSuccess(`Transferred ${formatINR(parsedTransferAmount)} successfully.`);
       setTransferAmount('');
       setTransferNotes('');
       await onSuccess();
       setTimeout(() => {
         onClose();
-      }, 600);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to execute transfer.');
+      }, 700);
+    } catch (err: any) {
+      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
+        await enqueueSyncItem({
+          endpoint: '/api/transfers',
+          method: 'POST',
+          body: transferPayload,
+          label: `Transfer: ${formatINR(parsedTransferAmount)}`,
+        });
+        await syncManager.updatePendingCount();
+        setSuccess(`Transfer saved offline! Will sync automatically when connected.`);
+        setTransferAmount('');
+        setTransferNotes('');
+        setTimeout(() => {
+          onClose();
+        }, 700);
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to execute transfer.');
+      }
     } finally {
       setSubmitting(false);
     }
