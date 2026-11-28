@@ -324,6 +324,24 @@ export async function initializeSchema(db: AppDb): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_transfers_date ON account_transfers(transfer_date);
     CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_bills(user_id);
 
+    /* Performance Indexes for fast multi-screen queries */
+    CREATE INDEX IF NOT EXISTS idx_expense_user_month ON expense_transactions(user_id, month);
+    CREATE INDEX IF NOT EXISTS idx_expense_cat_user ON expense_transactions(category_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_expense_bank_user ON expense_transactions(bank_account_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_expense_date ON expense_transactions(expense_date DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_income_user_month ON income_transactions(user_id, month);
+    CREATE INDEX IF NOT EXISTS idx_income_bank_user ON income_transactions(bank_account_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_income_date ON income_transactions(income_date DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_allocations_cat ON income_allocations(category_id);
+    CREATE INDEX IF NOT EXISTS idx_allocations_income ON income_allocations(income_id);
+
+    CREATE INDEX IF NOT EXISTS idx_ledger_user_month ON transaction_ledger(user_id, month, tx_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_banks_user ON bank_accounts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
+    CREATE INDEX IF NOT EXISTS idx_income_categories_user ON income_categories(user_id);
+
     CREATE TABLE IF NOT EXISTS push_subscriptions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -484,48 +502,52 @@ export async function getCategorySummaries(
 ): Promise<CategorySummaryRow[]> {
   const hasPeriod = typeof periodMonth === 'string' && /^\d{4}-\d{2}$/.test(periodMonth);
 
-  const query = hasPeriod
-    ? `
-      SELECT
-        c.id,
-        c.name,
-        c.is_default,
-        COALESCE(c.notes, '') AS notes,
-        COALESCE(c.monthly_budget, 0) AS monthly_budget,
-        c.created_at,
-        COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated_amount,
-        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent_amount,
-        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ? AND et.month = ?), 0) AS spent_in_period
-      FROM categories c
-      WHERE c.user_id = ?
-      ORDER BY c.is_default DESC, c.id ASC
-    `
-    : `
-      SELECT
-        c.id,
-        c.name,
-        c.is_default,
-        COALESCE(c.notes, '') AS notes,
-        COALESCE(c.monthly_budget, 0) AS monthly_budget,
-        c.created_at,
-        COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated_amount,
-        COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent_amount,
-        0 AS spent_in_period
-      FROM categories c
-      WHERE c.user_id = ?
-      ORDER BY c.is_default DESC, c.id ASC
-    `;
+  const [categories, allocRows, spentRows, periodSpentRows] = await Promise.all([
+    db.all<any>(
+      `SELECT id, name, is_default, COALESCE(notes, '') AS notes, COALESCE(monthly_budget, 0) AS monthly_budget, created_at
+       FROM categories WHERE user_id = ? ORDER BY is_default DESC, id ASC`,
+      userId
+    ),
+    db.all<{ category_id: number; total: number }>(
+      `SELECT ia.category_id, SUM(ia.amount) AS total
+       FROM income_allocations ia
+       JOIN categories c ON c.id = ia.category_id
+       WHERE c.user_id = ?
+       GROUP BY ia.category_id`,
+      userId
+    ),
+    db.all<{ category_id: number; total: number }>(
+      `SELECT category_id, SUM(amount) AS total
+       FROM expense_transactions
+       WHERE user_id = ?
+       GROUP BY category_id`,
+      userId
+    ),
+    hasPeriod
+      ? db.all<{ category_id: number; total: number }>(
+          `SELECT category_id, SUM(amount) AS total
+           FROM expense_transactions
+           WHERE user_id = ? AND month = ?
+           GROUP BY category_id`,
+          userId,
+          periodMonth
+        )
+      : Promise.resolve([]),
+  ]);
 
-  const params = hasPeriod ? [userId, userId, periodMonth, userId] : [userId, userId];
-  const rows = await db.all<any>(query, ...params);
+  const allocMap = new Map<number, number>(allocRows.map((r) => [r.category_id, r.total || 0]));
+  const spentMap = new Map<number, number>(spentRows.map((r) => [r.category_id, r.total || 0]));
+  const periodSpentMap = new Map<number, number>(
+    periodSpentRows.map((r) => [r.category_id, r.total || 0])
+  );
 
-  return rows.map((r) => {
-    const allocated = roundMoney(r.allocated_amount);
-    const spent = roundMoney(r.spent_amount);
-    const spentPeriod = roundMoney(hasPeriod ? (r.spent_in_period || 0) : spent);
-    const budget = roundMoney(r.monthly_budget || 0);
+  return categories.map((c) => {
+    const allocated = roundMoney(allocMap.get(c.id) || 0);
+    const spent = roundMoney(spentMap.get(c.id) || 0);
+    const spentPeriod = roundMoney(hasPeriod ? periodSpentMap.get(c.id) || 0 : spent);
+    const budget = roundMoney(c.monthly_budget || 0);
     return {
-      ...r,
+      ...c,
       monthly_budget: budget,
       allocated_amount: allocated,
       spent_amount: spent,

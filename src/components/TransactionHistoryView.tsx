@@ -32,6 +32,9 @@ interface TransactionHistoryViewProps {
   onRefreshBootstrap: () => Promise<void>;
 }
 
+// In-memory SWR cache for transaction history to enable instantaneous 0ms tab switching
+const txCache = new Map<string, { transactions: UnifiedTransaction[]; months: string[] }>();
+
 export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   bankAccounts,
   categories,
@@ -45,9 +48,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
 
-  const [transactions, setTransactions] = useState<UnifiedTransaction[]>([]);
-  const [months, setMonths] = useState<string[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [transactions, setTransactions] = useState<UnifiedTransaction[]>(() => {
+    return txCache.get('all_all______')?.transactions || [];
+  });
+  const [months, setMonths] = useState<string[]>(() => {
+    return txCache.get('all_all______')?.months || [];
+  });
+  const [loading, setLoading] = useState<boolean>(() => !txCache.has('all_all______'));
 
   const [selectedTx, setSelectedTx] = useState<UnifiedTransaction | null>(null);
   const [editingTx, setEditingTx] = useState<UnifiedTransaction | null>(null);
@@ -59,7 +66,16 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
 
   const loadTransactions = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = `${typeFilter}_${monthFilter}_${startDate}_${endDate}_${bankFilter}_${categoryFilter}_${search.trim()}`;
+    const cached = txCache.get(cacheKey);
+    if (cached) {
+      setTransactions(cached.transactions);
+      setMonths(cached.months);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     try {
       const params = new URLSearchParams();
       params.set('type', typeFilter);
@@ -73,10 +89,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       const res = await apiFetch<{ transactions: UnifiedTransaction[]; months: string[] }>(
         `/api/transactions?${params.toString()}`
       );
+      txCache.set(cacheKey, res);
       setTransactions(res.transactions);
       setMonths(res.months);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load transaction history.');
+      if (!cached) {
+        setError(err instanceof Error ? err.message : 'Failed to load transaction history.');
+      }
     } finally {
       setLoading(false);
     }
@@ -94,6 +113,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       const endpoint =
         tx.tx_type === 'income' ? `/api/income/${tx.id}` : `/api/expenses/${tx.id}`;
       await apiFetch(endpoint, { method: 'DELETE' });
+      txCache.clear();
       setConfirmDeleteTx(null);
       setSelectedTx(null);
       setSuccess(`Deleted ${tx.tx_code} successfully.`);

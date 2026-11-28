@@ -56,7 +56,14 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [validatingSession, setValidatingSession] = useState<boolean>(() => Boolean(getAuthToken()));
 
-  const [bootstrap, setBootstrap] = useState<BootstrapData | null>(null);
+  const [bootstrap, setBootstrap] = useState<BootstrapData | null>(() => {
+    try {
+      const raw = localStorage.getItem('mm_bootstrap_cache');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activePage, setActivePage] = useState<NavPage>('dashboard');
@@ -115,6 +122,11 @@ export default function App() {
     setToken(null);
     setCurrentUser(null);
     setBootstrap(null);
+    try {
+      localStorage.removeItem('mm_bootstrap_cache');
+    } catch {
+      // ignore
+    }
     setLoadError(null);
     setQuickAddOpen(false);
     setValidatingSession(false);
@@ -128,14 +140,21 @@ export default function App() {
 
   const [selectedDashboardMonth, setSelectedDashboardMonth] = useState<string>('');
 
-  const loadBootstrap = useCallback(async (monthParam?: string): Promise<void> => {
-    setLoading(true);
+  const loadBootstrap = useCallback(async (monthParam?: string, silent = false): Promise<void> => {
+    if (!silent && !bootstrap) {
+      setLoading(true);
+    }
     try {
       setLoadError(null);
       const m = monthParam !== undefined ? monthParam : selectedDashboardMonth;
       const qs = m ? `?month=${encodeURIComponent(m)}` : '';
       const data = await apiFetch<BootstrapData>(`/api/bootstrap${qs}`);
       setBootstrap(data);
+      try {
+        localStorage.setItem('mm_bootstrap_cache', JSON.stringify(data));
+      } catch {
+        // ignore
+      }
       if (data.user) {
         setCurrentUser(data.user);
       }
@@ -143,14 +162,16 @@ export default function App() {
         setSelectedDashboardMonth(data.periodSummary.selectedMonth);
       }
     } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : 'Unable to connect to database.'
-      );
+      if (!bootstrap) {
+        setLoadError(
+          err instanceof Error ? err.message : 'Unable to connect to database.'
+        );
+      }
       throw err;
     } finally {
       setLoading(false);
     }
-  }, [selectedDashboardMonth]);
+  }, [selectedDashboardMonth, bootstrap]);
 
   useEffect(() => {
     let isMounted = true;

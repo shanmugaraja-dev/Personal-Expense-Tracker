@@ -24,28 +24,45 @@ interface MonthlyReportsViewProps {
   onRefreshBootstrap: () => Promise<void>;
 }
 
+// In-memory SWR cache for monthly reports to ensure 0ms instantaneous loading on tab switch
+const reportCache = new Map<string, MonthlyReportResponse>();
+
 export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
   onRefreshBootstrap,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('');
-  const [report, setReport] = useState<MonthlyReportResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [report, setReport] = useState<MonthlyReportResponse | null>(() => {
+    return reportCache.get('') || null;
+  });
+  const [loading, setLoading] = useState<boolean>(() => !reportCache.has(''));
   const [restoring, setRestoring] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const loadReport = useCallback(async (monthParam: string) => {
-    setLoading(true);
+    const cached = reportCache.get(monthParam);
+    if (cached) {
+      setReport(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
       const qs = monthParam ? `?month=${encodeURIComponent(monthParam)}` : '';
       const res = await apiFetch<MonthlyReportResponse>(`/api/reports/monthly${qs}`);
+      reportCache.set(monthParam, res);
+      if (!monthParam) {
+        reportCache.set(res.selectedMonth, res);
+      }
       setReport(res);
       if (!monthParam) {
         setSelectedMonth(res.selectedMonth);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load monthly report.');
+      if (!cached) {
+        setError(err instanceof Error ? err.message : 'Failed to load monthly report.');
+      }
     } finally {
       setLoading(false);
     }

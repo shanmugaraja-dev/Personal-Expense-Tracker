@@ -29,6 +29,9 @@ interface VaultViewProps {
   onOpenTransfer: () => void;
 }
 
+// In-memory SWR cache for transfers
+let cachedTransfers: AccountTransfer[] | null = null;
+
 export const VaultView: React.FC<VaultViewProps> = ({
   bankAccounts,
   categories,
@@ -64,8 +67,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [savingBudget, setSavingBudget] = useState(false);
 
   // Transfers List State
-  const [transfers, setTransfers] = useState<AccountTransfer[]>([]);
-  const [loadingTransfers, setLoadingTransfers] = useState(false);
+  const [transfers, setTransfers] = useState<AccountTransfer[]>(() => cachedTransfers || []);
+  const [loadingTransfers, setLoadingTransfers] = useState(() => !cachedTransfers);
   const [reversingId, setReversingId] = useState<number | null>(null);
 
   // Common UI State
@@ -80,10 +83,13 @@ export const VaultView: React.FC<VaultViewProps> = ({
   );
 
   const fetchTransfers = async () => {
-    setLoadingTransfers(true);
+    if (!cachedTransfers) {
+      setLoadingTransfers(true);
+    }
     try {
       const res = await apiFetch<{ transfers: AccountTransfer[] }>('/api/transfers');
-      setTransfers(res.transfers || []);
+      cachedTransfers = res.transfers || [];
+      setTransfers(cachedTransfers);
     } catch {
       // ignore
     } finally {
