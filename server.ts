@@ -1794,6 +1794,47 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  app.put('/api/income-categories/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new HttpError(400, 'Invalid income category ID.');
+      }
+      const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+      if (!name) {
+        throw new HttpError(400, 'Income category name is required.');
+      }
+      const existing = (await db
+        .prepare(`SELECT * FROM income_categories WHERE id = ? AND user_id = ?`)
+        .get(id, userId)) as { id: number; name: string } | undefined;
+      if (!existing) {
+        throw new HttpError(404, 'Income category not found.');
+      }
+      const duplicate = (await db
+        .prepare(`SELECT id FROM income_categories WHERE user_id = ? AND LOWER(name) = LOWER(?) AND id != ?`)
+        .get(userId, name, id)) as { id: number } | undefined;
+      if (duplicate) {
+        throw new HttpError(409, `Income category "${name}" already exists.`);
+      }
+      await db
+        .prepare(`UPDATE income_categories SET name = ?, notes = ? WHERE id = ? AND user_id = ?`)
+        .run(name, notes, id, userId);
+      const updated = await db
+        .prepare(`SELECT * FROM income_categories WHERE id = ? AND user_id = ?`)
+        .get(id, userId);
+      res.json({ incomeCategory: updated });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to update income category.' });
+      }
+    }
+  });
+
   // Add Money (Income + Allocations)
   app.post('/api/income', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1981,7 +2022,22 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       }
       const newTotalAmount = parsePositiveAmount(req.body.total_amount, 'Total income amount');
 
-      const rawAllocs = Array.isArray(req.body.allocations) ? req.body.allocations : [];
+      const oldIncome = (await db
+        .prepare(`SELECT * FROM income_transactions WHERE id = ? AND user_id = ?`)
+        .get(incomeId, userId)) as IncomeRow | undefined;
+      if (!oldIncome) {
+        throw new HttpError(404, 'Income transaction not found.');
+      }
+
+      const oldAllocs = (await db
+        .prepare(`SELECT category_id, amount FROM income_allocations WHERE income_id = ?`)
+        .all(incomeId)) as Array<{ category_id: number; amount: number }>;
+
+      // If allocations is not provided in req.body, keep existing allocations
+      const rawAllocs = req.body.allocations !== undefined
+        ? (Array.isArray(req.body.allocations) ? req.body.allocations : [])
+        : oldAllocs;
+
       const newAllocMap = new Map<number, number>();
       for (const item of rawAllocs) {
         const catId = Number(item?.category_id);
@@ -2008,16 +2064,6 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       const newUnallocated = roundMoney(newTotalAmount - newAllocatedTotal);
 
       await db.transaction(async () => {
-        const oldIncome = (await db
-          .prepare(`SELECT * FROM income_transactions WHERE id = ? AND user_id = ?`)
-          .get(incomeId, userId)) as IncomeRow | undefined;
-        if (!oldIncome) {
-          throw new HttpError(404, 'Income transaction not found.');
-        }
-
-        const oldAllocs = (await db
-          .prepare(`SELECT category_id, amount FROM income_allocations WHERE income_id = ?`)
-          .all(incomeId)) as Array<{ category_id: number; amount: number }>;
 
         const oldBank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
@@ -3131,280 +3177,226 @@ ${rawText}
 
   // Monthly Reports
   app.get('/api/reports/monthly', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const db = getDb();
-    const userId = req.user!.id;
-    const monthsRows = (await db
-      .prepare(
-        `
-        SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
-        UNION
-        SELECT DISTINCT month FROM expense_transactions WHERE user_id = ?
-        ORDER BY month DESC
-      `
-      )
-      .all(userId, userId)) as Array<{ month: string }>;
-
-    const availableMonths = monthsRows.map((m) => m.month);
-    const requestedMonth =
-      typeof req.query.month === 'string' && req.query.month.trim()
-        ? req.query.month.trim()
-        : availableMonths[0] || new Date().toISOString().slice(0, 7);
-
-    const isAll = requestedMonth === 'all';
-
-    let prevMonth = '';
-    if (!isAll && isValidMonthStr(requestedMonth)) {
-      const [yearStr, monthNumStr] = requestedMonth.split('-');
-      const y = Number(yearStr);
-      const m = Number(monthNumStr);
-      const prevDate = new Date(Date.UTC(y, m - 2, 1));
-      prevMonth = prevDate.toISOString().slice(0, 7);
-    }
-
-    const categoryParams: unknown[] = isAll
-      ? [userId, userId, userId, userId, userId]
-      : [userId, requestedMonth, userId, requestedMonth, userId, userId, userId];
-
-    const bankParams: unknown[] = isAll
-      ? [userId, userId, userId]
-      : [userId, requestedMonth, userId, requestedMonth, userId];
-
-    const [
-      incomeSummary,
-      expenseSummary,
-      categoryBreakdown,
-      bankBreakdown,
-      incByMonthRows,
-      expByMonthRows,
-      prevExpRow,
-    ] = await Promise.all([
-      (isAll
-        ? db
-            .prepare(
-              `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ?`
-            )
-            .get(userId)
-        : db
-            .prepare(
-              `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, requestedMonth)) as Promise<{ totalIncome: number; unallocatedIncome: number }>,
-
-      (isAll
-        ? db
-            .prepare(
-              `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`
-            )
-            .get(userId)
-        : db
-            .prepare(
-              `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, requestedMonth)) as Promise<{ totalExpenses: number }>,
-
-      db
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const monthsRows = (await db
         .prepare(
           `
-          SELECT
-            c.id,
-            c.name,
-            COALESCE(alloc_period.total, 0) AS allocated_in_period,
-            COALESCE(spent_period.total, 0) AS spent_in_period,
-            COALESCE(alloc_all.total, 0) - COALESCE(spent_all.total, 0) AS cumulative_remaining
-          FROM categories c
-          LEFT JOIN (
-            SELECT ia.category_id, SUM(ia.amount) AS total
-            FROM income_allocations ia
-            JOIN income_transactions i ON i.id = ia.income_id
-            WHERE i.user_id = ? ${isAll ? '' : 'AND i.month = ?'}
-            GROUP BY ia.category_id
-          ) alloc_period ON alloc_period.category_id = c.id
-          LEFT JOIN (
-            SELECT et.category_id, SUM(et.amount) AS total
-            FROM expense_transactions et
-            WHERE et.user_id = ? ${isAll ? '' : 'AND et.month = ?'}
-            GROUP BY et.category_id
-          ) spent_period ON spent_period.category_id = c.id
-          LEFT JOIN (
-            SELECT ia2.category_id, SUM(ia2.amount) AS total
-            FROM income_allocations ia2
-            JOIN income_transactions i2 ON i2.id = ia2.income_id
-            WHERE i2.user_id = ?
-            GROUP BY ia2.category_id
-          ) alloc_all ON alloc_all.category_id = c.id
-          LEFT JOIN (
-            SELECT et2.category_id, SUM(et2.amount) AS total
-            FROM expense_transactions et2
-            WHERE et2.category_id = c.id AND et2.user_id = ?
-            GROUP BY et2.category_id
-          ) spent_all ON spent_all.category_id = c.id
-          WHERE c.user_id = ?
-          ORDER BY spent_in_period DESC, allocated_in_period DESC, c.id ASC
+          SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
+          UNION
+          SELECT DISTINCT month FROM expense_transactions WHERE user_id = ?
+          ORDER BY month DESC
         `
         )
-        .all(...categoryParams) as Promise<
-        Array<{
-          id: number;
-          name: string;
-          allocated_in_period: number;
-          spent_in_period: number;
-          cumulative_remaining: number;
-        }>
-      >,
+        .all(userId, userId)) as Array<{ month: string }>;
 
-      db
-        .prepare(
-          `
-          SELECT
-            b.id,
-            b.bank_name,
-            COALESCE(b.nickname, '') AS nickname,
-            b.current_balance,
-            COALESCE(i.inflow, 0) AS inflow_in_period,
-            COALESCE(e.outflow, 0) AS outflow_in_period
-          FROM bank_accounts b
-          LEFT JOIN (
-            SELECT bank_account_id, SUM(total_amount) AS inflow
-            FROM income_transactions
-            WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
-            GROUP BY bank_account_id
-          ) i ON i.bank_account_id = b.id
-          LEFT JOIN (
-            SELECT bank_account_id, SUM(amount) AS outflow
-            FROM expense_transactions
-            WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
-            GROUP BY bank_account_id
-          ) e ON e.bank_account_id = b.id
-          WHERE b.user_id = ?
-          ORDER BY b.id ASC
-        `
-        )
-        .all(...bankParams) as Promise<
-        Array<{
-          id: number;
-          bank_name: string;
-          nickname: string;
-          current_balance: number;
-          inflow_in_period: number;
-          outflow_in_period: number;
-        }>
-      >,
+      const availableMonths = monthsRows.map((m) => m.month);
+      const requestedMonth =
+        typeof req.query.month === 'string' && req.query.month.trim()
+          ? req.query.month.trim()
+          : availableMonths[0] || new Date().toISOString().slice(0, 7);
 
-      db
-        .prepare(
-          `SELECT month, COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? GROUP BY month`
-        )
-        .all(userId) as Promise<Array<{ month: string; val: number }>>,
+      const isAll = requestedMonth === 'all';
 
-      db
-        .prepare(
-          `SELECT month, COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? GROUP BY month`
-        )
-        .all(userId) as Promise<Array<{ month: string; val: number }>>,
-
-      prevMonth
-        ? (db
-            .prepare(
-              `SELECT COALESCE(SUM(amount), 0) AS s FROM expense_transactions WHERE user_id = ? AND month = ?`
-            )
-            .get(userId, prevMonth) as Promise<{ s: number }>)
-        : Promise.resolve({ s: 0 }),
-    ]);
-
-    const totalAllocated = roundMoney(incomeSummary.totalIncome - incomeSummary.unallocatedIncome);
-
-    const incMap = new Map<string, number>();
-    for (const r of incByMonthRows) incMap.set(r.month, r.val);
-    const expMap = new Map<string, number>();
-    for (const r of expByMonthRows) expMap.set(r.month, r.val);
-
-    const monthlyTrend = availableMonths
-      .slice()
-      .reverse()
-      .map((m) => {
-        const inc = incMap.get(m) || 0;
-        const exp = expMap.get(m) || 0;
-        return {
-          month: m,
-          income: roundMoney(inc),
-          expenses: roundMoney(exp),
-          net: roundMoney(inc - exp),
-        };
-      });
-
-    // Month-over-Month Insights
-    let insights: any = null;
-    if (!isAll && isValidMonthStr(requestedMonth)) {
-      const prevExp = prevExpRow?.s || 0;
-
-      const currentExpenses = roundMoney(expenseSummary.totalExpenses);
-      const expenseDiff = roundMoney(currentExpenses - prevExp);
-      const expenseDiffPct =
-        prevExp > 0 ? Math.round(((currentExpenses - prevExp) / prevExp) * 100) : 0;
-
-      const topCat = categoryBreakdown.find((c) => c.spent_in_period > 0);
-      const topCatName = topCat ? topCat.name : 'None';
-      const topCatAmount = topCat ? roundMoney(topCat.spent_in_period) : 0;
-      const topCatPct =
-        currentExpenses > 0 ? Math.round((topCatAmount / currentExpenses) * 100) : 0;
-
-      const currentIncome = roundMoney(incomeSummary.totalIncome);
-      const savingsRate =
-        currentIncome > 0
-          ? Math.round(((currentIncome - currentExpenses) / currentIncome) * 100)
-          : 0;
-
-      let summaryText = '';
-      if (currentExpenses === 0) {
-        summaryText = `No expenses recorded for ${requestedMonth}.`;
-      } else if (prevExp === 0) {
-        summaryText = `You spent ${formatINR(currentExpenses)} in ${requestedMonth}. Your highest spending was in "${topCatName}" (${topCatPct}% of total).`;
-      } else if (expenseDiff < 0) {
-        summaryText = `Great job! You spent ${formatINR(Math.abs(expenseDiff))} less (${Math.abs(expenseDiffPct)}% reduction) compared to ${prevMonth}.`;
-      } else if (expenseDiff > 0) {
-        summaryText = `Spending increased by ${formatINR(expenseDiff)} (+${expenseDiffPct}%) compared to ${prevMonth}. Top category: "${topCatName}" (${formatINR(topCatAmount)}).`;
-      } else {
-        summaryText = `Spending was steady compared to ${prevMonth} (${formatINR(currentExpenses)}).`;
+      let prevMonth = '';
+      if (!isAll && isValidMonthStr(requestedMonth)) {
+        const [yearStr, monthNumStr] = requestedMonth.split('-');
+        const y = Number(yearStr);
+        const m = Number(monthNumStr);
+        const prevDate = new Date(Date.UTC(y, m - 2, 1));
+        prevMonth = prevDate.toISOString().slice(0, 7);
       }
 
-      insights = {
-        prevMonth,
-        prevExpenses: roundMoney(prevExp),
-        expenseDiff,
-        expenseDiffPct,
-        topCategoryName: topCatName,
-        topCategoryAmount: topCatAmount,
-        topCategoryPct: topCatPct,
-        savingsRate,
-        summaryText,
-      };
-    }
+      const [
+        incomeSummaryRaw,
+        expenseSummaryRaw,
+        catSummaries,
+        bankAccounts,
+        bankInflows,
+        bankOutflows,
+        incByMonthRows,
+        expByMonthRows,
+        prevExpRow,
+      ] = await Promise.all([
+        (isAll
+          ? db
+              .prepare(
+                `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ?`
+              )
+              .get(userId)
+          : db
+              .prepare(
+                `SELECT COALESCE(SUM(total_amount), 0) AS totalIncome, COALESCE(SUM(unallocated_amount), 0) AS unallocatedIncome FROM income_transactions WHERE user_id = ? AND month = ?`
+              )
+              .get(userId, requestedMonth)) as Promise<{ totalIncome: number; unallocatedIncome: number } | undefined>,
 
-    res.json({
-      selectedMonth: requestedMonth,
-      availableMonths,
-      summary: {
-        totalIncome: roundMoney(incomeSummary.totalIncome),
-        totalAllocated,
-        unallocatedIncome: roundMoney(incomeSummary.unallocatedIncome),
-        totalExpenses: roundMoney(expenseSummary.totalExpenses),
-        netSavings: roundMoney(incomeSummary.totalIncome - expenseSummary.totalExpenses),
-      },
-      insights,
-      categoryBreakdown: categoryBreakdown.map((c) => ({
-        ...c,
-        allocated_in_period: roundMoney(c.allocated_in_period),
-        spent_in_period: roundMoney(c.spent_in_period),
-        cumulative_remaining: roundMoney(c.cumulative_remaining),
-      })),
-      bankBreakdown: bankBreakdown.map((b) => ({
-        ...b,
+        (isAll
+          ? db
+              .prepare(
+                `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`
+              )
+              .get(userId)
+          : db
+              .prepare(
+                `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ? AND month = ?`
+              )
+              .get(userId, requestedMonth)) as Promise<{ totalExpenses: number } | undefined>,
+
+        getCategorySummaries(db, userId, isAll ? undefined : requestedMonth),
+
+        db
+          .prepare(
+            `SELECT id, bank_name, COALESCE(nickname, '') AS nickname, current_balance FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`
+          )
+          .all(userId) as Promise<Array<{ id: number; bank_name: string; nickname: string; current_balance: number }>>,
+
+        db
+          .prepare(
+            `SELECT bank_account_id, COALESCE(SUM(total_amount), 0) AS inflow FROM income_transactions WHERE user_id = ? ${isAll ? '' : 'AND month = ?'} GROUP BY bank_account_id`
+          )
+          .all(...(isAll ? [userId] : [userId, requestedMonth])) as Promise<Array<{ bank_account_id: number; inflow: number }>>,
+
+        db
+          .prepare(
+            `SELECT bank_account_id, COALESCE(SUM(amount), 0) AS outflow FROM expense_transactions WHERE user_id = ? ${isAll ? '' : 'AND month = ?'} GROUP BY bank_account_id`
+          )
+          .all(...(isAll ? [userId] : [userId, requestedMonth])) as Promise<Array<{ bank_account_id: number; outflow: number }>>,
+
+        db
+          .prepare(
+            `SELECT month, COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? GROUP BY month`
+          )
+          .all(userId) as Promise<Array<{ month: string; val: number }>>,
+
+        db
+          .prepare(
+            `SELECT month, COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? GROUP BY month`
+          )
+          .all(userId) as Promise<Array<{ month: string; val: number }>>,
+
+        prevMonth
+          ? (db
+              .prepare(
+                `SELECT COALESCE(SUM(amount), 0) AS s FROM expense_transactions WHERE user_id = ? AND month = ?`
+              )
+              .get(userId, prevMonth) as Promise<{ s: number } | undefined>)
+          : Promise.resolve({ s: 0 }),
+      ]);
+
+      const incomeSummary = incomeSummaryRaw || { totalIncome: 0, unallocatedIncome: 0 };
+      const expenseSummary = expenseSummaryRaw || { totalExpenses: 0 };
+
+      const bankInflowMap = new Map<number, number>(bankInflows.map((r) => [r.bank_account_id, r.inflow]));
+      const bankOutflowMap = new Map<number, number>(bankOutflows.map((r) => [r.bank_account_id, r.outflow]));
+
+      const bankBreakdown = bankAccounts.map((b) => ({
+        id: b.id,
+        bank_name: b.bank_name,
+        nickname: b.nickname,
         current_balance: roundMoney(b.current_balance),
-        inflow_in_period: roundMoney(b.inflow_in_period),
-        outflow_in_period: roundMoney(b.outflow_in_period),
-      })),
-      monthlyTrend,
-    });
+        inflow_in_period: roundMoney(bankInflowMap.get(b.id) || 0),
+        outflow_in_period: roundMoney(bankOutflowMap.get(b.id) || 0),
+      }));
+
+      const categoryBreakdown = catSummaries
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          allocated_in_period: roundMoney(c.allocated_amount || 0),
+          spent_in_period: roundMoney(c.spent_in_period || 0),
+          cumulative_remaining: roundMoney(c.remaining_balance || 0),
+        }))
+        .sort((a, b) => b.spent_in_period - a.spent_in_period || b.allocated_in_period - a.allocated_in_period);
+
+      const totalAllocated = roundMoney(incomeSummary.totalIncome - incomeSummary.unallocatedIncome);
+
+      const incMap = new Map<string, number>();
+      for (const r of incByMonthRows) incMap.set(r.month, r.val);
+      const expMap = new Map<string, number>();
+      for (const r of expByMonthRows) expMap.set(r.month, r.val);
+
+      const monthlyTrend = availableMonths
+        .slice()
+        .reverse()
+        .map((m) => {
+          const inc = incMap.get(m) || 0;
+          const exp = expMap.get(m) || 0;
+          return {
+            month: m,
+            income: roundMoney(inc),
+            expenses: roundMoney(exp),
+            net: roundMoney(inc - exp),
+          };
+        });
+
+      // Month-over-Month Insights
+      let insights: any = null;
+      if (!isAll && isValidMonthStr(requestedMonth)) {
+        const prevExp = prevExpRow?.s || 0;
+
+        const currentExpenses = roundMoney(expenseSummary.totalExpenses);
+        const expenseDiff = roundMoney(currentExpenses - prevExp);
+        const expenseDiffPct =
+          prevExp > 0 ? Math.round(((currentExpenses - prevExp) / prevExp) * 100) : 0;
+
+        const topCat = categoryBreakdown.find((c) => c.spent_in_period > 0);
+        const topCatName = topCat ? topCat.name : 'None';
+        const topCatAmount = topCat ? roundMoney(topCat.spent_in_period) : 0;
+        const topCatPct =
+          currentExpenses > 0 ? Math.round((topCatAmount / currentExpenses) * 100) : 0;
+
+        const currentIncome = roundMoney(incomeSummary.totalIncome);
+        const savingsRate =
+          currentIncome > 0
+            ? Math.round(((currentIncome - currentExpenses) / currentIncome) * 100)
+            : 0;
+
+        let summaryText = '';
+        if (currentExpenses === 0) {
+          summaryText = `No expenses recorded for ${requestedMonth}.`;
+        } else if (prevExp === 0) {
+          summaryText = `You spent ${formatINR(currentExpenses)} in ${requestedMonth}. Your highest spending was in "${topCatName}" (${topCatPct}% of total).`;
+        } else if (expenseDiff < 0) {
+          summaryText = `Great job! You spent ${formatINR(Math.abs(expenseDiff))} less (${Math.abs(expenseDiffPct)}% reduction) compared to ${prevMonth}.`;
+        } else if (expenseDiff > 0) {
+          summaryText = `Spending increased by ${formatINR(expenseDiff)} (+${expenseDiffPct}%) compared to ${prevMonth}. Top category: "${topCatName}" (${formatINR(topCatAmount)}).`;
+        } else {
+          summaryText = `Spending was steady compared to ${prevMonth} (${formatINR(currentExpenses)}).`;
+        }
+
+        insights = {
+          prevMonth,
+          prevExpenses: roundMoney(prevExp),
+          expenseDiff,
+          expenseDiffPct,
+          topCategoryName: topCatName,
+          topCategoryAmount: topCatAmount,
+          topCategoryPct: topCatPct,
+          savingsRate,
+          summaryText,
+        };
+      }
+
+      res.json({
+        selectedMonth: requestedMonth,
+        availableMonths,
+        summary: {
+          totalIncome: roundMoney(incomeSummary.totalIncome),
+          totalAllocated,
+          unallocatedIncome: roundMoney(incomeSummary.unallocatedIncome),
+          totalExpenses: roundMoney(expenseSummary.totalExpenses),
+          netSavings: roundMoney(incomeSummary.totalIncome - expenseSummary.totalExpenses),
+        },
+        insights,
+        categoryBreakdown,
+        bankBreakdown,
+        monthlyTrend,
+      });
+    } catch (err) {
+      console.error('Monthly report generation error:', err);
+      res.status(500).json({ error: 'Failed to generate monthly report.' });
+    }
   });
 
   // CSV Exports

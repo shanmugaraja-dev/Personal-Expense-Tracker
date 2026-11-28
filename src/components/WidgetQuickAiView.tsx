@@ -14,8 +14,9 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   ExternalLink,
+  Calendar,
 } from 'lucide-react';
-import { apiFetch, formatINR, todayISO, roundMoney } from '../lib/format';
+import { apiFetch, formatINR, todayISO, formatDateShort, roundMoney } from '../lib/format';
 import { enqueueSyncItem } from '../lib/offlineDb';
 import { syncManager } from '../lib/syncWorker';
 import type { AiParsedExpenseItem } from '../types';
@@ -419,7 +420,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
                             <div className="font-bold truncate text-slate-900 dark:text-slate-100">
                               {item.description}
                             </div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate mt-0.5">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate mt-0.5 flex-wrap">
                               <span className="flex items-center gap-0.5">
                                 <Building2 className="w-2.5 h-2.5" />
                                 {item.bank_name}
@@ -428,6 +429,11 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
                               <span className="flex items-center gap-0.5">
                                 <Tag className="w-2.5 h-2.5" />
                                 {isIncome ? item.source || 'Income' : item.category_name}
+                              </span>
+                              <span>•</span>
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/80 text-slate-800 dark:text-slate-200 font-mono-num font-semibold text-[10px]">
+                                <Calendar className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+                                <span>{formatDateShort(item.expense_date || todayISO())}</span>
                               </span>
                             </div>
                           </div>

@@ -1067,8 +1067,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                               </span>
                               <span className="truncate">{item.description || (isIncome ? item.source : 'Expense')}</span>
                             </div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              {isIncome ? `Source: ${item.source || 'General'}` : item.category_name} • via {item.bank_name}
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
+                              <span>{isIncome ? `Source: ${item.source || 'General'}` : item.category_name} • via {item.bank_name}</span>
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/80 text-slate-800 dark:text-slate-200 font-mono-num font-semibold text-[10px]">
+                                <Calendar className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+                                <span>{formatDateShort(item.expense_date || todayISO())}</span>
+                              </span>
                             </div>
                           </div>
                           <div className="text-right shrink-0">

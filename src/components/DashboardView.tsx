@@ -182,14 +182,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   key={bank.id}
                   className="flex items-center justify-between gap-2.5 py-2 px-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800 text-xs"
                 >
-                  <div className="flex items-center gap-2 truncate">
+                  <div className="flex items-center gap-2 truncate min-w-0">
                     <Building2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                    <span className="font-semibold text-slate-900 dark:text-white truncate">{bank.bank_name}</span>
-                    {bank.nickname && <span className="text-slate-400 text-[10px]">({bank.nickname})</span>}
+                    <div className="truncate">
+                      <span className="font-semibold text-slate-900 dark:text-white truncate block">{bank.bank_name}</span>
+                      {bank.nickname && <span className="text-slate-400 text-[10px] block truncate">({bank.nickname})</span>}
+                    </div>
                   </div>
-                  <span className="font-bold text-slate-900 dark:text-white font-mono-num shrink-0 tabular-nums">
-                    {formatINR(bank.current_balance)}
-                  </span>
+                  <div className="text-right shrink-0">
+                    <span className="font-bold text-slate-900 dark:text-white font-mono-num block tabular-nums">
+                      {formatINR(bank.current_balance)}
+                    </span>
+                    {bank.opening_balance > 0 && (
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono-num block">
+                        Start: {formatINR(bank.opening_balance)}
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

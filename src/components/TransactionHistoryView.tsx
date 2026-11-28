@@ -23,8 +23,8 @@ import {
   formatINR,
   formatMonthLabel,
 } from '../lib/format';
-import { AddMoneyView } from './AddMoneyView';
-import { AddExpenseView } from './AddExpenseView';
+import { EditExpenseModal } from './EditExpenseModal';
+import { EditIncomeModal } from './EditIncomeModal';
 
 interface TransactionHistoryViewProps {
   bankAccounts: BankAccount[];
@@ -136,39 +136,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     setCategoryFilter('');
     setSearch('');
   };
-
-  if (editingTx) {
-    if (editingTx.tx_type === 'income') {
-      return (
-        <AddMoneyView
-          bankAccounts={bankAccounts}
-          categories={categories}
-          editingIncome={editingTx}
-          onCancelEdit={() => setEditingTx(null)}
-          onSuccess={async () => {
-            await onRefreshBootstrap();
-            await loadTransactions();
-            setSuccess(`Updated ${editingTx.tx_code}.`);
-            setEditingTx(null);
-          }}
-        />
-      );
-    }
-    return (
-      <AddExpenseView
-        bankAccounts={bankAccounts}
-        categories={categories}
-        editingExpense={editingTx}
-        onCancelEdit={() => setEditingTx(null)}
-        onSuccess={async () => {
-          await onRefreshBootstrap();
-          await loadTransactions();
-          setSuccess(`Updated ${editingTx.tx_code}.`);
-          setEditingTx(null);
-        }}
-      />
-    );
-  }
 
   return (
     <div className="space-y-5">
@@ -524,6 +491,36 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {/* Edit Expense Modal */}
+      {editingTx && editingTx.tx_type === 'expense' && (
+        <EditExpenseModal
+          expense={editingTx}
+          bankAccounts={bankAccounts}
+          categories={categories}
+          onClose={() => setEditingTx(null)}
+          onSuccess={async () => {
+            await onRefreshBootstrap();
+            await loadTransactions();
+            setSuccess(`Updated ${editingTx.tx_code}.`);
+            setEditingTx(null);
+          }}
+        />
+      )}
+
+      {/* Edit Income Modal (Without category budget allocation) */}
+      {editingTx && editingTx.tx_type === 'income' && (
+        <EditIncomeModal
+          income={editingTx}
+          bankAccounts={bankAccounts}
+          onClose={() => setEditingTx(null)}
+          onSuccess={async () => {
+            await onRefreshBootstrap();
+            await loadTransactions();
+            setSuccess(`Updated ${editingTx.tx_code}.`);
+            setEditingTx(null);
+          }}
+        />
       )}
     </div>
   );

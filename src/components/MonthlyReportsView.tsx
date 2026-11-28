@@ -27,20 +27,62 @@ interface MonthlyReportsViewProps {
 // In-memory SWR cache for monthly reports to ensure 0ms instantaneous loading on tab switch
 const reportCache = new Map<string, MonthlyReportResponse>();
 
+function getFallbackReport(monthParam: string): MonthlyReportResponse | null {
+  try {
+    const rawReport = localStorage.getItem(`mm_report_cache_${monthParam || 'default'}`);
+    if (rawReport) return JSON.parse(rawReport);
+
+    const raw = localStorage.getItem('mm_bootstrap_cache');
+    if (!raw) return null;
+    const b = JSON.parse(raw);
+    const month = monthParam || b?.periodSummary?.selectedMonth || new Date().toISOString().slice(0, 7);
+    return {
+      selectedMonth: month,
+      availableMonths: b?.periodSummary?.availableMonths || [month],
+      summary: {
+        totalIncome: b?.periodSummary?.periodIncome || b?.totals?.totalIncome || 0,
+        totalAllocated: b?.totals?.totalIncome || 0,
+        unallocatedIncome: 0,
+        totalExpenses: b?.periodSummary?.periodExpenses || b?.totals?.totalExpenses || 0,
+        netSavings: b?.periodSummary?.periodNet || 0,
+      },
+      insights: undefined,
+      categoryBreakdown: (b?.categories || []).map((c: any) => ({
+        id: c.id,
+        name: c.name,
+        allocated_in_period: c.allocated_amount || 0,
+        spent_in_period: c.spent_in_period || c.spent_amount || 0,
+        cumulative_remaining: c.remaining_balance || 0,
+      })),
+      bankBreakdown: (b?.bankAccounts || []).map((bk: any) => ({
+        id: bk.id,
+        bank_name: bk.bank_name,
+        nickname: bk.nickname || '',
+        current_balance: bk.current_balance || 0,
+        inflow_in_period: 0,
+        outflow_in_period: 0,
+      })),
+      monthlyTrend: [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
   onRefreshBootstrap,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('');
   const [report, setReport] = useState<MonthlyReportResponse | null>(() => {
-    return reportCache.get('') || null;
+    return reportCache.get('') || getFallbackReport('');
   });
-  const [loading, setLoading] = useState<boolean>(() => !reportCache.has(''));
+  const [loading, setLoading] = useState<boolean>(() => !reportCache.has('') && !getFallbackReport(''));
   const [restoring, setRestoring] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const loadReport = useCallback(async (monthParam: string) => {
-    const cached = reportCache.get(monthParam);
+    const cached = reportCache.get(monthParam) || getFallbackReport(monthParam);
     if (cached) {
       setReport(cached);
       setLoading(false);
@@ -52,8 +94,18 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
       const qs = monthParam ? `?month=${encodeURIComponent(monthParam)}` : '';
       const res = await apiFetch<MonthlyReportResponse>(`/api/reports/monthly${qs}`);
       reportCache.set(monthParam, res);
+      try {
+        localStorage.setItem(`mm_report_cache_${monthParam || 'default'}`, JSON.stringify(res));
+      } catch {
+        // ignore
+      }
       if (!monthParam) {
         reportCache.set(res.selectedMonth, res);
+        try {
+          localStorage.setItem(`mm_report_cache_${res.selectedMonth}`, JSON.stringify(res));
+        } catch {
+          // ignore
+        }
       }
       setReport(res);
       if (!monthParam) {
