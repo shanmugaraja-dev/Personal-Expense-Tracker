@@ -30,6 +30,7 @@ import { QuickAddModal } from './components/QuickAddModal';
 import { BankAccountsView } from './components/BankAccountsView';
 import { CategoriesView } from './components/CategoriesView';
 import { UserSettingsModal } from './components/UserSettingsModal';
+import { WidgetQuickAiView } from './components/WidgetQuickAiView';
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavPage;
@@ -69,6 +70,30 @@ export default function App() {
 
   // User Settings Modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Standalone Widget Mode for fast mobile quick notes
+  const [widgetMode, setWidgetMode] = useState<boolean>(() => {
+    const path = window.location.pathname;
+    const params = new URLSearchParams(window.location.search);
+    return path === '/widget' || params.get('widget') === 'true' || params.get('action') === 'ai';
+  });
+
+  const [sharedText] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('text') || params.get('title') || '';
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    if (action === 'expense') {
+      setQuickAddTab('expense');
+      setQuickAddOpen(true);
+    } else if (action === 'income') {
+      setQuickAddTab('income');
+      setQuickAddOpen(true);
+    }
+  }, []);
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -258,6 +283,20 @@ export default function App() {
         username={currentUser?.username}
         onSignOut={handleSignOut}
         onComplete={loadBootstrap}
+      />
+    );
+  }
+
+  if (widgetMode) {
+    return (
+      <WidgetQuickAiView
+        initialText={sharedText}
+        autoParse={Boolean(sharedText)}
+        onOpenFullApp={() => {
+          setWidgetMode(false);
+          window.history.replaceState({}, '', '/');
+          void loadBootstrap();
+        }}
       />
     );
   }
@@ -563,6 +602,10 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         currentUser={currentUser}
         onSignOut={handleSignOut}
+        onLaunchWidget={() => {
+          setSettingsOpen(false);
+          setWidgetMode(true);
+        }}
       />
     </div>
   );

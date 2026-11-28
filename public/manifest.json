@@ -28,5 +28,51 @@
       "type": "image/png",
       "purpose": "maskable"
     }
-  ]
+  ],
+  "shortcuts": [
+    {
+      "name": "AI Quick Note",
+      "short_name": "AI Note",
+      "description": "Quickly record expense or income using Gemini AI",
+      "url": "/widget?action=ai",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Record Expense",
+      "short_name": "Expense",
+      "description": "Log an expense transaction",
+      "url": "/widget?action=expense",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Credit Income",
+      "short_name": "Income",
+      "description": "Credit income to an account",
+      "url": "/widget?action=income",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
+  "share_target": {
+    "action": "/widget",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text"
+    }
+  }
 }

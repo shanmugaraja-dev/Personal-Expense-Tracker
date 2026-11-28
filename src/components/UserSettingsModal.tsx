@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Download,
+  Sparkles,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { useTheme } from '../lib/theme';
@@ -28,6 +29,7 @@ interface UserSettingsModalProps {
   onClose: () => void;
   currentUser: AuthUser | null;
   onSignOut: () => Promise<void>;
+  onLaunchWidget?: () => void;
 }
 
 export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
@@ -35,6 +37,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   onClose,
   currentUser,
   onSignOut,
+  onLaunchWidget,
 }) => {
   const { resolvedTheme, toggleTheme } = useTheme();
 
@@ -319,6 +322,33 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               <span className="text-[11px] text-slate-400">
                 Share → Add to Home
               </span>
+            )}
+          </div>
+
+          {/* AI Note Widget Quick Launcher Row */}
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-indigo-500 text-white shadow-xs">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-indigo-950 dark:text-indigo-200">
+                  AI Note Widget
+                </div>
+                <div className="text-[10px] text-indigo-600 dark:text-indigo-400">
+                  Long-press app icon to pin widget
+                </div>
+              </div>
+            </div>
+
+            {onLaunchWidget && (
+              <button
+                type="button"
+                onClick={onLaunchWidget}
+                className="px-3 py-1 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs active:scale-95 transition-all"
+              >
+                Launch
+              </button>
             )}
           </div>
         </div>
