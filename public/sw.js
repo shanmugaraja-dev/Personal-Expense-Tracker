@@ -1,5 +1,5 @@
 // Money Manager PWA Service Worker
-const CACHE_NAME = 'moneymanager-v1';
+const CACHE_NAME = 'moneymanager-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -43,24 +43,30 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // Dynamically cache Vite assets so the app works 100% offline
+        // Dynamically cache Vite assets & pages so the app works 100% offline
         if (
           response.status === 200 &&
-          (url.pathname.startsWith('/assets/') ||
+          (event.request.mode === 'navigate' ||
+            url.pathname === '/' ||
+            url.pathname.startsWith('/assets/') ||
             url.pathname.endsWith('.js') ||
             url.pathname.endsWith('.css') ||
             url.pathname.endsWith('.png') ||
-            url.pathname.endsWith('.svg'))
+            url.pathname.endsWith('.svg') ||
+            url.pathname.endsWith('.ico'))
         ) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
         return response;
       })
-      .catch(() => {
-        return caches.match(event.request).then((cached) => {
-          return cached || caches.match('/') || caches.match('/index.html');
-        });
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return (await caches.match('/index.html')) || (await caches.match('/'));
+        }
+        return (await caches.match('/index.html')) || (await caches.match('/'));
       })
   );
 });

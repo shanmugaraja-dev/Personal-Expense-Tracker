@@ -56,7 +56,14 @@ export default function App() {
   }>({ checked: false, hasUsers: false, hasLegacyData: false });
 
   const [token, setToken] = useState<string | null>(() => getAuthToken());
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
+    try {
+      const raw = localStorage.getItem('mm_bootstrap_cache');
+      return raw ? JSON.parse(raw)?.user || null : null;
+    } catch {
+      return null;
+    }
+  });
   const [validatingSession, setValidatingSession] = useState<boolean>(() => Boolean(getAuthToken()));
 
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(() => {
@@ -166,11 +173,28 @@ export default function App() {
         setSelectedDashboardMonth(data.periodSummary.selectedMonth);
       }
     } catch (err) {
-      if (!bootstrap) {
-        setLoadError(
-          err instanceof Error ? err.message : 'Unable to connect to database.'
-        );
+      // If network fetch fails (e.g. offline), try to load from offline IndexedDB storage
+      const cached = await getOfflineBootstrap();
+      if (cached) {
+        setBootstrap((prev) => prev || cached);
+        if (cached.user) setCurrentUser((prev) => prev || cached.user);
+        if (cached.periodSummary && !selectedDashboardMonth) {
+          setSelectedDashboardMonth(cached.periodSummary.selectedMonth);
+        }
+        setLoadError(null);
+        return;
       }
+
+      // If we don't have IndexedDB cache, check if we already have bootstrap in memory or localStorage
+      if (bootstrap) {
+        setLoadError(null);
+        return;
+      }
+
+      // Only show fatal connection error if we truly have NO cached data to display
+      setLoadError(
+        err instanceof Error ? err.message : 'Unable to connect to database.'
+      );
       throw err;
     } finally {
       setLoading(false);
@@ -201,10 +225,12 @@ export default function App() {
         if (savedToken) {
           try {
             await loadBootstrap();
-          } catch {
-            if (isMounted) {
-              clearSession();
-            }
+          } catch (err) {
+            // NEVER call clearSession() on network errors!
+            // If the token is truly revoked or invalid (401), apiFetch's onUnauthorizedCallback
+            // already triggers clearSession().
+            // On offline mode / connection drop, keep user logged in with cached data.
+            console.warn('Initial bootstrap fetch failed (offline or network error):', err);
           }
         }
       } finally {
@@ -217,7 +243,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [refreshAuthStatus, loadBootstrap, clearSession]);
+  }, [refreshAuthStatus, loadBootstrap]);
 
   const handleAuthenticated = (nextToken: string, user: AuthUser) => {
     setAuthToken(nextToken);
