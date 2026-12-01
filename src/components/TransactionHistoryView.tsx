@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   ArrowUpRight,
@@ -70,6 +70,8 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     return getCachedTransactions(userId)?.months || [];
   });
   const [loading, setLoading] = useState<boolean>(() => !getCachedTransactions(userId));
+  const hasDataRef = useRef<boolean>(allTransactions.length > 0);
+  hasDataRef.current = allTransactions.length > 0;
 
   const [selectedTx, setSelectedTx] = useState<UnifiedTransaction | null>(null);
   const [editingTx, setEditingTx] = useState<UnifiedTransaction | null>(null);
@@ -118,14 +120,14 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         setAllTransactions(res.transactions);
         setMonths(res.months);
       } catch (err) {
-        if (!memCached && allTransactions.length === 0) {
+        if (!memCached && !hasDataRef.current) {
           setError(err instanceof Error ? err.message : 'Failed to load transaction history.');
         }
       } finally {
         setLoading(false);
       }
     },
-    [userId, allTransactions.length]
+    [userId]
   );
 
   useEffect(() => {

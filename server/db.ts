@@ -217,6 +217,17 @@ async function hasColumn(db: AppDb, table: string, column: string): Promise<bool
 }
 
 export async function initializeSchema(db: AppDb): Promise<void> {
+  try {
+    const check = await db.get<{ cnt: number }>(
+      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_push_user', 'idx_income_categories_user')`
+    );
+    if (check && Number(check.cnt) === 4) {
+      return;
+    }
+  } catch {
+    // Proceed with full schema initialization
+  }
+
   await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

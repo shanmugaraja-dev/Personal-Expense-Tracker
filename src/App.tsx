@@ -25,6 +25,14 @@ import { useTheme } from './lib/theme';
 import { AppLogo } from './components/AppLogo';
 import { AuthScreen } from './components/AuthScreen';
 import { DashboardView } from './components/DashboardView';
+import { VaultView } from './components/VaultView';
+import { TransactionHistoryView } from './components/TransactionHistoryView';
+import { MonthlyReportsView } from './components/MonthlyReportsView';
+import { QuickAddModal } from './components/QuickAddModal';
+import { UserSettingsModal } from './components/UserSettingsModal';
+import { InitialBankSetup } from './components/InitialBankSetup';
+import { BankAccountsView } from './components/BankAccountsView';
+import { CategoriesView } from './components/CategoriesView';
 import {
   saveOfflineBootstrap,
   getOfflineBootstrap,
@@ -42,30 +50,6 @@ import {
 } from './lib/cache';
 import { useNetworkSync } from './lib/syncWorker';
 
-const InitialBankSetup = lazy(() =>
-  import('./components/InitialBankSetup').then((m) => ({ default: m.InitialBankSetup }))
-);
-const VaultView = lazy(() =>
-  import('./components/VaultView').then((m) => ({ default: m.VaultView }))
-);
-const TransactionHistoryView = lazy(() =>
-  import('./components/TransactionHistoryView').then((m) => ({ default: m.TransactionHistoryView }))
-);
-const MonthlyReportsView = lazy(() =>
-  import('./components/MonthlyReportsView').then((m) => ({ default: m.MonthlyReportsView }))
-);
-const QuickAddModal = lazy(() =>
-  import('./components/QuickAddModal').then((m) => ({ default: m.QuickAddModal }))
-);
-const BankAccountsView = lazy(() =>
-  import('./components/BankAccountsView').then((m) => ({ default: m.BankAccountsView }))
-);
-const CategoriesView = lazy(() =>
-  import('./components/CategoriesView').then((m) => ({ default: m.CategoriesView }))
-);
-const UserSettingsModal = lazy(() =>
-  import('./components/UserSettingsModal').then((m) => ({ default: m.UserSettingsModal }))
-);
 const WidgetQuickAiView = lazy(() =>
   import('./components/WidgetQuickAiView').then((m) => ({ default: m.WidgetQuickAiView }))
 );
@@ -328,7 +312,7 @@ export default function App() {
       setInFlightTransactionsFetch(userId, p);
     };
 
-    const timer = window.setTimeout(prefetch, 350);
+    const timer = window.setTimeout(prefetch, 50);
     return () => window.clearTimeout(timer);
   }, [token, bootstrap?.user?.id, bootstrap?.needsSetup, widgetMode, isOnline]);
 
@@ -441,19 +425,11 @@ export default function App() {
 
   if (bootstrap.needsSetup) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
-            <div className="text-sm">Loading setup...</div>
-          </div>
-        }
-      >
-        <InitialBankSetup
-          username={currentUser?.username}
-          onSignOut={handleSignOut}
-          onComplete={loadBootstrap}
-        />
-      </Suspense>
+      <InitialBankSetup
+        username={currentUser?.username}
+        onSignOut={handleSignOut}
+        onComplete={loadBootstrap}
+      />
     );
   }
 
@@ -652,79 +628,69 @@ export default function App() {
 
         {/* Viewport Content */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto">
-          <Suspense
-            fallback={
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                Loading view...
-              </div>
-            }
-          >
-            {activePage === 'dashboard' && (
-              <DashboardView
-                data={bootstrap}
-                onNavigate={handleNavigate}
-                onOpenAiQuickExpense={() => openQuickAdd('ai')}
-                onMonthChange={(m) => { void loadBootstrap(m); }}
-                onRefresh={loadBootstrap}
-              />
-            )}
-            {activePage === 'vault' && (
-              <VaultView
-                userId={bootstrap.user.id}
-                bankAccounts={bootstrap.bankAccounts}
-                categories={bootstrap.categories}
-                incomeCategories={bootstrap.incomeCategories}
-                totalBankBalance={bootstrap.totals.totalBankBalance}
-                onRefresh={loadBootstrap}
-                onOpenTransfer={() => openQuickAdd('transfer')}
-              />
-            )}
-            {activePage === 'history' && (
-              <TransactionHistoryView
-                userId={bootstrap.user.id}
-                bankAccounts={bootstrap.bankAccounts}
-                categories={bootstrap.categories}
-                onRefreshBootstrap={loadBootstrap}
-              />
-            )}
-            {activePage === 'reports' && (
-              <MonthlyReportsView
-                userId={bootstrap.user.id}
-                onRefreshBootstrap={loadBootstrap}
-              />
-            )}
-            {/* Backward compatibility */}
-            {activePage === 'banks' && (
-              <BankAccountsView
-                bankAccounts={bootstrap.bankAccounts}
-                totalBankBalance={bootstrap.totals.totalBankBalance}
-                onRefresh={loadBootstrap}
-              />
-            )}
-            {activePage === 'categories' && (
-              <CategoriesView
-                categories={bootstrap.categories}
-                onRefresh={loadBootstrap}
-              />
-            )}
-          </Suspense>
+          {activePage === 'dashboard' && (
+            <DashboardView
+              data={bootstrap}
+              onNavigate={handleNavigate}
+              onOpenAiQuickExpense={() => openQuickAdd('ai')}
+              onMonthChange={(m) => { void loadBootstrap(m); }}
+              onRefresh={loadBootstrap}
+            />
+          )}
+          {activePage === 'vault' && (
+            <VaultView
+              userId={bootstrap.user.id}
+              bankAccounts={bootstrap.bankAccounts}
+              categories={bootstrap.categories}
+              incomeCategories={bootstrap.incomeCategories}
+              totalBankBalance={bootstrap.totals.totalBankBalance}
+              onRefresh={loadBootstrap}
+              onOpenTransfer={() => openQuickAdd('transfer')}
+            />
+          )}
+          {activePage === 'history' && (
+            <TransactionHistoryView
+              userId={bootstrap.user.id}
+              bankAccounts={bootstrap.bankAccounts}
+              categories={bootstrap.categories}
+              onRefreshBootstrap={loadBootstrap}
+            />
+          )}
+          {activePage === 'reports' && (
+            <MonthlyReportsView
+              userId={bootstrap.user.id}
+              onRefreshBootstrap={loadBootstrap}
+            />
+          )}
+          {/* Backward compatibility */}
+          {activePage === 'banks' && (
+            <BankAccountsView
+              bankAccounts={bootstrap.bankAccounts}
+              totalBankBalance={bootstrap.totals.totalBankBalance}
+              onRefresh={loadBootstrap}
+            />
+          )}
+          {activePage === 'categories' && (
+            <CategoriesView
+              categories={bootstrap.categories}
+              onRefresh={loadBootstrap}
+            />
+          )}
         </main>
       </div>
 
       {/* Quick Add Bottom Sheet / Modal */}
       {bootstrap && quickAddOpen && (
-        <Suspense fallback={null}>
-          <QuickAddModal
-            isOpen={quickAddOpen}
-            onClose={() => setQuickAddOpen(false)}
-            bankAccounts={bootstrap.bankAccounts}
-            categories={bootstrap.categories}
-            incomeCategories={bootstrap.incomeCategories}
-            preselectedCategoryId={preselectedCategoryId}
-            initialTab={quickAddTab}
-            onSuccess={loadBootstrap}
-          />
-        </Suspense>
+        <QuickAddModal
+          isOpen={quickAddOpen}
+          onClose={() => setQuickAddOpen(false)}
+          bankAccounts={bootstrap.bankAccounts}
+          categories={bootstrap.categories}
+          incomeCategories={bootstrap.incomeCategories}
+          preselectedCategoryId={preselectedCategoryId}
+          initialTab={quickAddTab}
+          onSuccess={loadBootstrap}
+        />
       )}
 
       {/* Mobile-First Bottom Navigation Bar with Prominent Floating (+) Quick Add Button */}
@@ -818,18 +784,16 @@ export default function App() {
 
       {/* User Profile & Settings Modal */}
       {settingsOpen && (
-        <Suspense fallback={null}>
-          <UserSettingsModal
-            isOpen={settingsOpen}
-            onClose={() => setSettingsOpen(false)}
-            currentUser={currentUser}
-            onSignOut={handleSignOut}
-            onLaunchWidget={() => {
-              setSettingsOpen(false);
-              setWidgetMode(true);
-            }}
-          />
-        </Suspense>
+        <UserSettingsModal
+          isOpen={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          currentUser={currentUser}
+          onSignOut={handleSignOut}
+          onLaunchWidget={() => {
+            setSettingsOpen(false);
+            setWidgetMode(true);
+          }}
+        />
       )}
     </div>
   );

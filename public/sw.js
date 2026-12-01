@@ -1,5 +1,5 @@
 // Money Manager PWA Service Worker
-const CACHE_NAME = 'moneymanager-v2';
+const CACHE_NAME = 'moneymanager-v3';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -30,30 +30,63 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Cache-first for static icons/assets, network-first with dynamic asset caching for offline shell
+function fetchWithTimeout(request, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('SW network timeout')), timeoutMs);
+    fetch(request).then(
+      (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+// Cache-first for immutable hashed Vite /assets/* & static icons; Network-first (with timeout fallback) for HTML
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
-  // Bypass API calls from cache
-  if (url.pathname.startsWith('/api/')) {
+  // Only handle same-origin non-API requests
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+    return;
+  }
+
+  const isImmutableAsset =
+    url.pathname.startsWith('/assets/') ||
+    url.pathname.endsWith('.png') ||
+    url.pathname.endsWith('.svg') ||
+    url.pathname.endsWith('.ico');
+
+  if (isImmutableAsset) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((response) => {
+          if (response.status === 200) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        });
+      })
+    );
     return;
   }
 
   event.respondWith(
-    fetch(event.request)
+    fetchWithTimeout(event.request, 4000)
       .then((response) => {
-        // Dynamically cache Vite assets & pages so the app works 100% offline
         if (
           response.status === 200 &&
           (event.request.mode === 'navigate' ||
             url.pathname === '/' ||
-            url.pathname.startsWith('/assets/') ||
             url.pathname.endsWith('.js') ||
-            url.pathname.endsWith('.css') ||
-            url.pathname.endsWith('.png') ||
-            url.pathname.endsWith('.svg') ||
-            url.pathname.endsWith('.ico'))
+            url.pathname.endsWith('.css'))
         ) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
