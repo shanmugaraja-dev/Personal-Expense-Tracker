@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   Upload,
@@ -18,14 +18,17 @@ import {
   formatMonthLabel,
   getAuthToken,
 } from '../lib/format';
+import {
+  getCachedReport,
+  invalidateDataCaches,
+  setCachedReport,
+} from '../lib/cache';
 import { ReportCharts } from './ReportCharts';
 
 interface MonthlyReportsViewProps {
+  userId: number;
   onRefreshBootstrap: () => Promise<void>;
 }
-
-// In-memory SWR cache for monthly reports to ensure 0ms instantaneous loading on tab switch
-const reportCache = new Map<string, MonthlyReportResponse>();
 
 function getFallbackReport(monthParam: string): MonthlyReportResponse | null {
   try {
@@ -70,57 +73,70 @@ function getFallbackReport(monthParam: string): MonthlyReportResponse | null {
 }
 
 export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
+  userId,
   onRefreshBootstrap,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('');
   const [report, setReport] = useState<MonthlyReportResponse | null>(() => {
-    return reportCache.get('') || getFallbackReport('');
+    return getCachedReport(userId, '') || getFallbackReport('');
   });
-  const [loading, setLoading] = useState<boolean>(() => !reportCache.has('') && !getFallbackReport(''));
+  const [loading, setLoading] = useState<boolean>(
+    () => !getCachedReport(userId, '') && !getFallbackReport('')
+  );
   const [restoring, setRestoring] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const skipNextFetchRef = useRef<string | null>(null);
 
-  const loadReport = useCallback(async (monthParam: string) => {
-    const cached = reportCache.get(monthParam) || getFallbackReport(monthParam);
-    if (cached) {
-      setReport(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const qs = monthParam ? `?month=${encodeURIComponent(monthParam)}` : '';
-      const res = await apiFetch<MonthlyReportResponse>(`/api/reports/monthly${qs}`);
-      reportCache.set(monthParam, res);
-      try {
-        localStorage.setItem(`mm_report_cache_${monthParam || 'default'}`, JSON.stringify(res));
-      } catch {
-        // ignore
+  const loadReport = useCallback(
+    async (monthParam: string) => {
+      const cached = getCachedReport(userId, monthParam) || getFallbackReport(monthParam);
+      if (cached) {
+        setReport(cached);
+        setLoading(false);
+      } else {
+        setLoading(true);
       }
-      if (!monthParam) {
-        reportCache.set(res.selectedMonth, res);
+      setError(null);
+      try {
+        const qs = monthParam ? `?month=${encodeURIComponent(monthParam)}` : '';
+        const res = await apiFetch<MonthlyReportResponse>(`/api/reports/monthly${qs}`);
+        setCachedReport(userId, monthParam, res);
         try {
-          localStorage.setItem(`mm_report_cache_${res.selectedMonth}`, JSON.stringify(res));
+          localStorage.setItem(`mm_report_cache_${monthParam || 'default'}`, JSON.stringify(res));
         } catch {
           // ignore
         }
+        if (!monthParam) {
+          setCachedReport(userId, res.selectedMonth, res);
+          try {
+            localStorage.setItem(`mm_report_cache_${res.selectedMonth}`, JSON.stringify(res));
+          } catch {
+            // ignore
+          }
+        }
+        setReport(res);
+        if (!monthParam && res.selectedMonth) {
+          // Prevent useEffect from firing a duplicate fetch when initializing selectedMonth
+          skipNextFetchRef.current = res.selectedMonth;
+          setSelectedMonth(res.selectedMonth);
+        }
+      } catch (err) {
+        if (!cached) {
+          setError(err instanceof Error ? err.message : 'Failed to load monthly report.');
+        }
+      } finally {
+        setLoading(false);
       }
-      setReport(res);
-      if (!monthParam) {
-        setSelectedMonth(res.selectedMonth);
-      }
-    } catch (err) {
-      if (!cached) {
-        setError(err instanceof Error ? err.message : 'Failed to load monthly report.');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [userId]
+  );
 
   useEffect(() => {
+    if (skipNextFetchRef.current && skipNextFetchRef.current === selectedMonth) {
+      skipNextFetchRef.current = null;
+      return;
+    }
     void loadReport(selectedMonth);
   }, [selectedMonth, loadReport]);
 
@@ -153,6 +169,7 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
           throw new Error(data.error || 'Failed to restore database.');
         }
       }
+      invalidateDataCaches();
       setSuccess('Database backup restored successfully.');
       await onRefreshBootstrap();
       await loadReport('');

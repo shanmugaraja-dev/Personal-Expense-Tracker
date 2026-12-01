@@ -4,7 +4,7 @@ import {
   AlertCircle,
   ShieldCheck,
 } from 'lucide-react';
-import type { AuthUser } from '../types';
+import type { AuthUser, BootstrapData } from '../types';
 import { apiFetch } from '../lib/format';
 import { useTheme } from '../lib/theme';
 import { AppLogo } from './AppLogo';
@@ -18,7 +18,7 @@ declare global {
 interface AuthScreenProps {
   hasUsers: boolean;
   hasLegacyData: boolean;
-  onAuthenticated: (token: string, user: AuthUser) => void;
+  onAuthenticated: (token: string, user: AuthUser, preloadedBootstrap?: BootstrapData) => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
@@ -31,6 +31,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const googleBtnRef = useRef<HTMLDivElement>(null);
+  const onAuthenticatedRef = useRef(onAuthenticated);
+  onAuthenticatedRef.current = onAuthenticated;
 
   const googleClientId =
     (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID ||
@@ -48,11 +50,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             setGoogleLoading(true);
             setError(null);
             try {
-              const res = await apiFetch<{ token: string; user: AuthUser }>('/api/auth/google', {
+              const res = await apiFetch<{
+                token: string;
+                user: AuthUser;
+                bootstrap?: BootstrapData;
+              }>('/api/auth/google', {
                 method: 'POST',
                 body: JSON.stringify({ credential: response.credential }),
               });
-              onAuthenticated(res.token, res.user);
+              onAuthenticatedRef.current(res.token, res.user, res.bootstrap);
             } catch (err: any) {
               setError(err?.message || 'Google sign-in failed. Please try again.');
             } finally {
@@ -101,7 +107,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [googleClientId, isDark, onAuthenticated]);
+  }, [googleClientId, isDark]);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-4 sm:p-6 transition-colors">

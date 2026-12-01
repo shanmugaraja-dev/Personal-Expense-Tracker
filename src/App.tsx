@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Building2,
@@ -9,8 +9,11 @@ import {
   User,
   Sun,
   Moon,
+  WifiOff,
+  RefreshCw,
+  CloudUpload,
 } from 'lucide-react';
-import type { AuthUser, BootstrapData, NavPage } from './types';
+import type { AuthUser, BootstrapData, NavPage, UnifiedTransaction } from './types';
 import {
   apiFetch,
   formatINR,
@@ -21,19 +24,51 @@ import {
 import { useTheme } from './lib/theme';
 import { AppLogo } from './components/AppLogo';
 import { AuthScreen } from './components/AuthScreen';
-import { InitialBankSetup } from './components/InitialBankSetup';
 import { DashboardView } from './components/DashboardView';
-import { VaultView } from './components/VaultView';
-import { TransactionHistoryView } from './components/TransactionHistoryView';
-import { MonthlyReportsView } from './components/MonthlyReportsView';
-import { QuickAddModal } from './components/QuickAddModal';
-import { BankAccountsView } from './components/BankAccountsView';
-import { CategoriesView } from './components/CategoriesView';
-import { UserSettingsModal } from './components/UserSettingsModal';
-import { WidgetQuickAiView } from './components/WidgetQuickAiView';
-import { WifiOff, RefreshCw, CloudUpload } from 'lucide-react';
-import { saveOfflineBootstrap, getOfflineBootstrap } from './lib/offlineDb';
+import {
+  saveOfflineBootstrap,
+  getOfflineBootstrap,
+  saveOfflineTransactions,
+} from './lib/offlineDb';
+import {
+  clearAllAppCaches,
+  getCachedBootstrapMonth,
+  getCachedTransactions,
+  getInFlightTransactionsFetch,
+  invalidateDataCaches,
+  setCachedBootstrapMonth,
+  setCachedTransactions,
+  setInFlightTransactionsFetch,
+} from './lib/cache';
 import { useNetworkSync } from './lib/syncWorker';
+
+const InitialBankSetup = lazy(() =>
+  import('./components/InitialBankSetup').then((m) => ({ default: m.InitialBankSetup }))
+);
+const VaultView = lazy(() =>
+  import('./components/VaultView').then((m) => ({ default: m.VaultView }))
+);
+const TransactionHistoryView = lazy(() =>
+  import('./components/TransactionHistoryView').then((m) => ({ default: m.TransactionHistoryView }))
+);
+const MonthlyReportsView = lazy(() =>
+  import('./components/MonthlyReportsView').then((m) => ({ default: m.MonthlyReportsView }))
+);
+const QuickAddModal = lazy(() =>
+  import('./components/QuickAddModal').then((m) => ({ default: m.QuickAddModal }))
+);
+const BankAccountsView = lazy(() =>
+  import('./components/BankAccountsView').then((m) => ({ default: m.BankAccountsView }))
+);
+const CategoriesView = lazy(() =>
+  import('./components/CategoriesView').then((m) => ({ default: m.CategoriesView }))
+);
+const UserSettingsModal = lazy(() =>
+  import('./components/UserSettingsModal').then((m) => ({ default: m.UserSettingsModal }))
+);
+const WidgetQuickAiView = lazy(() =>
+  import('./components/WidgetQuickAiView').then((m) => ({ default: m.WidgetQuickAiView }))
+);
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavPage;
@@ -53,19 +88,9 @@ export default function App() {
     checked: boolean;
     hasUsers: boolean;
     hasLegacyData: boolean;
-  }>({ checked: false, hasUsers: false, hasLegacyData: false });
+  }>({ checked: true, hasUsers: false, hasLegacyData: false });
 
   const [token, setToken] = useState<string | null>(() => getAuthToken());
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
-    try {
-      const raw = localStorage.getItem('mm_bootstrap_cache');
-      return raw ? JSON.parse(raw)?.user || null : null;
-    } catch {
-      return null;
-    }
-  });
-  const [validatingSession, setValidatingSession] = useState<boolean>(() => Boolean(getAuthToken()));
-
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(() => {
     try {
       const raw = localStorage.getItem('mm_bootstrap_cache');
@@ -74,6 +99,12 @@ export default function App() {
       return null;
     }
   });
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => bootstrap?.user || null);
+  // Only block UI if user has a token AND no cached bootstrap yet
+  const [validatingSession, setValidatingSession] = useState<boolean>(
+    () => Boolean(getAuthToken()) && !bootstrap
+  );
+
   const [loading, setLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activePage, setActivePage] = useState<NavPage>('dashboard');
@@ -127,58 +158,91 @@ export default function App() {
     }
   }, []);
 
+  const [selectedDashboardMonth, setSelectedDashboardMonth] = useState<string>(
+    () => bootstrap?.periodSummary?.selectedMonth || ''
+  );
+
+  const bootstrapRef = useRef<BootstrapData | null>(bootstrap);
+  bootstrapRef.current = bootstrap;
+  const selectedDashboardMonthRef = useRef<string>(selectedDashboardMonth);
+  selectedDashboardMonthRef.current = selectedDashboardMonth;
+
+  const applyBootstrapData = useCallback((data: BootstrapData) => {
+    setBootstrap(data);
+    bootstrapRef.current = data;
+    if (data.user) {
+      setCurrentUser(data.user);
+      if (data.periodSummary?.selectedMonth) {
+        setCachedBootstrapMonth(data.user.id, data.periodSummary.selectedMonth, data);
+      }
+    }
+    if (data.periodSummary) {
+      setSelectedDashboardMonth(data.periodSummary.selectedMonth);
+      selectedDashboardMonthRef.current = data.periodSummary.selectedMonth;
+    }
+    try {
+      localStorage.setItem('mm_bootstrap_cache', JSON.stringify(data));
+    } catch {
+      // ignore
+    }
+    void saveOfflineBootstrap(data);
+  }, []);
+
   const clearSession = useCallback(() => {
     setAuthToken(null);
     setToken(null);
     setCurrentUser(null);
     setBootstrap(null);
-    try {
-      localStorage.removeItem('mm_bootstrap_cache');
-    } catch {
-      // ignore
-    }
+    bootstrapRef.current = null;
+    setSelectedDashboardMonth('');
+    selectedDashboardMonthRef.current = '';
+    clearAllAppCaches();
     setLoadError(null);
     setQuickAddOpen(false);
     setValidatingSession(false);
-    void refreshAuthStatus();
-  }, [refreshAuthStatus]);
+  }, []);
 
   useEffect(() => {
     setUnauthorizedHandler(clearSession);
     return () => setUnauthorizedHandler(null);
   }, [clearSession]);
 
-  const [selectedDashboardMonth, setSelectedDashboardMonth] = useState<string>('');
-
   const loadBootstrap = useCallback(async (monthParam?: string, silent = false): Promise<void> => {
-    if (!silent && !bootstrap) {
+    const currentBootstrap = bootstrapRef.current;
+    const m = monthParam !== undefined ? monthParam : selectedDashboardMonthRef.current;
+    const userId = currentBootstrap?.user?.id;
+
+    // If switching months and we already have a cached copy for that month, apply immediately
+    if (monthParam !== undefined && userId) {
+      const monthCached = getCachedBootstrapMonth(userId, monthParam);
+      if (monthCached) {
+        setBootstrap(monthCached);
+        bootstrapRef.current = monthCached;
+        if (monthCached.periodSummary) {
+          setSelectedDashboardMonth(monthCached.periodSummary.selectedMonth);
+          selectedDashboardMonthRef.current = monthCached.periodSummary.selectedMonth;
+        }
+      }
+    } else if (monthParam === undefined && currentBootstrap) {
+      // Mutation refresh: invalidate derived caches so Activity/Analytics stay fresh
+      invalidateDataCaches();
+    }
+
+    if (!silent && !bootstrapRef.current) {
       setLoading(true);
     }
     try {
       setLoadError(null);
-      const m = monthParam !== undefined ? monthParam : selectedDashboardMonth;
       const qs = m ? `?month=${encodeURIComponent(m)}` : '';
       const data = await apiFetch<BootstrapData>(`/api/bootstrap${qs}`);
-      setBootstrap(data);
-      try {
-        localStorage.setItem('mm_bootstrap_cache', JSON.stringify(data));
-      } catch {
-        // ignore
-      }
-      void saveOfflineBootstrap(data);
-      if (data.user) {
-        setCurrentUser(data.user);
-      }
-      if (data.periodSummary) {
-        setSelectedDashboardMonth(data.periodSummary.selectedMonth);
-      }
+      applyBootstrapData(data);
     } catch (err) {
       // If network fetch fails (e.g. offline), try to load from offline IndexedDB storage
       const cached = await getOfflineBootstrap();
       if (cached) {
         setBootstrap((prev) => prev || cached);
         if (cached.user) setCurrentUser((prev) => prev || cached.user);
-        if (cached.periodSummary && !selectedDashboardMonth) {
+        if (cached.periodSummary && !selectedDashboardMonthRef.current) {
           setSelectedDashboardMonth(cached.periodSummary.selectedMonth);
         }
         setLoadError(null);
@@ -186,7 +250,7 @@ export default function App() {
       }
 
       // If we don't have IndexedDB cache, check if we already have bootstrap in memory or localStorage
-      if (bootstrap) {
+      if (bootstrapRef.current) {
         setLoadError(null);
         return;
       }
@@ -199,37 +263,33 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [selectedDashboardMonth, bootstrap]);
+  }, [applyBootstrapData]);
 
   // Background Network Sync & Offline Status
   const { isOnline, isSyncing, pendingCount, syncNow } = useNetworkSync(loadBootstrap);
 
   useEffect(() => {
-    if (!bootstrap) {
-      void getOfflineBootstrap().then((cached) => {
-        if (cached) {
-          setBootstrap(cached);
-          if (cached.user) setCurrentUser(cached.user);
-          if (cached.periodSummary) setSelectedDashboardMonth(cached.periodSummary.selectedMonth);
-        }
-      });
-    }
-  }, [bootstrap]);
-
-  useEffect(() => {
     let isMounted = true;
     const init = async () => {
       try {
-        await refreshAuthStatus();
         const savedToken = getAuthToken();
         if (savedToken) {
+          if (!bootstrapRef.current) {
+            const cached = await getOfflineBootstrap();
+            if (cached && isMounted) {
+              setBootstrap(cached);
+              bootstrapRef.current = cached;
+              if (cached.user) setCurrentUser(cached.user);
+              if (cached.periodSummary) {
+                setSelectedDashboardMonth(cached.periodSummary.selectedMonth);
+                selectedDashboardMonthRef.current = cached.periodSummary.selectedMonth;
+              }
+              setValidatingSession(false);
+            }
+          }
           try {
-            await loadBootstrap();
+            await loadBootstrap(undefined, Boolean(bootstrapRef.current));
           } catch (err) {
-            // NEVER call clearSession() on network errors!
-            // If the token is truly revoked or invalid (401), apiFetch's onUnauthorizedCallback
-            // already triggers clearSession().
-            // On offline mode / connection drop, keep user logged in with cached data.
             console.warn('Initial bootstrap fetch failed (offline or network error):', err);
           }
         }
@@ -243,15 +303,51 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [refreshAuthStatus, loadBootstrap]);
+  }, [loadBootstrap]);
 
-  const handleAuthenticated = (nextToken: string, user: AuthUser) => {
-    setAuthToken(nextToken);
-    setToken(nextToken);
-    setCurrentUser(user);
-    setActivePage('dashboard');
-    void loadBootstrap();
-  };
+  // Idle prefetch of full transaction history so switching to Activity tab is 0ms on first click
+  useEffect(() => {
+    const userId = bootstrap?.user?.id;
+    if (!token || !userId || bootstrap?.needsSetup || widgetMode || !isOnline) return;
+    if (getCachedTransactions(userId) || getInFlightTransactionsFetch(userId)) return;
+
+    const prefetch = () => {
+      if (getCachedTransactions(userId) || getInFlightTransactionsFetch(userId)) return;
+      const p = apiFetch<{ transactions: UnifiedTransaction[]; months: string[] }>(
+        '/api/transactions?type=all&month=all'
+      )
+        .then((res) => {
+          setCachedTransactions(userId, res.transactions, res.months);
+          void saveOfflineTransactions(res.transactions);
+          return res;
+        })
+        .catch(() => ({ transactions: [], months: [] }))
+        .finally(() => {
+          setInFlightTransactionsFetch(userId, null);
+        });
+      setInFlightTransactionsFetch(userId, p);
+    };
+
+    const timer = window.setTimeout(prefetch, 350);
+    return () => window.clearTimeout(timer);
+  }, [token, bootstrap?.user?.id, bootstrap?.needsSetup, widgetMode, isOnline]);
+
+  const handleAuthenticated = useCallback(
+    (nextToken: string, user: AuthUser, preloadedBootstrap?: BootstrapData) => {
+      clearAllAppCaches();
+      setAuthToken(nextToken);
+      setToken(nextToken);
+      setCurrentUser(user);
+      setActivePage('dashboard');
+      setValidatingSession(false);
+      if (preloadedBootstrap) {
+        applyBootstrapData(preloadedBootstrap);
+      } else {
+        void loadBootstrap(undefined, false);
+      }
+    },
+    [applyBootstrapData, loadBootstrap]
+  );
 
   const handleSignOut = async () => {
     try {
@@ -345,25 +441,41 @@ export default function App() {
 
   if (bootstrap.needsSetup) {
     return (
-      <InitialBankSetup
-        username={currentUser?.username}
-        onSignOut={handleSignOut}
-        onComplete={loadBootstrap}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
+            <div className="text-sm">Loading setup...</div>
+          </div>
+        }
+      >
+        <InitialBankSetup
+          username={currentUser?.username}
+          onSignOut={handleSignOut}
+          onComplete={loadBootstrap}
+        />
+      </Suspense>
     );
   }
 
   if (widgetMode) {
     return (
-      <WidgetQuickAiView
-        initialText={sharedText}
-        autoParse={Boolean(sharedText)}
-        onOpenFullApp={() => {
-          setWidgetMode(false);
-          window.history.replaceState({}, '', '/');
-          void loadBootstrap();
-        }}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
+            <div className="text-sm">Loading AI Widget...</div>
+          </div>
+        }
+      >
+        <WidgetQuickAiView
+          initialText={sharedText}
+          autoParse={Boolean(sharedText)}
+          onOpenFullApp={() => {
+            setWidgetMode(false);
+            window.history.replaceState({}, '', '/');
+            void loadBootstrap();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -540,64 +652,79 @@ export default function App() {
 
         {/* Viewport Content */}
         <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto">
-          {activePage === 'dashboard' && (
-            <DashboardView
-              data={bootstrap}
-              onNavigate={handleNavigate}
-              onOpenAiQuickExpense={() => openQuickAdd('ai')}
-              onMonthChange={(m) => { void loadBootstrap(m); }}
-              onRefresh={loadBootstrap}
-            />
-          )}
-          {activePage === 'vault' && (
-            <VaultView
-              bankAccounts={bootstrap.bankAccounts}
-              categories={bootstrap.categories}
-              incomeCategories={bootstrap.incomeCategories}
-              totalBankBalance={bootstrap.totals.totalBankBalance}
-              onRefresh={loadBootstrap}
-              onOpenTransfer={() => openQuickAdd('transfer')}
-            />
-          )}
-          {activePage === 'history' && (
-            <TransactionHistoryView
-              bankAccounts={bootstrap.bankAccounts}
-              categories={bootstrap.categories}
-              onRefreshBootstrap={loadBootstrap}
-            />
-          )}
-          {activePage === 'reports' && (
-            <MonthlyReportsView onRefreshBootstrap={loadBootstrap} />
-          )}
-          {/* Backward compatibility */}
-          {activePage === 'banks' && (
-            <BankAccountsView
-              bankAccounts={bootstrap.bankAccounts}
-              totalBankBalance={bootstrap.totals.totalBankBalance}
-              onRefresh={loadBootstrap}
-            />
-          )}
-          {activePage === 'categories' && (
-            <CategoriesView
-              categories={bootstrap.categories}
-              onRefresh={loadBootstrap}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Loading view...
+              </div>
+            }
+          >
+            {activePage === 'dashboard' && (
+              <DashboardView
+                data={bootstrap}
+                onNavigate={handleNavigate}
+                onOpenAiQuickExpense={() => openQuickAdd('ai')}
+                onMonthChange={(m) => { void loadBootstrap(m); }}
+                onRefresh={loadBootstrap}
+              />
+            )}
+            {activePage === 'vault' && (
+              <VaultView
+                userId={bootstrap.user.id}
+                bankAccounts={bootstrap.bankAccounts}
+                categories={bootstrap.categories}
+                incomeCategories={bootstrap.incomeCategories}
+                totalBankBalance={bootstrap.totals.totalBankBalance}
+                onRefresh={loadBootstrap}
+                onOpenTransfer={() => openQuickAdd('transfer')}
+              />
+            )}
+            {activePage === 'history' && (
+              <TransactionHistoryView
+                userId={bootstrap.user.id}
+                bankAccounts={bootstrap.bankAccounts}
+                categories={bootstrap.categories}
+                onRefreshBootstrap={loadBootstrap}
+              />
+            )}
+            {activePage === 'reports' && (
+              <MonthlyReportsView
+                userId={bootstrap.user.id}
+                onRefreshBootstrap={loadBootstrap}
+              />
+            )}
+            {/* Backward compatibility */}
+            {activePage === 'banks' && (
+              <BankAccountsView
+                bankAccounts={bootstrap.bankAccounts}
+                totalBankBalance={bootstrap.totals.totalBankBalance}
+                onRefresh={loadBootstrap}
+              />
+            )}
+            {activePage === 'categories' && (
+              <CategoriesView
+                categories={bootstrap.categories}
+                onRefresh={loadBootstrap}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
       {/* Quick Add Bottom Sheet / Modal */}
-      {bootstrap && (
-        <QuickAddModal
-          isOpen={quickAddOpen}
-          onClose={() => setQuickAddOpen(false)}
-          bankAccounts={bootstrap.bankAccounts}
-          categories={bootstrap.categories}
-          incomeCategories={bootstrap.incomeCategories}
-          preselectedCategoryId={preselectedCategoryId}
-          initialTab={quickAddTab}
-          onSuccess={loadBootstrap}
-        />
+      {bootstrap && quickAddOpen && (
+        <Suspense fallback={null}>
+          <QuickAddModal
+            isOpen={quickAddOpen}
+            onClose={() => setQuickAddOpen(false)}
+            bankAccounts={bootstrap.bankAccounts}
+            categories={bootstrap.categories}
+            incomeCategories={bootstrap.incomeCategories}
+            preselectedCategoryId={preselectedCategoryId}
+            initialTab={quickAddTab}
+            onSuccess={loadBootstrap}
+          />
+        </Suspense>
       )}
 
       {/* Mobile-First Bottom Navigation Bar with Prominent Floating (+) Quick Add Button */}
@@ -690,16 +817,20 @@ export default function App() {
       </nav>
 
       {/* User Profile & Settings Modal */}
-      <UserSettingsModal
-        isOpen={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        currentUser={currentUser}
-        onSignOut={handleSignOut}
-        onLaunchWidget={() => {
-          setSettingsOpen(false);
-          setWidgetMode(true);
-        }}
-      />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <UserSettingsModal
+            isOpen={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            currentUser={currentUser}
+            onSignOut={handleSignOut}
+            onLaunchWidget={() => {
+              setSettingsOpen(false);
+              setWidgetMode(true);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

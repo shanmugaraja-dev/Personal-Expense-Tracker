@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Search,
   ArrowUpRight,
@@ -23,19 +23,34 @@ import {
   formatINR,
   formatMonthLabel,
 } from '../lib/format';
+import {
+  getCachedTransactions,
+  getInFlightTransactionsFetch,
+  invalidateDataCaches,
+  setCachedTransactions,
+  setInFlightTransactionsFetch,
+} from '../lib/cache';
+import { getOfflineTransactions, saveOfflineTransactions } from '../lib/offlineDb';
 import { EditExpenseModal } from './EditExpenseModal';
 import { EditIncomeModal } from './EditIncomeModal';
 
 interface TransactionHistoryViewProps {
+  userId: number;
   bankAccounts: BankAccount[];
   categories: CategorySummary[];
   onRefreshBootstrap: () => Promise<void>;
 }
 
-// In-memory SWR cache for transaction history to enable instantaneous 0ms tab switching
-const txCache = new Map<string, { transactions: UnifiedTransaction[]; months: string[] }>();
+function extractMonths(txs: UnifiedTransaction[]): string[] {
+  const mSet = new Set<string>();
+  for (const t of txs) {
+    if (t.month) mSet.add(t.month);
+  }
+  return Array.from(mSet).sort().reverse();
+}
 
 export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
+  userId,
   bankAccounts,
   categories,
   onRefreshBootstrap,
@@ -48,13 +63,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
 
-  const [transactions, setTransactions] = useState<UnifiedTransaction[]>(() => {
-    return txCache.get('all_all______')?.transactions || [];
+  const [allTransactions, setAllTransactions] = useState<UnifiedTransaction[]>(() => {
+    return getCachedTransactions(userId)?.transactions || [];
   });
   const [months, setMonths] = useState<string[]>(() => {
-    return txCache.get('all_all______')?.months || [];
+    return getCachedTransactions(userId)?.months || [];
   });
-  const [loading, setLoading] = useState<boolean>(() => !txCache.has('all_all______'));
+  const [loading, setLoading] = useState<boolean>(() => !getCachedTransactions(userId));
 
   const [selectedTx, setSelectedTx] = useState<UnifiedTransaction | null>(null);
   const [editingTx, setEditingTx] = useState<UnifiedTransaction | null>(null);
@@ -65,45 +80,107 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [success, setSuccess] = useState<string | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
 
-  const loadTransactions = useCallback(async () => {
-    const cacheKey = `${typeFilter}_${monthFilter}_${startDate}_${endDate}_${bankFilter}_${categoryFilter}_${search.trim()}`;
-    const cached = txCache.get(cacheKey);
-    if (cached) {
-      setTransactions(cached.transactions);
-      setMonths(cached.months);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-
-    try {
-      const params = new URLSearchParams();
-      params.set('type', typeFilter);
-      if (monthFilter) params.set('month', monthFilter);
-      if (startDate) params.set('startDate', startDate);
-      if (endDate) params.set('endDate', endDate);
-      if (bankFilter) params.set('bankId', bankFilter);
-      if (categoryFilter) params.set('categoryId', categoryFilter);
-      if (search.trim()) params.set('search', search.trim());
-
-      const res = await apiFetch<{ transactions: UnifiedTransaction[]; months: string[] }>(
-        `/api/transactions?${params.toString()}`
-      );
-      txCache.set(cacheKey, res);
-      setTransactions(res.transactions);
-      setMonths(res.months);
-    } catch (err) {
-      if (!cached) {
-        setError(err instanceof Error ? err.message : 'Failed to load transaction history.');
+  const loadAllTransactions = useCallback(
+    async (forceRefresh = false) => {
+      const memCached = !forceRefresh ? getCachedTransactions(userId) : null;
+      if (memCached) {
+        setAllTransactions(memCached.transactions);
+        setMonths(memCached.months);
+        setLoading(false);
+      } else {
+        // Check IndexedDB offline cache before showing loading state
+        const offlineTxs = await getOfflineTransactions();
+        if (offlineTxs.length > 0 && !forceRefresh) {
+          setAllTransactions((prev) => (prev.length > 0 ? prev : offlineTxs));
+          setMonths((prev) => (prev.length > 0 ? prev : extractMonths(offlineTxs)));
+          setLoading(false);
+        }
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [typeFilter, monthFilter, startDate, endDate, bankFilter, categoryFilter, search]);
+
+      try {
+        let reqPromise = !forceRefresh ? getInFlightTransactionsFetch(userId) : null;
+        if (!reqPromise) {
+          reqPromise = apiFetch<{ transactions: UnifiedTransaction[]; months: string[] }>(
+            '/api/transactions?type=all&month=all'
+          )
+            .then((res) => {
+              setCachedTransactions(userId, res.transactions, res.months);
+              void saveOfflineTransactions(res.transactions);
+              return res;
+            })
+            .finally(() => {
+              setInFlightTransactionsFetch(userId, null);
+            });
+          setInFlightTransactionsFetch(userId, reqPromise);
+        }
+
+        const res = await reqPromise;
+        setAllTransactions(res.transactions);
+        setMonths(res.months);
+      } catch (err) {
+        if (!memCached && allTransactions.length === 0) {
+          setError(err instanceof Error ? err.message : 'Failed to load transaction history.');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [userId, allTransactions.length]
+  );
 
   useEffect(() => {
-    void loadTransactions();
-  }, [loadTransactions]);
+    void loadAllTransactions(false);
+  }, [loadAllTransactions]);
+
+  // Instant 0ms client-side filtering across tabs, month, dates, account, category, and search
+  const transactions = useMemo(() => {
+    const bankIdNum = bankFilter ? Number(bankFilter) : 0;
+    const catIdNum = categoryFilter ? Number(categoryFilter) : 0;
+    const searchLower = search.trim().toLowerCase();
+
+    return allTransactions.filter((item) => {
+      if (typeFilter === 'income' && item.tx_type !== 'income') return false;
+      if (typeFilter === 'expense' && item.tx_type !== 'expense') return false;
+      if (monthFilter && monthFilter !== 'all' && item.month !== monthFilter) return false;
+      if (startDate && item.date < startDate) return false;
+      if (endDate && item.date > endDate) return false;
+      if (bankIdNum > 0 && item.bank_account_id !== bankIdNum) return false;
+      if (catIdNum > 0) {
+        if (item.tx_type === 'expense') {
+          if (item.category_id !== catIdNum) return false;
+        } else {
+          const hasCat = (item.allocations ?? []).some((a) => a.category_id === catIdNum);
+          if (!hasCat) return false;
+        }
+      }
+      if (searchLower) {
+        const haystacks = [
+          item.tx_code,
+          item.bank_name,
+          item.bank_nickname,
+          item.notes,
+          item.source || '',
+          item.description || '',
+          item.category_name || '',
+          item.subcategory || '',
+          ...(item.allocations ?? []).map((a) => a.category_name),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystacks.includes(searchLower)) return false;
+      }
+      return true;
+    });
+  }, [
+    allTransactions,
+    typeFilter,
+    monthFilter,
+    startDate,
+    endDate,
+    bankFilter,
+    categoryFilter,
+    search,
+  ]);
 
   const handleDelete = async (tx: UnifiedTransaction) => {
     setError(null);
@@ -113,12 +190,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       const endpoint =
         tx.tx_type === 'income' ? `/api/income/${tx.id}` : `/api/expenses/${tx.id}`;
       await apiFetch(endpoint, { method: 'DELETE' });
-      txCache.clear();
+      invalidateDataCaches();
       setConfirmDeleteTx(null);
       setSelectedTx(null);
       setSuccess(`Deleted ${tx.tx_code} successfully.`);
-      await onRefreshBootstrap();
-      await loadTransactions();
+      await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
     } catch (err) {
       setConfirmDeleteTx(null);
       setError(err instanceof Error ? err.message : 'Failed to delete transaction.');
@@ -500,10 +576,10 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           categories={categories}
           onClose={() => setEditingTx(null)}
           onSuccess={async () => {
-            await onRefreshBootstrap();
-            await loadTransactions();
+            invalidateDataCaches();
             setSuccess(`Updated ${editingTx.tx_code}.`);
             setEditingTx(null);
+            await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
           }}
         />
       )}
@@ -515,10 +591,10 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           bankAccounts={bankAccounts}
           onClose={() => setEditingTx(null)}
           onSuccess={async () => {
-            await onRefreshBootstrap();
-            await loadTransactions();
+            invalidateDataCaches();
             setSuccess(`Updated ${editingTx.tx_code}.`);
             setEditingTx(null);
+            await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
           }}
         />
       )}

@@ -19,8 +19,10 @@ import {
 } from 'lucide-react';
 import type { BankAccount, CategorySummary, IncomeCategory, AccountTransfer } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
+import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
 
 interface VaultViewProps {
+  userId: number;
   bankAccounts: BankAccount[];
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
@@ -29,10 +31,8 @@ interface VaultViewProps {
   onOpenTransfer: () => void;
 }
 
-// In-memory SWR cache for transfers
-let cachedTransfers: AccountTransfer[] | null = null;
-
 export const VaultView: React.FC<VaultViewProps> = ({
+  userId,
   bankAccounts,
   categories,
   incomeCategories = [],
@@ -76,8 +76,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [savingBudget, setSavingBudget] = useState(false);
 
   // Transfers List State
-  const [transfers, setTransfers] = useState<AccountTransfer[]>(() => cachedTransfers || []);
-  const [loadingTransfers, setLoadingTransfers] = useState(() => !cachedTransfers);
+  const [transfers, setTransfers] = useState<AccountTransfer[]>(() => getCachedTransfers(userId) || []);
+  const [loadingTransfers, setLoadingTransfers] = useState(() => !getCachedTransfers(userId));
   const [reversingId, setReversingId] = useState<number | null>(null);
 
   // Common UI State
@@ -92,13 +92,17 @@ export const VaultView: React.FC<VaultViewProps> = ({
   );
 
   const fetchTransfers = async () => {
-    if (!cachedTransfers) {
+    const cached = getCachedTransfers(userId);
+    if (!cached) {
       setLoadingTransfers(true);
+    } else {
+      setTransfers(cached);
     }
     try {
       const res = await apiFetch<{ transfers: AccountTransfer[] }>('/api/transfers');
-      cachedTransfers = res.transfers || [];
-      setTransfers(cachedTransfers);
+      const list = res.transfers || [];
+      setCachedTransfers(userId, list);
+      setTransfers(list);
     } catch {
       // ignore
     } finally {

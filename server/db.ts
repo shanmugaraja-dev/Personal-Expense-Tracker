@@ -1,7 +1,10 @@
 import { createClient, type Client, type Transaction } from '@libsql/client';
+import { AsyncLocalStorage } from 'async_hooks';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+
+const txStorage = new AsyncLocalStorage<AppDb>();
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const DB_PATH = path.join(DATA_DIR, 'finance.db');
@@ -71,25 +74,32 @@ export interface AppDb {
   run(sql: string, ...args: any[]): Promise<{ lastInsertRowid: number; changes: number }>;
   exec(sql: string): Promise<void>;
   batch(statements: Array<string | { sql: string; args?: any[] }>): Promise<void>;
+  readBatch(statements: Array<{ sql: string; args?: any[] }>): Promise<any[][]>;
   transaction<T>(fn: (tx: AppDb) => Promise<T>): Promise<T>;
   prepare(sql: string): PreparedStmt;
 }
 
-function wrapClient(c: Client | Transaction): AppDb {
+function wrapClient(c: Client | Transaction, isTx = false): AppDb {
   const dbObj: AppDb = {
     async all<T = any>(sql: string, ...args: any[]): Promise<T[]> {
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.all<T>(sql, ...args);
       const flatArgs = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
       const r = await c.execute({ sql, args: flatArgs });
       return r.rows.map((row) => ({ ...row })) as T[];
     },
 
     async get<T = any>(sql: string, ...args: any[]): Promise<T | undefined> {
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.get<T>(sql, ...args);
       const flatArgs = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
       const r = await c.execute({ sql, args: flatArgs });
       return r.rows[0] ? ({ ...r.rows[0] } as T) : undefined;
     },
 
     async run(sql: string, ...args: any[]): Promise<{ lastInsertRowid: number; changes: number }> {
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.run(sql, ...args);
       const flatArgs = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
       const r = await c.execute({ sql, args: flatArgs });
       return {
@@ -99,27 +109,53 @@ function wrapClient(c: Client | Transaction): AppDb {
     },
 
     async exec(sql: string): Promise<void> {
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.exec(sql);
       await c.executeMultiple(sql);
     },
 
     async batch(statements: Array<string | { sql: string; args?: any[] }>): Promise<void> {
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.batch(statements);
       const normalized = statements.map((s) => (typeof s === 'string' ? { sql: s } : s));
-      await (c as any).batch(normalized, 'write');
+      if (isTx) {
+        await (c as any).batch(normalized);
+      } else {
+        await (c as Client).batch(normalized, 'write');
+      }
+    },
+
+    async readBatch(statements: Array<{ sql: string; args?: any[] }>): Promise<any[][]> {
+      if (statements.length === 0) return [];
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.readBatch(statements);
+      const normalized = statements.map((s) => ({ sql: s.sql, args: s.args ?? [] }));
+      const results = isTx
+        ? await (c as any).batch(normalized)
+        : await (c as Client).batch(normalized, 'read');
+      return results.map((res: any) => res.rows.map((row: any) => ({ ...row })));
     },
 
     async transaction<T>(fn: (tx: AppDb) => Promise<T>): Promise<T> {
-      if ('commit' in c) {
-        // Already inside an active transaction, execute inside current context
+      if (isTx) {
         return await fn(dbObj);
       }
+      const existingTx = txStorage.getStore();
+      if (existingTx) {
+        return await fn(existingTx);
+      }
       const tx = await (c as Client).transaction('write');
-      const wrappedTx = wrapClient(tx);
+      const wrappedTx = wrapClient(tx, true);
       try {
-        const res = await fn(wrappedTx);
+        const res = await txStorage.run(wrappedTx, () => fn(wrappedTx));
         await tx.commit();
         return res;
       } catch (err) {
-        await tx.rollback();
+        try {
+          await tx.rollback();
+        } catch {
+          // ignore rollback error if already closed
+        }
         throw err;
       }
     },
@@ -372,66 +408,127 @@ export async function initializeSchema(db: AppDb): Promise<void> {
       timestamp TEXT NOT NULL
     );
 
-    CREATE INDEX IF NOT EXISTS idx_banks_user ON bank_accounts(user_id);
-    CREATE INDEX IF NOT EXISTS idx_categories_user ON categories(user_id);
-    CREATE INDEX IF NOT EXISTS idx_income_user_month ON income_transactions(user_id, month);
-    CREATE INDEX IF NOT EXISTS idx_income_date ON income_transactions(income_date);
-    CREATE INDEX IF NOT EXISTS idx_expense_user_month ON expense_transactions(user_id, month);
-    CREATE INDEX IF NOT EXISTS idx_expense_date ON expense_transactions(expense_date);
     CREATE INDEX IF NOT EXISTS idx_expense_category ON expense_transactions(category_id);
-    CREATE INDEX IF NOT EXISTS idx_alloc_income ON income_allocations(income_id);
-    CREATE INDEX IF NOT EXISTS idx_alloc_category ON income_allocations(category_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_user_date ON transaction_ledger(user_id, tx_date);
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
   `);
 }
 
-export async function seedDefaultCategoriesForUser(db: AppDb, userId: number): Promise<void> {
+const seededCategoriesUsers = new Set<number>();
+const seededIncomeCategoriesUsers = new Set<number>();
+
+export function clearUserSeedingCache(userId?: number): void {
+  if (userId !== undefined) {
+    seededCategoriesUsers.delete(userId);
+    seededIncomeCategoriesUsers.delete(userId);
+  } else {
+    seededCategoriesUsers.clear();
+    seededIncomeCategoriesUsers.clear();
+  }
+}
+
+export async function ensureUserDefaultsSeeded(db: AppDb, userId: number): Promise<void> {
+  const needExpCheck = !seededCategoriesUsers.has(userId);
+  const needIncCheck = !seededIncomeCategoriesUsers.has(userId);
+  if (!needExpCheck && !needIncCheck) return;
+
+  const rows = await db.all<{ key: string }>(
+    `SELECT key FROM app_settings WHERE user_id = ? AND key IN ('default_categories_seeded', 'default_income_categories_seeded')`,
+    userId
+  );
+  const seededKeys = new Set(rows.map((r) => r.key));
   const now = new Date().toISOString();
+  const stmts: Array<{ sql: string; args?: any[] }> = [];
+
+  if (needExpCheck) {
+    if (seededKeys.has('default_categories_seeded')) {
+      seededCategoriesUsers.add(userId);
+    } else {
+      for (const name of DEFAULT_CATEGORIES) {
+        stmts.push({
+          sql: `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
+          args: [userId, name, now],
+        });
+      }
+      stmts.push({
+        sql: `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_categories_seeded', 'true', ?)`,
+        args: [userId, now],
+      });
+    }
+  }
+
+  if (needIncCheck) {
+    if (seededKeys.has('default_income_categories_seeded')) {
+      seededIncomeCategoriesUsers.add(userId);
+    } else {
+      for (const name of DEFAULT_INCOME_CATEGORIES) {
+        stmts.push({
+          sql: `INSERT OR IGNORE INTO income_categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
+          args: [userId, name, now],
+        });
+      }
+      stmts.push({
+        sql: `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_income_categories_seeded', 'true', ?)`,
+        args: [userId, now],
+      });
+    }
+  }
+
+  if (stmts.length > 0) {
+    await db.batch(stmts);
+    seededCategoriesUsers.add(userId);
+    seededIncomeCategoriesUsers.add(userId);
+  }
+}
+
+export async function seedDefaultCategoriesForUser(db: AppDb, userId: number): Promise<void> {
+  if (seededCategoriesUsers.has(userId)) return;
   const seeded = await db.get<{ value: string }>(
     `SELECT value FROM app_settings WHERE user_id = ? AND key = 'default_categories_seeded'`,
     userId
   );
 
-  if (!seeded) {
-    for (const name of DEFAULT_CATEGORIES) {
-      await db.run(
-        `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
-        userId,
-        name,
-        now
-      );
-    }
-    await db.run(
-      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_categories_seeded', 'true', ?)`,
-      userId,
-      now
-    );
+  if (seeded) {
+    seededCategoriesUsers.add(userId);
+    return;
   }
+
+  const now = new Date().toISOString();
+  const stmts: Array<{ sql: string; args?: any[] }> = DEFAULT_CATEGORIES.map((name) => ({
+    sql: `INSERT OR IGNORE INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
+    args: [userId, name, now],
+  }));
+  stmts.push({
+    sql: `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_categories_seeded', 'true', ?)`,
+    args: [userId, now],
+  });
+  await db.batch(stmts);
+  seededCategoriesUsers.add(userId);
 }
 
 export async function seedDefaultIncomeCategoriesForUser(db: AppDb, userId: number): Promise<void> {
-  const now = new Date().toISOString();
+  if (seededIncomeCategoriesUsers.has(userId)) return;
   const seeded = await db.get<{ value: string }>(
     `SELECT value FROM app_settings WHERE user_id = ? AND key = 'default_income_categories_seeded'`,
     userId
   );
 
-  if (!seeded) {
-    for (const name of DEFAULT_INCOME_CATEGORIES) {
-      await db.run(
-        `INSERT OR IGNORE INTO income_categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
-        userId,
-        name,
-        now
-      );
-    }
-    await db.run(
-      `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_income_categories_seeded', 'true', ?)`,
-      userId,
-      now
-    );
+  if (seeded) {
+    seededIncomeCategoriesUsers.add(userId);
+    return;
   }
+
+  const now = new Date().toISOString();
+  const stmts: Array<{ sql: string; args?: any[] }> = DEFAULT_INCOME_CATEGORIES.map((name) => ({
+    sql: `INSERT OR IGNORE INTO income_categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, 1, '', ?)`,
+    args: [userId, name, now],
+  }));
+  stmts.push({
+    sql: `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'default_income_categories_seeded', 'true', ?)`,
+    args: [userId, now],
+  });
+  await db.batch(stmts);
+  seededIncomeCategoriesUsers.add(userId);
 }
 
 export async function claimLegacyRowsForFirstUser(db: AppDb, userId: number): Promise<void> {
@@ -495,46 +592,13 @@ export interface CategorySummaryRow {
   remaining_balance: number;
 }
 
-export async function getCategorySummaries(
-  db: AppDb,
-  userId: number,
-  periodMonth?: string
-): Promise<CategorySummaryRow[]> {
-  const hasPeriod = typeof periodMonth === 'string' && /^\d{4}-\d{2}$/.test(periodMonth);
-
-  const [categories, allocRows, spentRows, periodSpentRows] = await Promise.all([
-    db.all<any>(
-      `SELECT id, name, is_default, COALESCE(notes, '') AS notes, COALESCE(monthly_budget, 0) AS monthly_budget, created_at
-       FROM categories WHERE user_id = ? ORDER BY is_default DESC, id ASC`,
-      userId
-    ),
-    db.all<{ category_id: number; total: number }>(
-      `SELECT ia.category_id, SUM(ia.amount) AS total
-       FROM income_allocations ia
-       JOIN categories c ON c.id = ia.category_id
-       WHERE c.user_id = ?
-       GROUP BY ia.category_id`,
-      userId
-    ),
-    db.all<{ category_id: number; total: number }>(
-      `SELECT category_id, SUM(amount) AS total
-       FROM expense_transactions
-       WHERE user_id = ?
-       GROUP BY category_id`,
-      userId
-    ),
-    hasPeriod
-      ? db.all<{ category_id: number; total: number }>(
-          `SELECT category_id, SUM(amount) AS total
-           FROM expense_transactions
-           WHERE user_id = ? AND month = ?
-           GROUP BY category_id`,
-          userId,
-          periodMonth
-        )
-      : Promise.resolve([]),
-  ]);
-
+export function buildCategorySummaries(
+  categories: any[],
+  allocRows: Array<{ category_id: number; total: number }>,
+  spentRows: Array<{ category_id: number; total: number }>,
+  periodSpentRows: Array<{ category_id: number; total: number }>,
+  hasPeriod: boolean
+): CategorySummaryRow[] {
   const allocMap = new Map<number, number>(allocRows.map((r) => [r.category_id, r.total || 0]));
   const spentMap = new Map<number, number>(spentRows.map((r) => [r.category_id, r.total || 0]));
   const periodSpentMap = new Map<number, number>(
@@ -555,6 +619,56 @@ export async function getCategorySummaries(
       remaining_balance: roundMoney(allocated - spent),
     };
   });
+}
+
+export async function getCategorySummaries(
+  db: AppDb,
+  userId: number,
+  periodMonth?: string
+): Promise<CategorySummaryRow[]> {
+  const hasPeriod = typeof periodMonth === 'string' && /^\d{4}-\d{2}$/.test(periodMonth);
+
+  const stmts: Array<{ sql: string; args?: any[] }> = [
+    {
+      sql: `SELECT id, name, is_default, COALESCE(notes, '') AS notes, COALESCE(monthly_budget, 0) AS monthly_budget, created_at
+            FROM categories WHERE user_id = ? ORDER BY is_default DESC, id ASC`,
+      args: [userId],
+    },
+    {
+      sql: `SELECT ia.category_id, SUM(ia.amount) AS total
+            FROM income_allocations ia
+            JOIN categories c ON c.id = ia.category_id
+            WHERE c.user_id = ?
+            GROUP BY ia.category_id`,
+      args: [userId],
+    },
+    {
+      sql: `SELECT category_id, SUM(amount) AS total
+            FROM expense_transactions
+            WHERE user_id = ?
+            GROUP BY category_id`,
+      args: [userId],
+    },
+  ];
+  if (hasPeriod) {
+    stmts.push({
+      sql: `SELECT category_id, SUM(amount) AS total
+            FROM expense_transactions
+            WHERE user_id = ? AND month = ?
+            GROUP BY category_id`,
+      args: [userId, periodMonth],
+    });
+  }
+
+  const results = await db.readBatch(stmts);
+  const categories = results[0] || [];
+  const allocRows = (results[1] || []) as Array<{ category_id: number; total: number }>;
+  const spentRows = (results[2] || []) as Array<{ category_id: number; total: number }>;
+  const periodSpentRows = hasPeriod
+    ? ((results[3] || []) as Array<{ category_id: number; total: number }>)
+    : [];
+
+  return buildCategorySummaries(categories, allocRows, spentRows, periodSpentRows, hasPeriod);
 }
 
 export async function getCategoryBalance(
