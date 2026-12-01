@@ -25,10 +25,11 @@ import {
   apiFetch,
   formatDateShort,
   formatINR,
+  isNetworkError,
   roundMoney,
   todayISO,
 } from '../lib/format';
-import { enqueueSyncItem } from '../lib/offlineDb';
+import { applyOptimisticOfflineUpdate, enqueueSyncItem } from '../lib/offlineDb';
 import { syncManager } from '../lib/syncWorker';
 
 interface QuickAddModalProps {
@@ -145,17 +146,32 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       notes: expNotes.trim(),
     };
 
+    const saveExpenseOffline = async () => {
+      await enqueueSyncItem({
+        endpoint: '/api/expenses',
+        method: 'POST',
+        body: expensePayload,
+        label: `Expense: ${expDescription.trim() || selectedExpCategory?.name || 'Expense'} (${formatINR(parsedExpAmount)})`,
+      });
+      await applyOptimisticOfflineUpdate({
+        kind: 'expense',
+        amount: parsedExpAmount,
+        bank_account_id: expBankId,
+        category_id: expCategoryId,
+        description: expDescription.trim() || selectedExpCategory?.name || 'Expense',
+        subcategory: expSubcategory.trim(),
+        notes: expNotes.trim(),
+        expense_date: expDate,
+        month: expDate.slice(0, 7),
+      });
+      await syncManager.updatePendingCount();
+      setSuccess(`Saved offline! Will sync automatically when connected.`);
+    };
+
     setSubmitting(true);
     try {
       if (!navigator.onLine) {
-        await enqueueSyncItem({
-          endpoint: '/api/expenses',
-          method: 'POST',
-          body: expensePayload,
-          label: `Expense: ${expDescription.trim() || 'Expense'} (${formatINR(parsedExpAmount)})`,
-        });
-        await syncManager.updatePendingCount();
-        setSuccess(`Saved offline! Will sync automatically when connected.`);
+        await saveExpenseOffline();
       } else {
         await apiFetch('/api/expenses', {
           method: 'POST',
@@ -172,18 +188,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         onClose();
       }, 700);
     } catch (err: any) {
-      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
-        await enqueueSyncItem({
-          endpoint: '/api/expenses',
-          method: 'POST',
-          body: expensePayload,
-          label: `Expense: ${expDescription.trim() || 'Expense'} (${formatINR(parsedExpAmount)})`,
-        });
-        await syncManager.updatePendingCount();
-        setSuccess(`Saved offline! Will sync automatically when connected.`);
+      if (isNetworkError(err)) {
+        await saveExpenseOffline();
         setExpAmount('');
         setExpDescription('');
         setExpNotes('');
+        await onSuccess();
         setTimeout(() => {
           onClose();
         }, 700);
@@ -243,19 +253,32 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       allocations: [],
     };
 
+    const saveIncomeOffline = async () => {
+      await enqueueSyncItem({
+        endpoint: '/api/income',
+        method: 'POST',
+        body: incomePayload,
+        label: `Income: ${incomePayload.source} (${formatINR(parsedIncAmount)})`,
+      });
+      await applyOptimisticOfflineUpdate({
+        kind: 'income',
+        total_amount: parsedIncAmount,
+        bank_account_id: incBankId,
+        source: incomePayload.source,
+        notes: incNotes.trim(),
+        income_date: incDate,
+        month: incDate.slice(0, 7),
+      });
+      await syncManager.updatePendingCount();
+      setSuccess(`Income saved offline! Will sync automatically when connected.`);
+    };
+
     setSubmitting(true);
     try {
       if (!navigator.onLine) {
-        await enqueueSyncItem({
-          endpoint: '/api/incomes',
-          method: 'POST',
-          body: incomePayload,
-          label: `Income: ${incomePayload.source} (${formatINR(parsedIncAmount)})`,
-        });
-        await syncManager.updatePendingCount();
-        setSuccess(`Income saved offline! Will sync automatically when connected.`);
+        await saveIncomeOffline();
       } else {
-        await apiFetch('/api/incomes', {
+        await apiFetch('/api/income', {
           method: 'POST',
           body: JSON.stringify(incomePayload),
         });
@@ -269,17 +292,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         onClose();
       }, 700);
     } catch (err: any) {
-      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
-        await enqueueSyncItem({
-          endpoint: '/api/incomes',
-          method: 'POST',
-          body: incomePayload,
-          label: `Income: ${incomePayload.source} (${formatINR(parsedIncAmount)})`,
-        });
-        await syncManager.updatePendingCount();
-        setSuccess(`Income saved offline! Will sync automatically when connected.`);
+      if (isNetworkError(err)) {
+        await saveIncomeOffline();
         setIncAmount('');
         setIncNotes('');
+        await onSuccess();
         setTimeout(() => {
           onClose();
         }, 700);
@@ -412,17 +429,27 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       notes: transferNotes.trim(),
     };
 
+    const saveTransferOffline = async () => {
+      await enqueueSyncItem({
+        endpoint: '/api/transfers',
+        method: 'POST',
+        body: transferPayload,
+        label: `Transfer: ${formatINR(parsedTransferAmount)}`,
+      });
+      await applyOptimisticOfflineUpdate({
+        kind: 'transfer',
+        from_bank_id: transferFromId,
+        to_bank_id: transferToId,
+        amount: parsedTransferAmount,
+      });
+      await syncManager.updatePendingCount();
+      setSuccess(`Transfer saved offline! Will sync automatically when connected.`);
+    };
+
     setSubmitting(true);
     try {
       if (!navigator.onLine) {
-        await enqueueSyncItem({
-          endpoint: '/api/transfers',
-          method: 'POST',
-          body: transferPayload,
-          label: `Transfer: ${formatINR(parsedTransferAmount)}`,
-        });
-        await syncManager.updatePendingCount();
-        setSuccess(`Transfer saved offline! Will sync automatically when connected.`);
+        await saveTransferOffline();
       } else {
         await apiFetch('/api/transfers', {
           method: 'POST',
@@ -438,17 +465,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         onClose();
       }, 700);
     } catch (err: any) {
-      if (!navigator.onLine || err?.message?.includes('fetch') || err instanceof TypeError) {
-        await enqueueSyncItem({
-          endpoint: '/api/transfers',
-          method: 'POST',
-          body: transferPayload,
-          label: `Transfer: ${formatINR(parsedTransferAmount)}`,
-        });
-        await syncManager.updatePendingCount();
-        setSuccess(`Transfer saved offline! Will sync automatically when connected.`);
+      if (isNetworkError(err)) {
+        await saveTransferOffline();
         setTransferAmount('');
         setTransferNotes('');
+        await onSuccess();
         setTimeout(() => {
           onClose();
         }, 700);

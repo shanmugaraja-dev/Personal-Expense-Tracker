@@ -6,7 +6,6 @@ import {
   Pencil,
   Trash2,
   X,
-  Download,
   AlertCircle,
   CheckCircle2,
   Filter,
@@ -18,7 +17,6 @@ import type {
 } from '../types';
 import {
   apiFetch,
-  downloadAuthorizedFile,
   formatDateShort,
   formatINR,
   formatMonthLabel,
@@ -217,27 +215,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Header + Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-            Transaction Activity
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Chronological ledger with filters and detailed breakdown
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void downloadAuthorizedFile('/api/reports/transactions-csv', 'transactions.csv')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-xs"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
-        </div>
+      {/* Header */}
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
+          Transaction Activity
+        </h2>
       </div>
 
       {error && (
@@ -441,29 +423,31 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                           {tx.tx_type === 'income' ? '+' : '-'}
                           {formatINR(tx.amount)}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-mono-num">
-                          {tx.tx_code}
+                        <div className={`text-[10px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400'}`}>
+                          {tx.tx_code === 'PENDING' ? 'Pending sync' : tx.tx_code}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          onClick={() => setEditingTx(tx)}
-                          className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
-                          title="Edit"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteTx(tx)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                          title="Delete"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                      {tx.tx_code !== 'PENDING' && (
+                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setEditingTx(tx)}
+                            className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
+                            title="Edit"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTx(tx)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                            title="Delete"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

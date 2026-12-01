@@ -1,5 +1,7 @@
 // IndexedDB Storage & Sync Queue for Money Manager Offline Mode
 import type { BootstrapData, UnifiedTransaction } from '../types';
+import { getCachedTransactions, setCachedTransactions } from './cache';
+import { roundMoney } from './format';
 
 export interface SyncQueueItem {
   id: string;
@@ -8,6 +10,7 @@ export interface SyncQueueItem {
   body: any;
   label: string;
   createdAt: number;
+  lastError?: string;
 }
 
 const DB_NAME = 'MoneyManagerOfflineDB';
@@ -185,6 +188,26 @@ export async function removeSyncItem(id: string): Promise<void> {
   }
 }
 
+export async function updateSyncItemError(id: string, lastError: string): Promise<void> {
+  try {
+    const db = await getDb();
+    const tx = db.transaction('sync_queue', 'readwrite');
+    const store = tx.objectStore('sync_queue');
+    const req = store.get(id);
+    req.onsuccess = () => {
+      if (req.result) {
+        store.put({ ...req.result, lastError });
+      }
+    };
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn('[OfflineDB] Failed to update sync item error:', err);
+  }
+}
+
 export async function clearSyncQueue(): Promise<void> {
   try {
     const db = await getDb();
@@ -197,5 +220,190 @@ export async function clearSyncQueue(): Promise<void> {
     });
   } catch (err) {
     console.warn('[OfflineDB] Failed to clear sync queue:', err);
+  }
+}
+
+export async function clearAllOfflineData(): Promise<void> {
+  try {
+    const db = await getDb();
+    const tx = db.transaction(['meta', 'transactions', 'sync_queue'], 'readwrite');
+    tx.objectStore('meta').clear();
+    tx.objectStore('transactions').clear();
+    tx.objectStore('sync_queue').clear();
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn('[OfflineDB] Failed to clear all offline data:', err);
+  }
+}
+
+export type OptimisticOfflineAction =
+  | {
+      kind: 'expense';
+      amount: number;
+      bank_account_id: number;
+      category_id: number;
+      description: string;
+      subcategory?: string;
+      notes?: string;
+      expense_date: string;
+      month: string;
+    }
+  | {
+      kind: 'income';
+      total_amount: number;
+      bank_account_id: number;
+      source: string;
+      notes?: string;
+      income_date: string;
+      month: string;
+    }
+  | {
+      kind: 'transfer';
+      from_bank_id: number;
+      to_bank_id: number;
+      amount: number;
+    };
+
+export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineAction): Promise<void> {
+  try {
+    let bootstrap: BootstrapData | null = null;
+    try {
+      const raw = localStorage.getItem('mm_bootstrap_cache');
+      if (raw) bootstrap = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    if (!bootstrap) {
+      bootstrap = await getOfflineBootstrap();
+    }
+    if (!bootstrap) return;
+
+    const nowIso = new Date().toISOString();
+    const next: BootstrapData = {
+      ...bootstrap,
+      bankAccounts: bootstrap.bankAccounts.map((b) => ({ ...b })),
+      categories: bootstrap.categories.map((c) => ({ ...c })),
+      totals: { ...bootstrap.totals },
+      periodSummary: bootstrap.periodSummary ? { ...bootstrap.periodSummary } : undefined,
+      recentTransactions: [...(bootstrap.recentTransactions || [])],
+    };
+
+    let optimisticTx: UnifiedTransaction | null = null;
+
+    if (action.kind === 'expense') {
+      const bank = next.bankAccounts.find((b) => b.id === action.bank_account_id);
+      if (bank) {
+        bank.current_balance = roundMoney(bank.current_balance - action.amount);
+      }
+      const cat = next.categories.find((c) => c.id === action.category_id);
+      if (cat) {
+        cat.spent_amount = roundMoney(cat.spent_amount + action.amount);
+        cat.spent_in_period = roundMoney((cat.spent_in_period || 0) + action.amount);
+        cat.remaining_balance = roundMoney(cat.remaining_balance - action.amount);
+      }
+      next.totals.totalBankBalance = roundMoney(next.totals.totalBankBalance - action.amount);
+      next.totals.totalExpenses = roundMoney(next.totals.totalExpenses + action.amount);
+      if (
+        next.periodSummary &&
+        (next.periodSummary.selectedMonth === 'all' || next.periodSummary.selectedMonth === action.month)
+      ) {
+        next.periodSummary.periodExpenses = roundMoney(
+          next.periodSummary.periodExpenses + action.amount
+        );
+        next.periodSummary.periodNet = roundMoney(
+          next.periodSummary.periodIncome - next.periodSummary.periodExpenses
+        );
+      }
+      optimisticTx = {
+        uid: `offline-exp-${Date.now()}`,
+        id: -Date.now(),
+        tx_type: 'expense',
+        tx_code: 'PENDING',
+        date: action.expense_date,
+        month: action.month,
+        amount: action.amount,
+        bank_account_id: action.bank_account_id,
+        bank_name: bank?.bank_name || 'Account',
+        bank_nickname: bank?.nickname || '',
+        category_id: action.category_id,
+        category_name: cat?.name || 'Category',
+        subcategory: action.subcategory || '',
+        description: action.description || cat?.name || 'Expense',
+        notes: action.notes || '',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+    } else if (action.kind === 'income') {
+      const bank = next.bankAccounts.find((b) => b.id === action.bank_account_id);
+      if (bank) {
+        bank.current_balance = roundMoney(bank.current_balance + action.total_amount);
+      }
+      next.totals.totalBankBalance = roundMoney(next.totals.totalBankBalance + action.total_amount);
+      next.totals.totalIncome = roundMoney(next.totals.totalIncome + action.total_amount);
+      next.totals.totalUnallocated = roundMoney(next.totals.totalUnallocated + action.total_amount);
+      if (
+        next.periodSummary &&
+        (next.periodSummary.selectedMonth === 'all' || next.periodSummary.selectedMonth === action.month)
+      ) {
+        next.periodSummary.periodIncome = roundMoney(
+          next.periodSummary.periodIncome + action.total_amount
+        );
+        next.periodSummary.periodNet = roundMoney(
+          next.periodSummary.periodIncome - next.periodSummary.periodExpenses
+        );
+      }
+      optimisticTx = {
+        uid: `offline-inc-${Date.now()}`,
+        id: -Date.now(),
+        tx_type: 'income',
+        tx_code: 'PENDING',
+        date: action.income_date,
+        month: action.month,
+        amount: action.total_amount,
+        bank_account_id: action.bank_account_id,
+        bank_name: bank?.bank_name || 'Account',
+        bank_nickname: bank?.nickname || '',
+        source: action.source,
+        unallocated_amount: action.total_amount,
+        allocations: [],
+        notes: action.notes || '',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+    } else if (action.kind === 'transfer') {
+      const fromBank = next.bankAccounts.find((b) => b.id === action.from_bank_id);
+      const toBank = next.bankAccounts.find((b) => b.id === action.to_bank_id);
+      if (fromBank) fromBank.current_balance = roundMoney(fromBank.current_balance - action.amount);
+      if (toBank) toBank.current_balance = roundMoney(toBank.current_balance + action.amount);
+    }
+
+    if (optimisticTx) {
+      next.recentTransactions = [optimisticTx, ...next.recentTransactions].slice(0, 15);
+      const existingTxs = await getOfflineTransactions();
+      const updatedTxs = [optimisticTx, ...existingTxs];
+      await saveOfflineTransactions(updatedTxs);
+      const userId = next.user?.id;
+      if (userId) {
+        const memCached = getCachedTransactions(userId);
+        const months = Array.from(
+          new Set([optimisticTx.month, ...(memCached?.months || [])])
+        )
+          .sort()
+          .reverse();
+        setCachedTransactions(userId, updatedTxs, months);
+      }
+    }
+
+    try {
+      localStorage.setItem('mm_bootstrap_cache', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    await saveOfflineBootstrap(next);
+  } catch (err) {
+    console.warn('[OfflineDB] Failed to apply optimistic update:', err);
   }
 }

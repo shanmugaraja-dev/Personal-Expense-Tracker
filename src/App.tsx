@@ -12,6 +12,9 @@ import {
   WifiOff,
   RefreshCw,
   CloudUpload,
+  AlertCircle,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type { AuthUser, BootstrapData, NavPage, UnifiedTransaction } from './types';
 import {
@@ -34,6 +37,7 @@ import { InitialBankSetup } from './components/InitialBankSetup';
 import { BankAccountsView } from './components/BankAccountsView';
 import { CategoriesView } from './components/CategoriesView';
 import {
+  clearAllOfflineData,
   saveOfflineBootstrap,
   getOfflineBootstrap,
   saveOfflineTransactions,
@@ -48,7 +52,7 @@ import {
   setCachedTransactions,
   setInFlightTransactionsFetch,
 } from './lib/cache';
-import { useNetworkSync } from './lib/syncWorker';
+import { syncManager, useNetworkSync } from './lib/syncWorker';
 
 const WidgetQuickAiView = lazy(() =>
   import('./components/WidgetQuickAiView').then((m) => ({ default: m.WidgetQuickAiView }))
@@ -100,8 +104,9 @@ export default function App() {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddTab, setQuickAddTab] = useState<'expense' | 'income' | 'ai' | 'transfer'>('expense');
 
-  // User Settings Modal state
+  // User Settings & Sync Queue Modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
 
   // Standalone Widget Mode for fast mobile quick notes
   const [widgetMode, setWidgetMode] = useState<boolean>(() => {
@@ -181,6 +186,8 @@ export default function App() {
     setSelectedDashboardMonth('');
     selectedDashboardMonthRef.current = '';
     clearAllAppCaches();
+    void clearAllOfflineData().then(() => syncManager.updatePendingCount());
+    setSyncModalOpen(false);
     setLoadError(null);
     setQuickAddOpen(false);
     setValidatingSession(false);
@@ -224,10 +231,12 @@ export default function App() {
       // If network fetch fails (e.g. offline), try to load from offline IndexedDB storage
       const cached = await getOfflineBootstrap();
       if (cached) {
-        setBootstrap((prev) => prev || cached);
+        setBootstrap(cached);
+        bootstrapRef.current = cached;
         if (cached.user) setCurrentUser((prev) => prev || cached.user);
         if (cached.periodSummary && !selectedDashboardMonthRef.current) {
           setSelectedDashboardMonth(cached.periodSummary.selectedMonth);
+          selectedDashboardMonthRef.current = cached.periodSummary.selectedMonth;
         }
         setLoadError(null);
         return;
@@ -250,7 +259,24 @@ export default function App() {
   }, [applyBootstrapData]);
 
   // Background Network Sync & Offline Status
-  const { isOnline, isSyncing, pendingCount, syncNow } = useNetworkSync(loadBootstrap);
+  const {
+    isOnline,
+    isSyncing,
+    pendingCount,
+    pendingItems,
+    lastError: syncError,
+    syncNow,
+    discardSyncItem,
+    discardAllSyncItems,
+  } = useNetworkSync(loadBootstrap);
+
+  const handleSyncButtonClick = async () => {
+    await syncNow();
+    const status = syncManager.getStatus();
+    if (status.pendingCount > 0) {
+      setSyncModalOpen(true);
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -577,14 +603,18 @@ export default function App() {
           {/* Minimal Header Actions: Offline Status & Profile */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {!isOnline ? (
-              <div
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shadow-xs"
-                title={pendingCount > 0 ? `${pendingCount} transaction(s) pending sync` : 'Offline Mode'}
+              <button
+                type="button"
+                onClick={() => {
+                  if (pendingCount > 0) setSyncModalOpen(true);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shadow-xs active:scale-95 transition-all"
+                title={pendingCount > 0 ? `${pendingCount} transaction(s) pending sync — tap to view` : 'Offline Mode'}
               >
                 <WifiOff className="w-3 h-3 text-amber-600 dark:text-amber-400" />
                 <span className="hidden xs:inline">Offline</span>
                 {pendingCount > 0 && <span className="font-mono-num">({pendingCount})</span>}
-              </div>
+              </button>
             ) : isSyncing ? (
               <div className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800 animate-pulse shadow-xs">
                 <RefreshCw className="w-3 h-3 animate-spin text-blue-600" />
@@ -593,12 +623,16 @@ export default function App() {
             ) : pendingCount > 0 ? (
               <button
                 type="button"
-                onClick={() => void syncNow()}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-200 transition-colors shadow-xs active:scale-95"
-                title="Click to sync pending transactions now"
+                onClick={() => void handleSyncButtonClick()}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors shadow-xs active:scale-95 ${
+                  syncError
+                    ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800 hover:bg-rose-200'
+                    : 'bg-indigo-100 dark:bg-indigo-950/70 text-indigo-800 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800 hover:bg-indigo-200'
+                }`}
+                title={syncError ? `Sync issue: ${syncError}` : 'Click to sync pending transactions now'}
               >
-                <CloudUpload className="w-3 h-3 text-indigo-600" />
-                <span className="hidden xs:inline">Sync</span>
+                <CloudUpload className={`w-3 h-3 ${syncError ? 'text-rose-600 dark:text-rose-400' : 'text-indigo-600 dark:text-indigo-400'}`} />
+                <span className="hidden xs:inline">{syncError ? 'Retry' : 'Sync'}</span>
                 <span className="font-mono-num">({pendingCount})</span>
               </button>
             ) : null}
@@ -781,6 +815,128 @@ export default function App() {
           </button>
         </div>
       </nav>
+
+      {/* Sync Queue Modal / Bottom Sheet */}
+      {syncModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className="fixed inset-0"
+            onClick={() => setSyncModalOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[85dvh] overflow-y-auto pb-safe z-10">
+            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-1 sm:hidden" />
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  Offline Sync Queue ({pendingCount})
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isOnline
+                    ? 'Pending offline entries ready to sync to your account.'
+                    : 'You are offline. Entries will sync automatically when connected.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSyncModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl"
+                aria-label="Close Sync Queue"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {syncError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{syncError}</span>
+              </div>
+            )}
+
+            {pendingItems.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                All offline entries are synced.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {pendingItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start justify-between gap-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 dark:text-white truncate">
+                        {item.label}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {new Date(item.createdAt).toLocaleString()}
+                      </div>
+                      {item.lastError && (
+                        <div className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
+                          Error: {item.lastError}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void discardSyncItem(item.id)}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 shrink-0"
+                      title="Discard item"
+                      aria-label="Discard item"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              {pendingItems.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void discardAllSyncItems();
+                    setSyncModalOpen(false);
+                  }}
+                  className="px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl"
+                >
+                  Discard All
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSyncModalOpen(false)}
+                  className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                >
+                  Close
+                </button>
+                {pendingItems.length > 0 && isOnline && (
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={async () => {
+                      await syncNow();
+                      if (syncManager.getStatus().pendingCount === 0) {
+                        setSyncModalOpen(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl shadow-xs"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                    <span>{isSyncing ? 'Syncing...' : 'Retry Sync'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* User Profile & Settings Modal */}
       {settingsOpen && (

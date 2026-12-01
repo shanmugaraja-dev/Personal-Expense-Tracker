@@ -85,6 +85,27 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorizedCallback = handler;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export function isNetworkError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed')
+  );
+}
+
 export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getAuthToken();
   const authHeader: Record<string, string> = token
@@ -130,7 +151,7 @@ export async function apiFetch<T>(url: string, options?: RequestInit): Promise<T
         : errorObj?.error
         ? String(errorObj.error)
         : `Request failed with status ${res.status}`;
-    throw new Error(errMsg);
+    throw new ApiError(errMsg, res.status);
   }
 
   return parsed as T;

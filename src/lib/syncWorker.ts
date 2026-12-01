@@ -1,12 +1,20 @@
 // Background Sync Worker & Offline Network Hook
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { getSyncQueue, removeSyncItem } from './offlineDb';
-import { apiFetch, getAuthToken } from './format';
+import {
+  clearSyncQueue,
+  getSyncQueue,
+  removeSyncItem,
+  updateSyncItemError,
+  type SyncQueueItem,
+} from './offlineDb';
+import { ApiError, apiFetch, getAuthToken, isNetworkError } from './format';
 
 export interface SyncStatus {
   isOnline: boolean;
   isSyncing: boolean;
   pendingCount: number;
+  pendingItems: SyncQueueItem[];
+  lastError: string | null;
   lastSyncTime: number | null;
 }
 
@@ -15,7 +23,8 @@ type SyncListener = (status: SyncStatus) => void;
 class SyncManager {
   private isOnline: boolean = typeof navigator !== 'undefined' ? navigator.onLine : true;
   private isSyncing: boolean = false;
-  private pendingCount: number = 0;
+  private pendingItems: SyncQueueItem[] = [];
+  private lastError: string | null = null;
   private lastSyncTime: number | null = null;
   private listeners: Set<SyncListener> = new Set();
   private refreshCallback: (() => Promise<void>) | null = null;
@@ -24,6 +33,7 @@ class SyncManager {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.isOnline = true;
+        this.lastError = null;
         this.notify();
         void this.processQueue();
       });
@@ -33,8 +43,12 @@ class SyncManager {
         this.notify();
       });
 
-      // Initial count check
-      void this.updatePendingCount();
+      // Check existing queue on startup and auto-sync if online with a valid session
+      void this.updatePendingCount().then((count) => {
+        if (count > 0 && navigator.onLine && getAuthToken()) {
+          void this.processQueue();
+        }
+      });
     }
   }
 
@@ -52,7 +66,9 @@ class SyncManager {
     return {
       isOnline: this.isOnline,
       isSyncing: this.isSyncing,
-      pendingCount: this.pendingCount,
+      pendingCount: this.pendingItems.length,
+      pendingItems: this.pendingItems,
+      lastError: this.lastError,
       lastSyncTime: this.lastSyncTime,
     };
   }
@@ -60,7 +76,7 @@ class SyncManager {
   public async updatePendingCount(): Promise<number> {
     try {
       const queue = await getSyncQueue();
-      this.pendingCount = queue.length;
+      this.pendingItems = queue;
       this.notify();
       return queue.length;
     } catch {
@@ -68,19 +84,36 @@ class SyncManager {
     }
   }
 
-  public async processQueue(): Promise<boolean> {
+  public async discardItem(id: string): Promise<void> {
+    await removeSyncItem(id);
+    this.lastError = null;
+    await this.updatePendingCount();
+  }
+
+  public async discardAll(): Promise<void> {
+    await clearSyncQueue();
+    this.lastError = null;
+    await this.updatePendingCount();
+  }
+
+  public async processQueue(manual = false): Promise<boolean> {
+    if (manual && typeof navigator !== 'undefined') {
+      this.isOnline = navigator.onLine;
+    }
     if (!this.isOnline || this.isSyncing) return false;
     const token = getAuthToken();
     if (!token) return false;
 
     const queue = await getSyncQueue();
+    this.pendingItems = queue;
     if (queue.length === 0) {
-      this.pendingCount = 0;
+      this.lastError = null;
       this.notify();
       return true;
     }
 
     this.isSyncing = true;
+    this.lastError = null;
     this.notify();
 
     let processedAny = false;
@@ -95,21 +128,20 @@ class SyncManager {
           await removeSyncItem(item.id);
           processedAny = true;
         } catch (err: any) {
-          // If it's a network disconnect error, abort the remaining queue for later
-          if (
-            err instanceof TypeError ||
-            err?.message?.includes('fetch') ||
-            err?.message?.includes('network') ||
-            err?.message?.includes('Failed to fetch')
-          ) {
-            this.isOnline = false;
+          if (err instanceof ApiError && err.status === 401) {
+            this.lastError = 'Session expired. Please sign in again.';
             break;
           }
-          // If it's a validation error (400/409), discard the corrupted sync item to avoid blocking the queue
-          if (err?.status >= 400 && err?.status < 500) {
-            console.warn('[SyncManager] Discarding invalid queued item:', item, err);
-            await removeSyncItem(item.id);
+
+          if (isNetworkError(err)) {
+            this.isOnline = false;
+            this.lastError = 'No internet connection. Will retry when online.';
+            break;
           }
+
+          const msg = err instanceof Error ? err.message : 'Sync failed.';
+          this.lastError = msg;
+          await updateSyncItemError(item.id, msg);
         }
       }
 
@@ -159,14 +191,26 @@ export function useNetworkSync(onRefreshBootstrap?: () => Promise<void>) {
   }, []);
 
   const syncNow = useCallback(async () => {
-    return await syncManager.processQueue();
+    return await syncManager.processQueue(true);
+  }, []);
+
+  const discardSyncItem = useCallback(async (id: string) => {
+    await syncManager.discardItem(id);
+  }, []);
+
+  const discardAllSyncItems = useCallback(async () => {
+    await syncManager.discardAll();
   }, []);
 
   return {
     isOnline: status.isOnline,
     isSyncing: status.isSyncing,
     pendingCount: status.pendingCount,
+    pendingItems: status.pendingItems,
+    lastError: status.lastError,
     lastSyncTime: status.lastSyncTime,
     syncNow,
+    discardSyncItem,
+    discardAllSyncItems,
   };
 }
