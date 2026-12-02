@@ -131,6 +131,7 @@ export interface BootstrapData {
     totalExpenses: number;
   };
   recentTransactions: UnifiedTransaction[];
+  transfers?: AccountTransfer[];
 }
 
 export interface AuditLogEntry {

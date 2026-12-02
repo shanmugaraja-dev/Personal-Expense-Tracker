@@ -50,6 +50,7 @@ import {
   invalidateDataCaches,
   setCachedBootstrapMonth,
   setCachedTransactions,
+  setCachedTransfers,
   setInFlightTransactionsFetch,
 } from './lib/cache';
 import { syncManager, useNetworkSync } from './lib/syncWorker';
@@ -82,7 +83,11 @@ export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapData | null>(() => {
     try {
       const raw = localStorage.getItem('mm_bootstrap_cache');
-      return raw ? JSON.parse(raw) : null;
+      const parsed: BootstrapData | null = raw ? JSON.parse(raw) : null;
+      if (parsed?.user?.id && parsed.transfers) {
+        setCachedTransfers(parsed.user.id, parsed.transfers);
+      }
+      return parsed;
     } catch {
       return null;
     }
@@ -163,6 +168,9 @@ export default function App() {
       setCurrentUser(data.user);
       if (data.periodSummary?.selectedMonth) {
         setCachedBootstrapMonth(data.user.id, data.periodSummary.selectedMonth, data);
+      }
+      if (data.transfers) {
+        setCachedTransfers(data.user.id, data.transfers);
       }
     }
     if (data.periodSummary) {

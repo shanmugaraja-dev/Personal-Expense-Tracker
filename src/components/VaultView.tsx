@@ -92,12 +92,15 @@ export const VaultView: React.FC<VaultViewProps> = ({
       (b.nickname && b.nickname.toLowerCase().includes('cash'))
   );
 
-  const fetchTransfers = async () => {
+  const fetchTransfers = async (forceRefresh = false) => {
     const cached = getCachedTransfers(userId);
+    if (cached && !forceRefresh) {
+      setTransfers(cached);
+      setLoadingTransfers(false);
+      return;
+    }
     if (!cached) {
       setLoadingTransfers(true);
-    } else {
-      setTransfers(cached);
     }
     try {
       const res = await apiFetch<{ transfers: AccountTransfer[] }>('/api/transfers');
@@ -113,7 +116,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   useEffect(() => {
     if (subTab === 'transfers') {
-      void fetchTransfers();
+      void fetchTransfers(false);
     }
   }, [subTab]);
 
@@ -373,7 +376,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       await apiFetch(`/api/transfers/${transferId}/reverse`, { method: 'POST' });
       setSuccess('Transfer reversed.');
       await onRefresh();
-      await fetchTransfers();
+      await fetchTransfers(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to reverse transfer.');
     } finally {

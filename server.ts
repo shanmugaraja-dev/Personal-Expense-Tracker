@@ -664,20 +664,35 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       `,
       args: hasPeriod ? [userId, selectedMonth] : [userId],
     },
+    // 11: transfers
+    {
+      sql: `
+        SELECT
+          t.*,
+          b1.bank_name AS from_bank_name,
+          b2.bank_name AS to_bank_name
+        FROM account_transfers t
+        JOIN bank_accounts b1 ON b1.id = t.from_bank_id
+        JOIN bank_accounts b2 ON b2.id = t.to_bank_id
+        WHERE t.user_id = ?
+        ORDER BY t.transfer_date DESC, t.id DESC
+      `,
+      args: [userId],
+    },
   ];
 
   if (hasPeriod) {
-    // 11: pInc
+    // 12: pInc
     stmts.push({
       sql: `SELECT COALESCE(SUM(total_amount), 0) as s FROM income_transactions WHERE user_id = ? AND month = ?`,
       args: [userId, selectedMonth],
     });
-    // 12: pExp
+    // 13: pExp
     stmts.push({
       sql: `SELECT COALESCE(SUM(amount), 0) as s FROM expense_transactions WHERE user_id = ? AND month = ?`,
       args: [userId, selectedMonth],
     });
-    // 13: periodSpentRows by category
+    // 14: periodSpentRows by category
     stmts.push({
       sql: `SELECT category_id, SUM(amount) AS total
             FROM expense_transactions
@@ -704,11 +719,12 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
   const recentExpenses = (results[10] || []) as Array<
     ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }
   >;
+  const transfers = (results[11] || []) as any[];
 
-  const pInc = hasPeriod ? ((results[11]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
-  const pExp = hasPeriod ? ((results[12]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
+  const pInc = hasPeriod ? ((results[12]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
+  const pExp = hasPeriod ? ((results[13]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
   const periodSpentRows = hasPeriod
-    ? ((results[13] || []) as Array<{ category_id: number; total: number }>)
+    ? ((results[14] || []) as Array<{ category_id: number; total: number }>)
     : [];
 
   let recentAllocRows: Array<{
@@ -787,6 +803,10 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       totalExpenses: roundMoney(expAgg.totalExpenses),
     },
     recentTransactions,
+    transfers: transfers.map((t) => ({
+      ...t,
+      amount: roundMoney(t.amount),
+    })),
   };
 }
 

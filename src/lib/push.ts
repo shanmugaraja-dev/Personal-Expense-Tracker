@@ -17,6 +17,20 @@ export async function isPushNotificationSupported(): Promise<boolean> {
 
 export async function getSubscriptionStatus(): Promise<boolean> {
   try {
+    if (
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      Notification.permission !== 'granted' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window)
+    ) {
+      return false;
+    }
+
+    const reg = await navigator.serviceWorker.ready;
+    const localSub = await reg.pushManager.getSubscription();
+    if (!localSub) return false;
+
     const res = await apiFetch<{ subscribed: boolean }>('/api/notifications/status');
     return res.subscribed;
   } catch {
@@ -68,17 +82,23 @@ export async function subscribeToPushNotifications(): Promise<{ success: boolean
 }
 
 export async function unsubscribeFromPushNotifications(): Promise<void> {
+  let endpoint: string | undefined;
   if ('serviceWorker' in navigator) {
-    const reg = await navigator.serviceWorker.ready;
-    const subscription = await reg.pushManager.getSubscription();
-    if (subscription) {
-      await subscription.unsubscribe();
-      await apiFetch('/api/notifications/unsubscribe', {
-        method: 'POST',
-        body: JSON.stringify({ endpoint: subscription.endpoint }),
-      });
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const subscription = await reg.pushManager.getSubscription();
+      if (subscription) {
+        endpoint = subscription.endpoint;
+        await subscription.unsubscribe();
+      }
+    } catch {
+      // Proceed to clear server subscription regardless
     }
   }
+  await apiFetch('/api/notifications/unsubscribe', {
+    method: 'POST',
+    body: JSON.stringify(endpoint ? { endpoint } : {}),
+  });
 }
 
 export async function sendTestPushNotification(): Promise<void> {

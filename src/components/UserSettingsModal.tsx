@@ -19,10 +19,16 @@ import type { AuthUser } from '../types';
 import { useTheme } from '../lib/theme';
 import {
   getSubscriptionStatus,
+  isPushNotificationSupported,
   subscribeToPushNotifications,
   unsubscribeFromPushNotifications,
   sendTestPushNotification,
 } from '../lib/push';
+import {
+  clearDeferredInstallPrompt,
+  getDeferredInstallPrompt,
+  subscribePwaInstallPrompt,
+} from '../lib/pwaInstall';
 
 interface UserSettingsModalProps {
   isOpen: boolean;
@@ -42,10 +48,17 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const { resolvedTheme, toggleTheme } = useTheme();
 
   const [pushActive, setPushActive] = useState<boolean>(false);
+  const [pushSupported, setPushSupported] = useState<boolean>(true);
+  const [pushBlocked, setPushBlocked] = useState<boolean>(false);
   const [pushLoading, setPushLoading] = useState<boolean>(false);
   const [testPushLoading, setTestPushLoading] = useState<boolean>(false);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [installPrompt, setInstallPrompt] = useState<any>(() => getDeferredInstallPrompt());
   const [isStandalone, setIsStandalone] = useState<boolean>(false);
+
+  const isIOS =
+    typeof navigator !== 'undefined' &&
+    /iPad|iPhone|iPod/.test(navigator.userAgent) &&
+    !(window as any).MSStream;
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null
@@ -62,16 +75,20 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       (window.navigator as any).standalone === true;
     setIsStandalone(isPwa);
 
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e);
-    };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    const unsubscribeInstall = subscribePwaInstallPrompt((promptEvt) => {
+      setInstallPrompt(promptEvt);
+    });
 
+    void isPushNotificationSupported().then((supported) => {
+      setPushSupported(supported);
+      if (supported && 'Notification' in window) {
+        setPushBlocked(Notification.permission === 'denied');
+      }
+    });
     void getSubscriptionStatus().then(setPushActive);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      unsubscribeInstall();
     };
   }, [isOpen]);
 
@@ -84,16 +101,20 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
       if (pushActive) {
         await unsubscribeFromPushNotifications();
         setPushActive(false);
-        setFeedback({ type: 'success', message: '9:00 PM reminder turned off.' });
+        setFeedback({ type: 'success', message: 'Daily 9:00 PM reminder turned off.' });
       } else {
         await subscribeToPushNotifications();
+        setPushBlocked(false);
         setPushActive(true);
         setFeedback({
           type: 'success',
-          message: '9:00 PM reminder active.',
+          message: 'Daily 9:00 PM reminder enabled.',
         });
       }
     } catch (err: any) {
+      if ('Notification' in window) {
+        setPushBlocked(Notification.permission === 'denied');
+      }
       setFeedback({
         type: 'error',
         message: err?.message || 'Failed to update reminder.',
@@ -121,10 +142,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
   const handleInstallPwa = async () => {
     if (!installPrompt) return;
-    installPrompt.prompt();
+    await installPrompt.prompt();
     const { outcome } = await installPrompt.userChoice;
     if (outcome === 'accepted') {
       setIsStandalone(true);
+      clearDeferredInstallPrompt();
       setInstallPrompt(null);
       setFeedback({ type: 'success', message: 'App installed to Home Screen.' });
     }
@@ -244,9 +266,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
           {/* 9 PM Daily Reminder Row */}
           <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0 pr-2">
               <div
-                className={`p-2 rounded-xl ${
+                className={`p-2 rounded-xl shrink-0 ${
                   pushActive
                     ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
                     : 'bg-white dark:bg-slate-700/80 text-slate-500 dark:text-slate-400'
@@ -254,17 +276,23 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               >
                 <Bell className="w-4 h-4" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-900 dark:text-white">
-                  9:00 PM Reminder
+                  Daily 9:00 PM Reminder
                 </div>
-                <div className="text-[10px] text-slate-400">
-                  {pushActive ? 'Active' : 'Off'}
+                <div className="text-[10px] text-slate-400 truncate">
+                  {!pushSupported
+                    ? 'Not supported in this browser'
+                    : pushBlocked
+                    ? 'Blocked in browser settings'
+                    : pushActive
+                    ? 'Active • Reminds if no logs today'
+                    : 'Off • Reminds if no logs today'}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               {pushActive && (
                 <button
                   type="button"
@@ -279,9 +307,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
               <button
                 type="button"
-                disabled={pushLoading}
+                role="switch"
+                aria-checked={pushActive}
+                aria-label="Toggle Daily 9:00 PM Reminder"
+                disabled={pushLoading || !pushSupported}
                 onClick={handleTogglePush}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 ${
                   pushActive ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
                 }`}
               >
@@ -295,32 +326,41 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           </div>
 
           {/* Home Screen App Row */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/80 text-blue-600 dark:text-blue-400 shadow-xs">
+          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/80 text-blue-600 dark:text-blue-400 shadow-xs shrink-0">
                 <Smartphone className="w-4 h-4" />
               </div>
-              <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                Home Screen App
-              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  Home Screen App
+                </div>
+                {!isStandalone && !installPrompt && (
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {isIOS
+                      ? 'Tap Share → Add to Home Screen'
+                      : 'Chrome menu (⋮) → Add to Home screen → Install'}
+                  </div>
+                )}
+              </div>
             </div>
 
             {isStandalone ? (
-              <span className="px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 rounded-full">
+              <span className="px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/60 rounded-full shrink-0">
                 Installed
               </span>
             ) : installPrompt ? (
               <button
                 type="button"
                 onClick={handleInstallPwa}
-                className="px-3 py-1 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs flex items-center gap-1 active:scale-95 transition-all"
+                className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs flex items-center gap-1 active:scale-95 transition-all shrink-0"
               >
                 <Download className="w-3 h-3" />
                 <span>Install</span>
               </button>
             ) : (
-              <span className="text-[11px] text-slate-400">
-                Share → Add to Home
+              <span className="text-[11px] font-medium text-slate-400 shrink-0">
+                {isIOS ? 'Share → Add' : 'Menu (⋮)'}
               </span>
             )}
           </div>

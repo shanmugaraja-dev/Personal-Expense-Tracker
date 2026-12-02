@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
-  Mic,
-  MicOff,
   Send,
   CheckCircle2,
   AlertCircle,
@@ -16,7 +14,7 @@ import {
   ExternalLink,
   Calendar,
 } from 'lucide-react';
-import { apiFetch, formatINR, todayISO, formatDateShort, roundMoney } from '../lib/format';
+import { apiFetch, formatINR, todayISO, formatDateShort } from '../lib/format';
 import { enqueueSyncItem } from '../lib/offlineDb';
 import { syncManager } from '../lib/syncWorker';
 import type { AiParsedExpenseItem } from '../types';
@@ -33,8 +31,6 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
   autoParse = false,
 }) => {
   const [inputText, setInputText] = useState(initialText);
-  const [isListening, setIsListening] = useState(false);
-  const [speechSupported, setSpeechSupported] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -43,40 +39,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('gemini_api_key') || '');
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
 
-  const recognitionRef = useRef<any>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  // Setup Web Speech Recognition
-  useEffect(() => {
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    if (SpeechRecognition) {
-      setSpeechSupported(true);
-      const recognition = new SpeechRecognition();
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      recognition.lang = 'en-IN';
-
-      recognition.onresult = (event: any) => {
-        let transcript = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript;
-        }
-        setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript));
-      };
-
-      recognition.onerror = () => {
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        setIsListening(false);
-      };
-
-      recognitionRef.current = recognition;
-    }
-  }, []);
 
   // Auto-focus input & handle initial shared text
   useEffect(() => {
@@ -87,22 +50,6 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
       void handleParse(initialText);
     }
   }, [initialText, autoParse]);
-
-  const toggleListening = () => {
-    if (!recognitionRef.current) return;
-    if (isListening) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-    } else {
-      try {
-        recognitionRef.current.start();
-        setIsListening(true);
-        if ('vibrate' in navigator) navigator.vibrate(50);
-      } catch {
-        setIsListening(false);
-      }
-    }
-  };
 
   const handleParse = async (textToParse?: string) => {
     const text = (textToParse ?? inputText).trim();
@@ -298,38 +245,14 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
           <>
             {/* Input Card */}
             <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-3">
-              <div className="relative">
-                <textarea
-                  ref={textareaRef}
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  placeholder="e.g. coffee 60, lunch 220 from SBI, salary 80000"
-                  rows={3}
-                  className="w-full p-3.5 text-sm rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
-                />
-
-                {speechSupported && (
-                  <button
-                    type="button"
-                    onClick={toggleListening}
-                    className={`absolute bottom-3 right-3 p-2 rounded-xl transition-all shadow-sm ${
-                      isListening
-                        ? 'bg-rose-500 text-white animate-pulse ring-4 ring-rose-500/20'
-                        : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
-                    }`}
-                    title={isListening ? 'Stop listening' : 'Speak to record'}
-                  >
-                    {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                  </button>
-                )}
-              </div>
-
-              {isListening && (
-                <p className="text-[11px] text-rose-500 font-semibold flex items-center gap-1.5 animate-pulse">
-                  <span className="w-2 h-2 rounded-full bg-rose-500" />
-                  Listening... Speak your expenses or income now
-                </p>
-              )}
+              <textarea
+                ref={textareaRef}
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="e.g. coffee 60, lunch 220"
+                rows={3}
+                className="w-full p-3.5 text-sm rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+              />
 
               {parseError && (
                 <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">

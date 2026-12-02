@@ -1,7 +1,10 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { ThemeProvider } from './lib/theme';
+import { initPwaInstallListener } from './lib/pwaInstall';
 import './index.css';
+
+initPwaInstallListener();
 
 // Register PWA service worker for offline shell and push notifications
 if ('serviceWorker' in navigator) {

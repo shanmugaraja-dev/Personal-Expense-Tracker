@@ -1012,23 +1012,18 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
           {/* ================= TAB 1: AI QUICK ================= */}
           {activeTab === 'ai' && (
-            <div className="space-y-4">
-              <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/80 rounded-2xl space-y-1">
-                <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
-                  <Sparkles className="w-4 h-4 text-amber-500" />
-                  <span>Gemini Natural Language Entry (Expense & Income)</span>
-                </div>
-                <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
-                  Type naturally: <span className="italic font-medium">"salary 75000 in sbi, chai 20, dinner 450 with team, petrol 500"</span>
-                </p>
+            <div className="space-y-3.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                <span>AI Quick Entry</span>
               </div>
 
               <textarea
                 rows={3}
-                placeholder="salary 75000 in sbi&#10;petrol 500&#10;groceries 1200&#10;freelance 15000"
+                placeholder="e.g. lunch 250, petrol 500, salary 50000"
                 value={aiText}
                 onChange={(e) => setAiText(e.target.value)}
-                className="w-full p-3 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 font-mono-num"
+                className="w-full p-3.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:ring-2 focus:ring-indigo-500 font-mono-num"
               />
 
               {parsedAiItems.length === 0 ? (
@@ -1041,12 +1036,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   {aiParsing ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Parsing with Gemini...</span>
+                      <span>Parsing...</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4 text-amber-300" />
-                      <span>Parse Incomes & Expenses</span>
+                      <span>Parse</span>
                     </>
                   )}
                 </button>
