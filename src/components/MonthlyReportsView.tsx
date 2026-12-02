@@ -318,25 +318,25 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
 
             {/* Summary KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Total Income</div>
                 <div className="mt-1 text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num">
                   {formatINR(report.summary.totalIncome)}
                 </div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Total Expenses</div>
                 <div className="mt-1 text-lg font-extrabold text-rose-600 dark:text-rose-400 font-mono-num">
                   {formatINR(report.summary.totalExpenses)}
                 </div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Allocated to Envelopes</div>
                 <div className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white font-mono-num">
                   {formatINR(report.summary.totalAllocated)}
                 </div>
               </div>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Net Cash Flow</div>
                 <div
                   className={`mt-1 text-lg font-extrabold font-mono-num ${
@@ -353,7 +353,7 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
             <ReportCharts report={report} />
 
             {/* Backup & Export Actions */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+            <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Data Backups & Export
               </h3>

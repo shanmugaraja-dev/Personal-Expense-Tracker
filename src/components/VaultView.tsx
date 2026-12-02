@@ -459,10 +459,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
       {subTab === 'accounts' && (
         <div className="space-y-4">
           {/* Mobile-First Total Available Balance Hero Card */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xs space-y-4">
+          <div className="bg-gradient-to-br from-white via-blue-50/35 to-indigo-50/40 dark:from-[#111827] dark:via-[#111827] dark:to-blue-950/30 border border-slate-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-xs space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   Total Available Balance
                 </div>
                 <div className="mt-1 text-3xl sm:text-4xl font-black text-slate-900 dark:text-white font-mono-num tracking-tight tabular-nums">
@@ -472,7 +472,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   Across {bankAccounts.length} active account{bankAccounts.length === 1 ? '' : 's'}
                 </p>
               </div>
-              <div className="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl bg-blue-100/80 dark:bg-blue-500/15 border border-blue-200/60 dark:border-blue-400/20 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <Building2 className="w-5 h-5" />
               </div>
             </div>
@@ -557,30 +557,36 @@ export const VaultView: React.FC<VaultViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {bankAccounts.map((b) => {
               const isCash = b.bank_name.toLowerCase().includes('cash') || (b.nickname && b.nickname.toLowerCase().includes('cash'));
+              const positiveTotal = bankAccounts.reduce((acc, accItem) => acc + Math.max(0, accItem.current_balance), 0);
+              const sharePct =
+                positiveTotal > 0 && b.current_balance > 0
+                  ? Math.round((b.current_balance / positiveTotal) * 100)
+                  : 0;
+
               return (
                 <div
                   key={b.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 shadow-xs flex flex-col justify-between"
+                  className="p-4 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-white/[0.08] shadow-xs flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${isCash ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'}`}>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${isCash ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'}`}>
                           {isCash ? <Wallet className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
                         </div>
-                        <div>
-                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate max-w-[140px]">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
                             {b.bank_name}
                           </div>
                           {b.nickname && (
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {b.nickname}
                             </div>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={() => {
@@ -589,7 +595,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                             setEditNickname(b.nickname || '');
                             setEditOpening(String(b.opening_balance));
                           }}
-                          className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+                          className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                           title="Edit"
                         >
                           <Pencil className="w-3.5 h-3.5" />
@@ -597,7 +603,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleDeleteBank(b)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30"
                           title="Delete"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -606,19 +612,34 @@ export const VaultView: React.FC<VaultViewProps> = ({
                     </div>
 
                     <div className="mt-4">
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Current Balance</div>
-                      <div className="text-xl font-extrabold text-blue-600 dark:text-blue-400 font-mono-num mt-0.5">
+                      <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>Current Balance</span>
+                        {sharePct > 0 && (
+                          <span className="font-semibold text-slate-600 dark:text-slate-300 font-mono-num">
+                            {sharePct}% share
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xl font-extrabold text-blue-600 dark:text-blue-400 font-mono-num mt-0.5 tabular-nums">
                         {formatINR(b.current_balance)}
                       </div>
+                      {positiveTotal > 0 && (
+                        <div className="mt-2.5 w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${isCash ? 'bg-amber-500' : 'bg-blue-500'}`}
+                            style={{ width: `${Math.min(100, sharePct)}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>Opening: {formatINR(b.opening_balance)}</span>
+                  <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-mono-num">Opening: {formatINR(b.opening_balance)}</span>
                     <button
                       type="button"
                       onClick={onOpenTransfer}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline py-0.5"
                     >
                       Transfer
                     </button>
@@ -855,17 +876,35 @@ export const VaultView: React.FC<VaultViewProps> = ({
       )}
 
       {/* ================= SUBTAB: BUDGETS (WITHOUT ADD CATEGORY BUTTON) ================= */}
-      {subTab === 'budgets' && (
+      {subTab === 'budgets' && (() => {
+        const budgetedCats = categories.filter((c) => (c.monthly_budget || 0) > 0);
+        const totalCap = budgetedCats.reduce((acc, c) => acc + (c.monthly_budget || 0), 0);
+        const totalSpentOnCaps = budgetedCats.reduce((acc, c) => acc + (c.spent_in_period ?? c.spent_amount ?? 0), 0);
+        const overBudgetCount = categories.filter((c) => {
+          const spent = c.spent_in_period ?? c.spent_amount ?? 0;
+          const remaining = c.remaining_balance || 0;
+          const target = c.monthly_budget || 0;
+          return target > 0 ? spent > target : remaining < 0;
+        }).length;
+
+        return (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-white/[0.08] rounded-2xl p-4 shadow-xs">
             <div>
-              <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Monthly Category Budgets
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Set monthly spending caps for each category
+                {budgetedCats.length > 0
+                  ? `${budgetedCats.length} capped • ${formatINR(totalSpentOnCaps)} of ${formatINR(totalCap)} used`
+                  : 'Set monthly spending caps for each category'}
               </p>
             </div>
+            {overBudgetCount > 0 && (
+              <span className="self-start sm:self-auto px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300">
+                {overBudgetCount} over budget
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -881,13 +920,24 @@ export const VaultView: React.FC<VaultViewProps> = ({
               return (
                 <div
                   key={c.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 shadow-xs space-y-3"
+                  className={`p-4 rounded-2xl bg-white dark:bg-[#111827] border shadow-xs space-y-3 ${
+                    isOver
+                      ? 'border-rose-300 dark:border-rose-500/40'
+                      : 'border-slate-200/90 dark:border-white/[0.08]'
+                  }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-xs font-bold text-slate-900 dark:text-white">{c.name}</div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13px] font-bold text-slate-900 dark:text-white truncate">{c.name}</span>
+                        {isOver && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
+                            Over
+                          </span>
+                        )}
+                      </div>
                       {c.notes && (
-                        <div className="text-[10px] text-slate-400 truncate max-w-[180px]">{c.notes}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[180px]">{c.notes}</div>
                       )}
                     </div>
                     <button
@@ -896,18 +946,20 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         setBudgetModalCat(c);
                         setBudgetInput(String(c.monthly_budget || ''));
                       }}
-                      className="px-2 py-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 rounded-lg hover:bg-blue-100"
+                      className="px-2.5 py-1.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-500/20 shrink-0"
                     >
                       {target > 0 ? `Cap: ${formatINR(target)}` : 'Set Budget'}
                     </button>
                   </div>
 
                   <div>
-                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono-num mb-1">
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-slate-400 font-mono-num mb-1.5">
                       <span>Spent: {formatINR(spent)}</span>
-                      <span>Rem: {formatINR(remaining)}</span>
+                      <span className={remaining < 0 ? 'text-rose-600 dark:text-rose-400 font-semibold' : ''}>
+                        Rem: {formatINR(remaining)}
+                      </span>
                     </div>
-                    <div className="w-full h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all ${
                           isOver
@@ -925,7 +977,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
             })}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ================= SUBTAB: TRANSFERS ================= */}
       {subTab === 'transfers' && (

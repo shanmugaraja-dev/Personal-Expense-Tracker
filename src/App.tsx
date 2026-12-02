@@ -404,7 +404,7 @@ export default function App() {
 
   if (!authStatus.checked || validatingSession) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
         <div className="text-sm">Connecting to Money Manager...</div>
       </div>
     );
@@ -422,7 +422,7 @@ export default function App() {
 
   if (loading && !bootstrap) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
         <div className="text-sm">Loading Money Manager...</div>
       </div>
     );
@@ -430,7 +430,7 @@ export default function App() {
 
   if (loadError || !bootstrap) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6">
         <div className="max-w-md w-full border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 rounded-2xl p-6 text-center space-y-3">
           <div className="text-base font-bold text-red-800 dark:text-red-300">
             Database Connection Error
@@ -471,7 +471,7 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-500">
+          <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
             <div className="text-sm">Loading AI Widget...</div>
           </div>
         }
@@ -496,7 +496,7 @@ export default function App() {
   const userDisplay = currentUser?.display_name?.trim() || currentUser?.username || 'User';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex transition-colors">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 backdrop-blur-md">
         {/* Brand header */}
@@ -596,7 +596,7 @@ export default function App() {
       {/* Main View Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean, De-cluttered Top Header Bar */}
-        <header className="h-14 lg:h-16 px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/60 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30 transition-colors">
+        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#090d16]/85 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <div className="lg:hidden">
               <AppLogo size="sm" showText={false} />
@@ -738,41 +738,39 @@ export default function App() {
       {/* Mobile-First Bottom Navigation Bar with Prominent Floating (+) Quick Add Button */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80 pb-safe transition-colors shadow-lg shadow-slate-900/5"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0d1322]/95 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.08] pb-safe shadow-lg shadow-slate-900/5"
       >
         <div className="grid grid-cols-5 h-16 items-center px-1">
           {/* Tab 1: Home */}
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
               activePage === 'dashboard'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <LayoutDashboard className="w-5 h-5 stroke-[2.2]" />
-            <span className="text-[11px] tracking-tight">Home</span>
-            {activePage === 'dashboard' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
-            )}
+            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'dashboard' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
+              <LayoutDashboard className="w-5 h-5 stroke-[2.2]" />
+            </div>
+            <span className="text-[11px] tracking-tight leading-none">Home</span>
           </button>
 
           {/* Tab 2: Activity */}
           <button
             type="button"
             onClick={() => handleNavigate('history')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
               activePage === 'history'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <History className="w-5 h-5 stroke-[2.2]" />
-            <span className="text-[11px] tracking-tight">Activity</span>
-            {activePage === 'history' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
-            )}
+            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'history' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
+              <History className="w-5 h-5 stroke-[2.2]" />
+            </div>
+            <span className="text-[11px] tracking-tight leading-none">Activity</span>
           </button>
 
           {/* Center Action: Floating Tactile (+) Quick Add Button */}
@@ -792,34 +790,32 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('vault')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
               activePage === 'vault'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <Building2 className="w-5 h-5 stroke-[2.2]" />
-            <span className="text-[11px] tracking-tight">Vault</span>
-            {activePage === 'vault' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
-            )}
+            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'vault' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
+              <Building2 className="w-5 h-5 stroke-[2.2]" />
+            </div>
+            <span className="text-[11px] tracking-tight leading-none">Vault</span>
           </button>
 
           {/* Tab 5: Analytics */}
           <button
             type="button"
             onClick={() => handleNavigate('reports')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
+            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
               activePage === 'reports'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <BarChart3 className="w-5 h-5 stroke-[2.2]" />
-            <span className="text-[11px] tracking-tight">Reports</span>
-            {activePage === 'reports' && (
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 -mt-0.5"></span>
-            )}
+            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'reports' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
+              <BarChart3 className="w-5 h-5 stroke-[2.2]" />
+            </div>
+            <span className="text-[11px] tracking-tight leading-none">Reports</span>
           </button>
         </div>
       </nav>

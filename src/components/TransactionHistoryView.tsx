@@ -20,6 +20,7 @@ import {
   formatDateShort,
   formatINR,
   formatMonthLabel,
+  todayISO,
 } from '../lib/format';
 import {
   getCachedTransactions,
@@ -213,13 +214,89 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     setSearch('');
   };
 
+  const todayStr = useMemo(() => todayISO(), []);
+  const yesterdayStr = useMemo(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }, []);
+
+  const groupedTransactions = useMemo(() => {
+    const groups: Array<{
+      date: string;
+      label: string;
+      netTotal: number;
+      items: UnifiedTransaction[];
+    }> = [];
+    const byDate = new Map<string, typeof groups[number]>();
+
+    for (const tx of transactions) {
+      let grp = byDate.get(tx.date);
+      if (!grp) {
+        const label =
+          tx.date === todayStr
+            ? 'Today'
+            : tx.date === yesterdayStr
+            ? 'Yesterday'
+            : formatDateShort(tx.date);
+        grp = { date: tx.date, label, netTotal: 0, items: [] };
+        byDate.set(tx.date, grp);
+        groups.push(grp);
+      }
+      grp.items.push(tx);
+      grp.netTotal += tx.tx_type === 'income' ? tx.amount : -tx.amount;
+    }
+    return groups;
+  }, [transactions, todayStr, yesterdayStr]);
+
+  const activeFilterChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
+    if (monthFilter !== 'all') {
+      chips.push({
+        key: 'month',
+        label: formatMonthLabel(monthFilter),
+        onClear: () => setMonthFilter('all'),
+      });
+    }
+    if (bankFilter) {
+      const bank = bankAccounts.find((b) => String(b.id) === bankFilter);
+      chips.push({
+        key: 'bank',
+        label: bank?.bank_name || 'Account',
+        onClear: () => setBankFilter(''),
+      });
+    }
+    if (categoryFilter) {
+      const cat = categories.find((c) => String(c.id) === categoryFilter);
+      chips.push({
+        key: 'category',
+        label: cat?.name || 'Category',
+        onClear: () => setCategoryFilter(''),
+      });
+    }
+    if (search.trim()) {
+      chips.push({
+        key: 'search',
+        label: `"${search.trim()}"`,
+        onClear: () => setSearch(''),
+      });
+    }
+    return chips;
+  }, [monthFilter, bankFilter, categoryFilter, search, bankAccounts, categories]);
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
           Transaction Activity
         </h2>
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 font-mono-num">
+          {transactions.length} {transactions.length === 1 ? 'record' : 'records'}
+        </span>
       </div>
 
       {error && (
@@ -237,7 +314,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       )}
 
       {/* Search & Filter Bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
+      <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
@@ -313,7 +390,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         </div>
 
         {/* Filter Dropdowns (Desktop & expandable mobile) */}
-        <div className={`grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 ${showMobileFilters ? 'block' : 'hidden sm:grid'}`}>
+        <div className={`grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-white/[0.06] ${showMobileFilters ? 'grid' : 'hidden sm:grid'}`}>
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Month</label>
             <select
@@ -366,31 +443,64 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             <button
               type="button"
               onClick={resetFilters}
-              className="w-full px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 rounded-lg transition active:scale-95"
+              className="w-full px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 rounded-lg transition active:scale-95"
             >
               Reset Filters
             </button>
           </div>
         </div>
+
+        {/* Active Filter Chips */}
+        {activeFilterChips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {activeFilterChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onClear}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 active:scale-95 transition-all"
+              >
+                <span>{chip.label}</span>
+                <X className="w-3 h-3" />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      {/* Transactions List / Cards */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
-            {loading ? (
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                Loading transaction records...
+      {/* Date-Grouped Transactions List */}
+      {loading ? (
+        <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          Loading transaction records...
+        </div>
+      ) : groupedTransactions.length === 0 ? (
+        <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          No transactions found matching your criteria.
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {groupedTransactions.map((group) => (
+            <div key={group.date} className="space-y-1.5">
+              <div className="flex items-center justify-between px-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <span>{group.label}</span>
+                <span
+                  className={`font-mono-num ${
+                    group.netTotal >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {group.netTotal >= 0 ? '+' : ''}
+                  {formatINR(group.netTotal)}
+                </span>
               </div>
-            ) : transactions.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                No transactions found matching your criteria.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {transactions.map((tx) => (
+
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs divide-y divide-slate-100 dark:divide-white/[0.06]">
+                {group.items.map((tx) => (
                   <div
                     key={tx.uid}
                     onClick={() => setSelectedTx(tx)}
-                    className="p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 active:bg-slate-100 cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
+                    className="p-3.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] active:bg-slate-100 dark:active:bg-white/[0.05] cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div
@@ -404,11 +514,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                       </div>
 
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white truncate">
+                        <div className="font-bold text-slate-900 dark:text-white truncate text-[13px]">
                           {tx.tx_type === 'income' ? `${tx.source} Income` : tx.description || tx.category_name}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {formatDateShort(tx.date)} • {tx.category_name || tx.source} • {tx.bank_name}
+                          {tx.category_name || tx.source} • {tx.bank_name}
                         </div>
                       </div>
                     </div>
@@ -423,13 +533,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                           {tx.tx_type === 'income' ? '+' : '-'}
                           {formatINR(tx.amount)}
                         </div>
-                        <div className={`text-[10px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400'}`}>
+                        <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
                           {tx.tx_code === 'PENDING' ? 'Pending sync' : tx.tx_code}
                         </div>
                       </div>
 
                       {tx.tx_code !== 'PENDING' && (
-                        <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <div className="hidden sm:flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => setEditingTx(tx)}
@@ -452,8 +562,10 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Transaction Detail Drawer / Modal */}
       {selectedTx && (
@@ -498,30 +610,32 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const t = selectedTx;
-                  setSelectedTx(null);
-                  setConfirmDeleteTx(t);
-                }}
-                className="px-3.5 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl"
-              >
-                Delete
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const t = selectedTx;
-                  setSelectedTx(null);
-                  setEditingTx(t);
-                }}
-                className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
-              >
-                Edit
-              </button>
-            </div>
+            {selectedTx.tx_code !== 'PENDING' && (
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = selectedTx;
+                    setSelectedTx(null);
+                    setConfirmDeleteTx(t);
+                  }}
+                  className="px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl active:scale-95"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const t = selectedTx;
+                    setSelectedTx(null);
+                    setEditingTx(t);
+                  }}
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl active:scale-95"
+                >
+                  Edit
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

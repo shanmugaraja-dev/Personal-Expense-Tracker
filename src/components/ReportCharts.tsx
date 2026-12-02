@@ -126,7 +126,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
       {/* Row 1: Bar Chart & Donut */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Income vs Expenses Bar Chart */}
-        <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+        <div className="lg:col-span-7 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -278,7 +278,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
         </div>
 
         {/* Expense Donut Chart */}
-        <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+        <div className="lg:col-span-5 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between shadow-xs">
           <div className="mb-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Spending Share by Category
@@ -322,6 +322,9 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
                         strokeDashoffset={-seg.offset}
                         onMouseEnter={() => setHoveredSliceIdx(idx)}
                         onMouseLeave={() => setHoveredSliceIdx(null)}
+                        onClick={() =>
+                          setHoveredSliceIdx((prev) => (prev === idx ? null : idx))
+                        }
                         className="cursor-pointer transition-all duration-150"
                       />
                     ))}
@@ -341,17 +344,21 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
                 </div>
               </div>
 
-              <div className="flex-1 w-full space-y-1.5">
+              <div className="flex-1 w-full space-y-1">
                 {donutSegments.map((seg, idx) => (
-                  <div
+                  <button
+                    type="button"
                     key={seg.id + seg.name}
                     onMouseEnter={() => setHoveredSliceIdx(idx)}
                     onMouseLeave={() => setHoveredSliceIdx(null)}
-                    className={`flex items-center justify-between gap-2 text-xs px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                      hoveredSliceIdx === idx ? 'bg-slate-100 dark:bg-slate-800' : ''
+                    onClick={() =>
+                      setHoveredSliceIdx((prev) => (prev === idx ? null : idx))
+                    }
+                    className={`w-full min-h-[36px] flex items-center justify-between gap-2 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors text-left ${
+                      hoveredSliceIdx === idx ? 'bg-slate-100 dark:bg-slate-800/80' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span
                         className="w-2.5 h-2.5 rounded-sm shrink-0"
                         style={{ backgroundColor: seg.color }}
@@ -364,11 +371,11 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
                       <span className="text-slate-900 dark:text-white font-semibold">
                         {formatINR(seg.spent_in_period)}
                       </span>
-                      <span className="text-slate-400 w-8 text-right">
+                      <span className="text-slate-500 dark:text-slate-400 w-8 text-right">
                         {Math.round(seg.fraction * 100)}%
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -379,7 +386,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
       {/* Row 2: Category Bars & Bank Flows */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Category Allocated vs Spent */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -439,7 +446,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
         </div>
 
         {/* Bank Holdings & Flow */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
+        <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs">
           <div className="mb-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Account Cashflows & Holdings

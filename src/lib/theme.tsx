@@ -11,56 +11,60 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
-export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<Theme>(() => {
-    try {
-      const saved = localStorage.getItem('rupee_theme');
-      if (saved === 'light' || saved === 'dark' || saved === 'system') {
-        return saved;
-      }
-    } catch {
-      // ignore
+function getSavedTheme(): Theme {
+  try {
+    const saved = localStorage.getItem('rupee_theme');
+    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+      return saved;
     }
-    return 'system';
+  } catch {
+    // ignore
+  }
+  return 'system';
+}
+
+function resolveThemeValue(theme: Theme): 'light' | 'dark' {
+  if (theme === 'dark') return 'dark';
+  if (theme === 'light') return 'light';
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+}
+
+function applyThemeToDom(isDark: boolean): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.toggle('dark', isDark);
+  root.style.colorScheme = isDark ? 'dark' : 'light';
+  try {
+    let metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (!metaTheme) {
+      metaTheme = document.createElement('meta');
+      metaTheme.setAttribute('name', 'theme-color');
+      document.head.appendChild(metaTheme);
+    }
+    metaTheme.setAttribute('content', isDark ? '#090d16' : '#f8fafc');
+  } catch {
+    // ignore
+  }
+}
+
+export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [theme, setThemeState] = useState<Theme>(() => getSavedTheme());
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => {
+    const initial = resolveThemeValue(getSavedTheme());
+    applyThemeToDom(initial === 'dark');
+    return initial;
   });
 
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
-
   useEffect(() => {
-    const root = document.documentElement;
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
     const updateResolved = () => {
-      let isDark = false;
-      if (theme === 'dark') {
-        isDark = true;
-      } else if (theme === 'light') {
-        isDark = false;
-      } else {
-        isDark = mediaQuery.matches;
-      }
-
-      setResolvedTheme(isDark ? 'dark' : 'light');
-      if (isDark) {
-        root.classList.add('dark');
-        root.style.colorScheme = 'dark';
-      } else {
-        root.classList.remove('dark');
-        root.style.colorScheme = 'light';
-      }
-
-      // Dynamically update theme-color meta tag so PWA status/nav bars seamlessly match
-      try {
-        let metaTheme = document.querySelector('meta[name="theme-color"]');
-        if (!metaTheme) {
-          metaTheme = document.createElement('meta');
-          metaTheme.setAttribute('name', 'theme-color');
-          document.head.appendChild(metaTheme);
-        }
-        metaTheme.setAttribute('content', isDark ? '#090d16' : '#f8fafc');
-      } catch {
-        // ignore
-      }
+      const next = resolveThemeValue(theme);
+      setResolvedTheme(next);
+      applyThemeToDom(next === 'dark');
     };
 
     updateResolved();
@@ -70,6 +74,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme);
+    const next = resolveThemeValue(newTheme);
+    setResolvedTheme(next);
+    applyThemeToDom(next === 'dark');
     try {
       localStorage.setItem('rupee_theme', newTheme);
     } catch {

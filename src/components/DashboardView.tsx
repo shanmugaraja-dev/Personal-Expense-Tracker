@@ -32,6 +32,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Recent Transactions Filter & Search State
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'ai'>('all');
   const [txSearchQuery, setTxSearchQuery] = useState('');
+  const [showAllCategories, setShowAllCategories] = useState(false);
 
   const { categories, totals, periodSummary, recentTransactions } = data;
 
@@ -86,16 +87,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [recentTransactions, txTypeFilter, txSearchQuery]);
 
+  const orderedCategories = useMemo(() => {
+    return [...categories].sort((a, b) => {
+      const aSpent = selectedMonth === 'all' ? a.spent_amount : (a.spent_in_period || 0);
+      const bSpent = selectedMonth === 'all' ? b.spent_amount : (b.spent_in_period || 0);
+      const aActive = aSpent > 0 || a.monthly_budget > 0 ? 1 : 0;
+      const bActive = bSpent > 0 || b.monthly_budget > 0 ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return bSpent - aSpent;
+    });
+  }, [categories, selectedMonth]);
+
+  const visibleCategories = showAllCategories ? orderedCategories : orderedCategories.slice(0, 6);
+
   return (
-    <div className="space-y-6">
-      {/* ----------------- Modern Unified Executive Financial Hero ----------------- */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xs transition-all">
+    <div className="space-y-5 sm:space-y-6">
+      {/* ----------------- Modern Cash Flow Hero Card ----------------- */}
+      <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-xs">
         {/* Top Header Row: Period & Month Switcher */}
-        <div className="flex items-center justify-between gap-2 pb-3 sm:pb-4 border-b border-slate-100 dark:border-slate-800/80">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-white/[0.06]">
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-300 truncate">
-              Overview
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
+              Cash Flow
             </span>
           </div>
 
@@ -106,7 +120,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={handlePrevMonth}
                 disabled={currentMonthIndex >= availableMonths.length - 1}
-                className="w-7 h-7 flex items-center justify-center border border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-lg text-slate-600 dark:text-slate-300 transition-all active:scale-95"
+                className="w-8 h-8 flex items-center justify-center border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-600 dark:text-slate-300 transition-all active:scale-95"
                 title="Previous Month"
                 aria-label="Previous Month"
               >
@@ -117,7 +131,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <select
                   value={selectedMonth}
                   onChange={(e) => onMonthChange(e.target.value)}
-                  className="appearance-none pl-2.5 pr-6 py-1 text-xs font-bold bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-lg text-slate-900 dark:text-white outline-none cursor-pointer hover:border-slate-300 transition-all"
+                  className="appearance-none pl-3 pr-7 py-1.5 text-xs font-bold bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none cursor-pointer hover:border-slate-300 transition-all"
                 >
                   <option value={currentMonthISO}>{formatMonthLabel(currentMonthISO)}</option>
                   {availableMonths
@@ -129,14 +143,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     ))}
                   <option value="all">Lifetime</option>
                 </select>
-                <ChevronDown className="w-3 h-3 text-slate-400 absolute right-1.5 top-2 pointer-events-none" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-2 pointer-events-none" />
               </div>
 
               <button
                 type="button"
                 onClick={handleNextMonth}
                 disabled={currentMonthIndex <= 0}
-                className="w-7 h-7 flex items-center justify-center border border-slate-200 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-lg text-slate-600 dark:text-slate-300 transition-all active:scale-95"
+                className="w-8 h-8 flex items-center justify-center border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-600 dark:text-slate-300 transition-all active:scale-95"
                 title="Next Month"
                 aria-label="Next Month"
               >
@@ -146,83 +160,68 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
 
-        {/* Cash Flow Metrics Grid (Inflow / Outflow / Net) */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 pt-3.5">
-          {/* Tile 1: Inflow */}
-          <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60 flex items-center justify-between sm:flex-col sm:items-start sm:justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="p-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </span>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Inflow
-              </span>
-            </div>
-            <div className="text-right sm:text-left">
-              <div className="text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num tabular-nums">
-                +{formatINR(displayIncome)}
+        {/* Focal Net Flow + Side-by-Side Inflow / Outflow */}
+        <div className="pt-4 space-y-3.5">
+          {/* Primary Focal Metric: Net Cash Flow */}
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <PiggyBank className="w-3.5 h-3.5 text-blue-500" />
+                <span>Net Flow • {monthLabel}</span>
               </div>
-              <p className="text-[10px] text-slate-400 truncate">Inflows in {monthLabel}</p>
-            </div>
-          </div>
-
-          {/* Tile 2: Outflow */}
-          <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60 flex items-center justify-between sm:flex-col sm:items-start sm:justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="p-1 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400">
-                <ArrowDownRight className="w-3.5 h-3.5" />
-              </span>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Outflow
-              </span>
-            </div>
-            <div className="text-right sm:text-left">
-              <div className="text-base sm:text-lg font-extrabold text-rose-600 dark:text-rose-400 font-mono-num tabular-nums">
-                -{formatINR(displayExpenses)}
-              </div>
-              <p className="text-[10px] text-slate-400 truncate">Spent in {monthLabel}</p>
-            </div>
-          </div>
-
-          {/* Tile 3: Net Cash Flow */}
-          <div className="p-3 sm:p-3.5 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800/60 flex items-center justify-between sm:flex-col sm:items-start sm:justify-between gap-2">
-            <div className="flex items-center justify-between w-full">
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`p-1 rounded-md ${
-                    displayNet >= 0
-                      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
-                      : 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400'
-                  }`}
-                >
-                  <PiggyBank className="w-3.5 h-3.5" />
-                </span>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Net Flow
-                </span>
-              </div>
-              <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                  displayNet >= 0
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
-                }`}
-              >
-                {displayNet >= 0 ? `${displaySavingsRate}% Saved` : 'Deficit'}
-              </span>
-            </div>
-            <div className="text-right sm:text-left">
               <div
-                className={`text-base sm:text-lg font-extrabold font-mono-num tabular-nums ${
+                className={`mt-1 text-3xl sm:text-4xl font-black font-mono-num tracking-tight tabular-nums ${
                   displayNet >= 0
-                    ? 'text-blue-600 dark:text-blue-400'
+                    ? 'text-slate-900 dark:text-white'
                     : 'text-amber-600 dark:text-amber-400'
                 }`}
               >
                 {displayNet >= 0 ? '+' : ''}
                 {formatINR(displayNet)}
               </div>
-              <p className="text-[10px] text-slate-400 truncate">Period Net Balance</p>
+            </div>
+
+            <span
+              className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                displayNet >= 0
+                  ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60'
+                  : 'bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/60'
+              }`}
+            >
+              {displayNet >= 0 ? `${displaySavingsRate}% Saved` : 'Deficit'}
+            </span>
+          </div>
+
+          {/* 2-Column Mobile Grid for Inflow / Outflow */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
+            {/* Tile 1: Inflow */}
+            <div className="p-3 sm:p-3.5 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40">
+              <div className="flex items-center gap-1.5">
+                <span className="p-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400">
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Inflow
+                </span>
+              </div>
+              <div className="mt-2 text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num tabular-nums truncate">
+                +{formatINR(displayIncome)}
+              </div>
+            </div>
+
+            {/* Tile 2: Outflow */}
+            <div className="p-3 sm:p-3.5 rounded-2xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/60 dark:border-rose-900/40">
+              <div className="flex items-center gap-1.5">
+                <span className="p-1 rounded-lg bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400">
+                  <ArrowDownRight className="w-3.5 h-3.5" />
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                  Outflow
+                </span>
+              </div>
+              <div className="mt-2 text-base sm:text-lg font-extrabold text-rose-600 dark:text-rose-400 font-mono-num tabular-nums truncate">
+                -{formatINR(displayExpenses)}
+              </div>
             </div>
           </div>
         </div>
@@ -240,14 +239,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('vault')}
-            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+            className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline py-1 px-2 -mr-2 rounded-lg"
           >
             Vault Budgets →
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
-          {categories.map((cat) => {
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3">
+          {visibleCategories.map((cat) => {
             const hasMonthlyBudget = cat.monthly_budget > 0;
             const spentThisPeriod = selectedMonth === 'all' ? cat.spent_amount : (cat.spent_in_period || 0);
             const pctOfBudget = hasMonthlyBudget
@@ -261,27 +260,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => onNavigate('add-expense', cat.id)}
                 role="button"
                 tabIndex={0}
-                className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-3.5 flex flex-col justify-between hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-xs transition-all active:scale-[0.99] cursor-pointer"
+                className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between hover:border-slate-300 dark:hover:border-white/20 hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      {cat.name}
-                    </span>
-                    <span className="text-xs font-black text-slate-900 dark:text-white font-mono-num tabular-nums shrink-0">
-                      {formatINR(spentThisPeriod)}
-                    </span>
+                <div className="space-y-1">
+                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
+                    {cat.name}
+                  </div>
+                  <div className="text-sm sm:text-base font-black text-slate-900 dark:text-white font-mono-num tabular-nums">
+                    {formatINR(spentThisPeriod)}
                   </div>
                 </div>
 
-                <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
                   {hasMonthlyBudget ? (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
                             isOverMonthlyBudget
-                              ? 'bg-rose-600'
+                              ? 'bg-rose-500'
                               : pctOfBudget >= 80
                               ? 'bg-amber-500'
                               : 'bg-emerald-500'
@@ -289,15 +286,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           style={{ width: `${pctOfBudget}%` }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono-num">
-                        <span>{isOverMonthlyBudget ? 'Over Budget' : `Cap: ${formatINR(cat.monthly_budget)}`}</span>
-                        <span>{pctOfBudget}%</span>
+                      <div className="flex items-center justify-between text-[11px] font-mono-num">
+                        <span className={isOverMonthlyBudget ? 'text-rose-500 font-semibold' : 'text-slate-500 dark:text-slate-400'}>
+                          {isOverMonthlyBudget ? 'Over' : `${formatINR(cat.monthly_budget)}`}
+                        </span>
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold">{pctOfBudget}%</span>
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between text-[10px] text-slate-400">
-                      <span>Available:</span>
-                      <span className={`font-mono-num font-semibold ${cat.remaining_balance < 0 ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>Avail</span>
+                      <span className={`font-mono-num font-semibold ${cat.remaining_balance < 0 ? 'text-rose-500' : 'text-slate-700 dark:text-slate-300'}`}>
                         {formatINR(cat.remaining_balance)}
                       </span>
                     </div>
@@ -307,6 +306,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             );
           })}
         </div>
+
+        {orderedCategories.length > 6 && (
+          <div className="mt-2.5 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setShowAllCategories((prev) => !prev)}
+              className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-full hover:bg-slate-50 dark:hover:bg-slate-800 transition-all active:scale-95"
+            >
+              {showAllCategories ? 'Show fewer categories' : `Show all ${orderedCategories.length} categories`}
+            </button>
+          </div>
+        )}
       </section>
 
       {/* ----------------- Recent Activity Section ----------------- */}
@@ -388,18 +399,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {filteredTransactions.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
             No transactions found matching your filters.
           </div>
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
-            {/* Responsive List / Table */}
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
+            {/* Responsive List */}
+            <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
               {filteredTransactions.map((tx) => (
                 <div
                   key={tx.uid}
                   onClick={() => onNavigate('history')}
-                  className="p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
+                  className="p-3.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] active:bg-slate-100 dark:active:bg-white/[0.05] cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
@@ -412,7 +423,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {tx.tx_type === 'income' ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-900 dark:text-white truncate">
+                      <div className="font-bold text-slate-900 dark:text-white truncate text-[13px]">
                         {tx.description || tx.source}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
@@ -430,7 +441,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {tx.tx_type === 'income' ? '+' : '-'}
                       {formatINR(tx.amount)}
                     </div>
-                    <div className={`text-[10px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400'}`}>
+                    <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
                       {tx.tx_code === 'PENDING' ? 'Pending sync' : tx.tx_code}
                     </div>
                   </div>
