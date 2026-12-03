@@ -16,6 +16,7 @@ import {
 import { AppSelect } from './AppSelect';
 import type { BankAccount, AccountTransfer } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO } from '../lib/format';
+import { useBackHandler } from '../lib/backNav';
 
 interface BankAccountsViewProps {
   bankAccounts: BankAccount[];
@@ -40,6 +41,8 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
 
   // Transfer State
   const [showTransferModal, setShowTransferModal] = useState(false);
+  useBackHandler(Boolean(editingBank), () => setEditingBank(null));
+  useBackHandler(showTransferModal, () => setShowTransferModal(false));
   const [fromBankId, setFromBankId] = useState<number>(0);
   const [toBankId, setToBankId] = useState<number>(0);
   const [transferAmount, setTransferAmount] = useState('');

@@ -22,6 +22,7 @@ import type {
   BatchExpensePayloadItem,
 } from '../types';
 import { apiFetch, formatINR, roundMoney, todayISO } from '../lib/format';
+import { useBackHandler } from '../lib/backNav';
 
 interface QuickAiExpenseModalProps {
   isOpen: boolean;
@@ -63,6 +64,8 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
       localStorage.setItem('user_gemini_api_key', apiKey.trim());
     }
   }, [apiKey]);
+
+  useBackHandler(isOpen, onClose);
 
   if (!isOpen) return null;
 

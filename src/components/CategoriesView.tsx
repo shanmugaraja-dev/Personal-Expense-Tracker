@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Plus, Pencil, Trash2, History, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import type { CategorySummary } from '../types';
 import { apiFetch, formatDateShort, formatINR } from '../lib/format';
+import { useBackHandler } from '../lib/backNav';
 
 interface CategoriesViewProps {
   categories: CategorySummary[];
@@ -52,6 +53,9 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
 
   const [historyData, setHistoryData] = useState<CategoryHistoryData | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
+
+  useBackHandler(Boolean(editingCat), () => setEditingCat(null));
+  useBackHandler(Boolean(historyData), () => setHistoryData(null));
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -7,6 +7,8 @@
     -webkit-tap-highlight-color: transparent;
     text-size-adjust: 100%;
     -webkit-text-size-adjust: 100%;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
   }
 
   body {
@@ -16,6 +18,8 @@
     background-color: #e9eef5;
     color: #0f172a;
     overflow-x: hidden;
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
     min-height: 100dvh;
     touch-action: manipulation;
   }

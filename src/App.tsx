@@ -25,6 +25,12 @@ import {
   setUnauthorizedHandler,
 } from './lib/format';
 import { useTheme } from './lib/theme';
+import {
+  initRootRouteState,
+  pushRouteState,
+  subscribeRoutePop,
+  useBackHandler,
+} from './lib/backNav';
 import { AppLogo } from './components/AppLogo';
 import { DashboardView } from './components/DashboardView';
 
@@ -136,6 +142,11 @@ export default function App() {
   // User Settings & Sync Queue Modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+
+  // Android / browser hardware & gesture back-stack for App-level modals
+  useBackHandler(Boolean(bootstrap && quickAddOpen), () => setQuickAddOpen(false));
+  useBackHandler(syncModalOpen, () => setSyncModalOpen(false));
+  useBackHandler(settingsOpen, () => setSettingsOpen(false));
 
   // Standalone Widget Mode for fast mobile quick notes
   const [widgetMode, setWidgetMode] = useState<boolean>(() => {
@@ -421,8 +432,10 @@ export default function App() {
       return;
     }
     if (page === 'banks' || page === 'categories') {
-      setVaultInitialTab(page === 'categories' ? 'categories' : 'accounts');
+      const nextVaultTab = page === 'categories' ? 'categories' : 'accounts';
+      setVaultInitialTab(nextVaultTab);
       setActivePage('vault');
+      pushRouteState({ page: 'vault', vaultTab: nextVaultTab });
       return;
     }
     if (page === 'vault') {
@@ -434,7 +447,32 @@ export default function App() {
     }
     setPreselectedCategoryId(categoryId);
     setActivePage(page);
+    pushRouteState({
+      page,
+      vaultTab: page === 'vault' ? 'accounts' : undefined,
+      categoryId,
+    });
   };
+
+  useEffect(() => {
+    if (widgetMode) return;
+    initRootRouteState({ page: 'dashboard', vaultTab: 'accounts', isRoot: true });
+    return subscribeRoutePop((route) => {
+      if (!route) {
+        setActivePage('dashboard');
+        setVaultInitialTab('accounts');
+        setHistoryInitialCardId(undefined);
+        setHistoryInitialBankId(undefined);
+        setPreselectedCategoryId(undefined);
+        return;
+      }
+      setActivePage(route.page);
+      setVaultInitialTab(route.vaultTab ?? 'accounts');
+      setHistoryInitialCardId(route.cardId);
+      setHistoryInitialBankId(route.bankId);
+      setPreselectedCategoryId(route.categoryId);
+    });
+  }, [widgetMode]);
 
   const openQuickAdd = (tab: 'expense' | 'income' | 'ai' | 'transfer' = 'ai') => {
     setQuickAddTab(tab);
@@ -756,6 +794,7 @@ export default function App() {
               onOpenCards={() => {
                 setVaultInitialTab('cards');
                 setActivePage('vault');
+                pushRouteState({ page: 'vault', vaultTab: 'cards' });
               }}
               onMonthChange={(m) => { void loadBootstrap(m); }}
               onRefresh={loadBootstrap}
@@ -779,17 +818,23 @@ export default function App() {
                 incomeCategories={bootstrap.incomeCategories}
                 totalBankBalance={bootstrap.totals.totalBankBalance}
                 initialSubTab={vaultInitialTab}
+                onSubTabChange={(nextTab) => {
+                  setVaultInitialTab(nextTab);
+                  pushRouteState({ page: 'vault', vaultTab: nextTab });
+                }}
                 onRefresh={loadBootstrap}
                 onOpenTransfer={() => openQuickAdd('transfer')}
                 onViewCardActivity={(cardId) => {
                   setHistoryInitialBankId(undefined);
                   setHistoryInitialCardId(cardId);
                   setActivePage('history');
+                  pushRouteState({ page: 'history', cardId });
                 }}
                 onViewBankActivity={(bankId) => {
                   setHistoryInitialCardId(undefined);
                   setHistoryInitialBankId(bankId);
                   setActivePage('history');
+                  pushRouteState({ page: 'history', bankId });
                 }}
               />
             )}

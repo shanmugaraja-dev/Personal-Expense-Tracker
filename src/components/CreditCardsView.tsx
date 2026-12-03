@@ -35,6 +35,7 @@ import {
 } from '../lib/format';
 import { applyOptimisticOfflineUpdate, enqueueSyncItem } from '../lib/offlineDb';
 import { syncManager } from '../lib/syncWorker';
+import { useBackHandler } from '../lib/backNav';
 
 interface CreditCardsViewProps {
   bankAccounts: BankAccount[];
@@ -88,6 +89,10 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   const [payNotes, setPayNotes] = useState('');
   const [reversingPayId, setReversingPayId] = useState<number | null>(null);
   const [showAllPayments, setShowAllPayments] = useState(false);
+
+  useBackHandler(capModalOpen, () => setCapModalOpen(false));
+  useBackHandler(cardModalOpen, () => setCardModalOpen(false));
+  useBackHandler(Boolean(payCard), () => setPayCard(null));
 
   const activeMonthLabel = useMemo(() => formatMonthLabel(currentMonthISO()), []);
   const cashCoversDebt = totalBankBalance >= summary.totalOutstanding;

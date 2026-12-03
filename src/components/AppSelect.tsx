@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { useBackHandler } from '../lib/backNav';
 
 export interface AppSelectOption {
   value: string;
@@ -42,6 +43,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
   id,
 }) => {
   const [open, setOpen] = useState(false);
+  useBackHandler(open, () => setOpen(false));
   const [search, setSearch] = useState('');
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 640 : true

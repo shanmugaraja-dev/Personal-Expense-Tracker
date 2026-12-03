@@ -29,6 +29,7 @@ import type {
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
 import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
+import { useBackHandler } from '../lib/backNav';
 import { CreditCardsView } from './CreditCardsView';
 import { AccountTransactionsSheet } from './AccountTransactionsSheet';
 
@@ -42,6 +43,7 @@ interface VaultViewProps {
   incomeCategories?: IncomeCategory[];
   totalBankBalance: number;
   initialSubTab?: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers';
+  onSubTabChange?: (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers') => void;
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
   onViewCardActivity?: (cardId: number) => void;
@@ -58,6 +60,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   incomeCategories = [],
   totalBankBalance,
   initialSubTab = 'accounts',
+  onSubTabChange,
   onRefresh,
   onOpenTransfer,
   onViewCardActivity,
@@ -68,6 +71,11 @@ export const VaultView: React.FC<VaultViewProps> = ({
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  const handleSelectSubTab = (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers') => {
+    setSubTab(tab);
+    onSubTabChange?.(tab);
+  };
   const [catSection, setCatSection] = useState<'expense' | 'income'>('expense');
 
   // Account Add / Edit State
@@ -103,6 +111,13 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [budgetModalCat, setBudgetModalCat] = useState<CategorySummary | null>(null);
   const [budgetInput, setBudgetInput] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
+
+  // Android / browser back-stack handlers for Vault overlays
+  useBackHandler(Boolean(ledgerBank), () => setLedgerBank(null));
+  useBackHandler(Boolean(budgetModalCat), () => setBudgetModalCat(null));
+  useBackHandler(Boolean(editingCat), () => setEditingCat(null));
+  useBackHandler(Boolean(editingIncomeCat), () => setEditingIncomeCat(null));
+  useBackHandler(Boolean(editingBank), () => setEditingBank(null));
 
   // Transfers List State
   const [transfers, setTransfers] = useState<AccountTransfer[]>(() => getCachedTransfers(userId) || []);
@@ -418,7 +433,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       <div className="p-1 bg-[#dce3ee] dark:bg-slate-800/80 border border-slate-300/60 dark:border-transparent rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1">
         <button
           type="button"
-          onClick={() => setSubTab('accounts')}
+          onClick={() => handleSelectSubTab('accounts')}
           className={`min-h-[44px] shrink-0 min-w-[74px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'accounts'
               ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
@@ -431,7 +446,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setSubTab('cards')}
+          onClick={() => handleSelectSubTab('cards')}
           className={`min-h-[44px] shrink-0 min-w-[70px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'cards'
               ? 'bg-[#f8fafc] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
@@ -444,7 +459,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setSubTab('categories')}
+          onClick={() => handleSelectSubTab('categories')}
           className={`min-h-[44px] shrink-0 min-w-[78px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'categories'
               ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
@@ -457,7 +472,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setSubTab('budgets')}
+          onClick={() => handleSelectSubTab('budgets')}
           className={`min-h-[44px] shrink-0 min-w-[72px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'budgets'
               ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
@@ -470,7 +485,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setSubTab('transfers')}
+          onClick={() => handleSelectSubTab('transfers')}
           className={`min-h-[44px] shrink-0 min-w-[76px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'transfers'
               ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'

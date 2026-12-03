@@ -33,6 +33,7 @@ import {
   setInFlightTransactionsFetch,
 } from '../lib/cache';
 import { getOfflineTransactions, saveOfflineTransactions } from '../lib/offlineDb';
+import { useBackHandler } from '../lib/backNav';
 import { EditExpenseModal } from './EditExpenseModal';
 import { EditIncomeModal } from './EditIncomeModal';
 
@@ -98,6 +99,10 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [editingTx, setEditingTx] = useState<UnifiedTransaction | null>(null);
   const [confirmDeleteTx, setConfirmDeleteTx] = useState<UnifiedTransaction | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  useBackHandler(Boolean(selectedTx), () => setSelectedTx(null));
+  useBackHandler(Boolean(confirmDeleteTx), () => setConfirmDeleteTx(null));
+  useBackHandler(Boolean(editingTx), () => setEditingTx(null));
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);

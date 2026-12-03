@@ -1,5 +1,5 @@
 // Money Manager PWA Service Worker
-const CACHE_NAME = 'moneymanager-v8';
+const CACHE_NAME = 'moneymanager-v9';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

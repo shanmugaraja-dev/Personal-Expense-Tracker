@@ -19,6 +19,7 @@ import type {
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, formatMonthLabel } from '../lib/format';
 import { getCachedTransactions } from '../lib/cache';
+import { useBackHandler } from '../lib/backNav';
 
 interface DashboardViewProps {
   data: BootstrapData;
@@ -42,6 +43,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Category Spends Sheet State
   const [categorySheetCat, setCategorySheetCat] = useState<CategorySummary | null>(null);
+  useBackHandler(Boolean(categorySheetCat), () => setCategorySheetCat(null));
   const [categorySheetItems, setCategorySheetItems] = useState<
     Array<{
       id: number;
