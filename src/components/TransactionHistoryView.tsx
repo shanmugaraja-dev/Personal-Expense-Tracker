@@ -636,8 +636,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                               Card
                             </span>
                           )}
+                          {isBillPay && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                              Bill Pay
+                            </span>
+                          )}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
                           {isBillPay
                             ? `Bill Payment • ${tx.bank_name} → ${tx.card_name}`
                             : isCardExp

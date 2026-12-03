@@ -249,11 +249,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="text-xs font-bold text-slate-900 dark:text-white">
                       Credit Cards
                     </span>
-                    <span className="text-xs font-extrabold font-mono-num text-indigo-600 dark:text-indigo-400">
-                      {formatINR(ccSum.totalOutstanding)} due
+                    <span
+                      className={`text-xs font-extrabold font-mono-num ${
+                        ccSum.totalStatementDue > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-indigo-600 dark:text-indigo-400'
+                      }`}
+                    >
+                      {ccSum.totalStatementDue > 0
+                        ? `${formatINR(ccSum.totalStatementDue)} due`
+                        : ccSum.totalOutstanding > 0
+                        ? `${formatINR(ccSum.totalOutstanding)} unbilled`
+                        : 'All clear'}
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
                     {nextDue
                       ? `${nextDue.card_name}: ${formatINR(nextDue.statement_due)} ${
                           nextDue.days_until_due < 0
@@ -262,7 +272,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             ? 'due today'
                             : `due in ${nextDue.days_until_due}d`
                         }`
-                      : `Available credit: ${formatINR(ccSum.totalAvailable)}`}
+                      : `Available limit: ${formatINR(ccSum.totalAvailable)}`}
                   </div>
                 </div>
               </div>
@@ -281,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {cap > 0 && (
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-mono-num">
-                  <span className="text-slate-500 dark:text-slate-400 font-sans">
+                  <span className="text-slate-600 dark:text-slate-300 font-sans font-medium">
                     Monthly CC Cap
                   </span>
                   <span
@@ -293,7 +303,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         : 'text-slate-700 dark:text-slate-200 font-semibold'
                     }
                   >
-                    {formatINR(ccSum.overallMonthSpent)} / {formatINR(cap)} ({ccSum.overallBudgetPct}%)
+                    {formatINR(ccSum.overallMonthSpent)} / {formatINR(cap)} •{' '}
+                    {isOver
+                      ? `Over ${formatINR(Math.abs(ccSum.overallBudgetRemaining))}`
+                      : `${formatINR(ccSum.overallBudgetRemaining)} left`}
                   </span>
                 </div>
                 <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -374,16 +387,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         />
                       </div>
                       <div className="flex items-center justify-between text-[11px] font-mono-num">
-                        <span className={isOverMonthlyBudget ? 'text-rose-500 font-semibold' : 'text-slate-500 dark:text-slate-400'}>
-                          {isOverMonthlyBudget ? 'Over' : `${formatINR(cat.monthly_budget)}`}
+                        <span className={isOverMonthlyBudget ? 'text-rose-500 font-semibold' : 'text-slate-600 dark:text-slate-300'}>
+                          {isOverMonthlyBudget ? 'Over' : `Cap ${formatINR(cat.monthly_budget)}`}
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400 font-semibold">{pctOfBudget}%</span>
+                        <span className="text-slate-600 dark:text-slate-300 font-semibold">{pctOfBudget}%</span>
                       </div>
                     </div>
                   ) : (
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>Avail</span>
-                      <span className={`font-mono-num font-semibold ${cat.remaining_balance < 0 ? 'text-rose-500' : 'text-slate-700 dark:text-slate-300'}`}>
+                    <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                      <span>Envelope</span>
+                      <span className={`font-mono-num font-semibold ${cat.remaining_balance < 0 ? 'text-rose-500 dark:text-rose-400' : 'text-slate-700 dark:text-slate-200'}`}>
                         {formatINR(cat.remaining_balance)}
                       </span>
                     </div>
@@ -529,8 +542,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             Card
                           </span>
                         )}
+                        {isBillPay && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                            Bill Pay
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
                         {formatDateShort(tx.date)} •{' '}
                         {isBillPay
                           ? `${tx.bank_name} → ${tx.card_name}`

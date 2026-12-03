@@ -127,16 +127,20 @@ export async function getCreditCardBootstrapData(
         unbilledSum += Number(exp.amount || 0);
       }
     }
-    const unbilled_amount = roundMoney(unbilledSum);
+    const rawUnbilled = roundMoney(unbilledSum);
     const month_spent = monthMap.get(Number(c.id)) || 0;
     const metrics = computeCardMetrics({
       creditLimit: Number(c.credit_limit || 0),
       currentOutstanding: Number(c.current_outstanding || 0),
-      unbilledAmount: unbilled_amount,
+      unbilledAmount: rawUnbilled,
       billingDay: Number(c.billing_day || 15),
       dueDay: Number(c.due_day || 5),
       refDateIso,
     });
+    const unbilled_amount = Math.max(
+      0,
+      roundMoney(Number(c.current_outstanding || 0) - metrics.statement_due)
+    );
 
     return {
       id: c.id,
