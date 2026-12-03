@@ -41,6 +41,7 @@ interface TransactionHistoryViewProps {
   bankAccounts: BankAccount[];
   creditCards?: CreditCard[];
   initialCardId?: number;
+  initialBankId?: number;
   categories: CategorySummary[];
   onRefreshBootstrap: () => Promise<void>;
 }
@@ -58,6 +59,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   bankAccounts,
   creditCards = [],
   initialCardId,
+  initialBankId,
   categories,
   onRefreshBootstrap,
 }) => {
@@ -66,7 +68,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [bankFilter, setBankFilter] = useState<string>(() =>
-    initialCardId ? `card:${initialCardId}` : ''
+    initialCardId ? `card:${initialCardId}` : initialBankId ? `bank:${initialBankId}` : ''
   );
   const [paymentModeFilter, setPaymentModeFilter] = useState<'all' | 'bank' | 'credit_card' | 'cc_payment'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('');
@@ -76,8 +78,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     if (initialCardId) {
       setBankFilter(`card:${initialCardId}`);
       setTypeFilter('all');
+    } else if (initialBankId) {
+      setBankFilter(`bank:${initialBankId}`);
+      setTypeFilter('all');
     }
-  }, [initialCardId]);
+  }, [initialCardId, initialBankId]);
 
   const [allTransactions, setAllTransactions] = useState<UnifiedTransaction[]>(() => {
     return getCachedTransactions(userId)?.transactions || [];

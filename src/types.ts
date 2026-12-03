@@ -43,6 +43,33 @@ export interface CreditCard {
   updated_at: string;
 }
 
+export interface BankLedgerItem {
+  uid: string;
+  id: number;
+  kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out';
+  direction: 'CREDIT' | 'DEBIT';
+  tx_code: string;
+  date: string;
+  month: string;
+  amount: number;
+  title: string;
+  subtitle: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface BankTransactionsResponse {
+  bank: BankAccount;
+  summary: {
+    totalCredits: number;
+    totalDebits: number;
+    netChange: number;
+    count: number;
+  };
+  months: string[];
+  transactions: BankLedgerItem[];
+}
+
 export interface CreditCardPayment {
   id: number;
   card_id: number;
@@ -160,6 +187,33 @@ export interface UnifiedTransaction {
   notes: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface BankLedgerItem {
+  uid: string;
+  id: number;
+  kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out';
+  direction: 'CREDIT' | 'DEBIT';
+  tx_code: string;
+  date: string;
+  month: string;
+  amount: number;
+  title: string;
+  subtitle: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface BankTransactionsResponse {
+  bank: BankAccount;
+  summary: {
+    totalCredits: number;
+    totalDebits: number;
+    netChange: number;
+    count: number;
+  };
+  months: string[];
+  transactions: BankLedgerItem[];
 }
 
 export interface AuthUser {

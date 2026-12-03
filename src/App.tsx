@@ -127,6 +127,7 @@ export default function App() {
     'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'
   >('accounts');
   const [historyInitialCardId, setHistoryInitialCardId] = useState<number | undefined>(undefined);
+  const [historyInitialBankId, setHistoryInitialBankId] = useState<number | undefined>(undefined);
 
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -429,6 +430,7 @@ export default function App() {
     }
     if (page === 'history') {
       setHistoryInitialCardId(undefined);
+      setHistoryInitialBankId(undefined);
     }
     setPreselectedCategoryId(categoryId);
     setActivePage(page);
@@ -780,7 +782,13 @@ export default function App() {
                 onRefresh={loadBootstrap}
                 onOpenTransfer={() => openQuickAdd('transfer')}
                 onViewCardActivity={(cardId) => {
+                  setHistoryInitialBankId(undefined);
                   setHistoryInitialCardId(cardId);
+                  setActivePage('history');
+                }}
+                onViewBankActivity={(bankId) => {
+                  setHistoryInitialCardId(undefined);
+                  setHistoryInitialBankId(bankId);
                   setActivePage('history');
                 }}
               />
@@ -791,6 +799,7 @@ export default function App() {
                 bankAccounts={bootstrap.bankAccounts}
                 creditCards={bootstrap.creditCards ?? []}
                 initialCardId={historyInitialCardId}
+                initialBankId={historyInitialBankId}
                 categories={bootstrap.categories}
                 onRefreshBootstrap={loadBootstrap}
               />

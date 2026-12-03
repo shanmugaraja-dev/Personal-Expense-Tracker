@@ -1494,6 +1494,294 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  app.get('/api/banks/:id/transactions', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const bankId = Number(req.params.id);
+      if (!Number.isInteger(bankId) || bankId <= 0) {
+        throw new HttpError(400, 'Invalid bank account ID.');
+      }
+
+      const bank = (await db
+        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+        .get(bankId, userId)) as BankAccountRow | undefined;
+      if (!bank) {
+        throw new HttpError(404, 'Bank account not found.');
+      }
+
+      const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : 'all';
+      const hasMonth = Boolean(monthParam && monthParam !== 'all' && isValidMonthStr(monthParam));
+
+      const incWhere = hasMonth
+        ? `user_id = ? AND bank_account_id = ? AND month = ?`
+        : `user_id = ? AND bank_account_id = ?`;
+      const incArgs = hasMonth ? [userId, bankId, monthParam] : [userId, bankId];
+
+      const expWhere = hasMonth
+        ? `e.user_id = ? AND e.bank_account_id = ? AND e.credit_card_id IS NULL AND e.month = ?`
+        : `e.user_id = ? AND e.bank_account_id = ? AND e.credit_card_id IS NULL`;
+      const expArgs = hasMonth ? [userId, bankId, monthParam] : [userId, bankId];
+
+      const payWhere = hasMonth
+        ? `p.user_id = ? AND p.from_bank_id = ? AND p.month = ?`
+        : `p.user_id = ? AND p.from_bank_id = ?`;
+      const payArgs = hasMonth ? [userId, bankId, monthParam] : [userId, bankId];
+
+      const trfWhere = hasMonth
+        ? `t.user_id = ? AND (t.from_bank_id = ? OR t.to_bank_id = ?) AND t.month = ?`
+        : `t.user_id = ? AND (t.from_bank_id = ? OR t.to_bank_id = ?)`;
+      const trfArgs = hasMonth ? [userId, bankId, bankId, monthParam] : [userId, bankId, bankId];
+
+      const stmts: Array<{ sql: string; args?: any[] }> = [
+        {
+          sql: `SELECT id, tx_code, source, total_amount, income_date, month, COALESCE(notes, '') AS notes, created_at
+                FROM income_transactions
+                WHERE ${incWhere}
+                ORDER BY income_date DESC, id DESC`,
+          args: incArgs,
+        },
+        {
+          sql: `SELECT e.id, e.tx_code, e.description, e.subcategory, e.amount, e.expense_date, e.month,
+                       COALESCE(e.notes, '') AS notes, e.created_at, c.name AS category_name
+                FROM expense_transactions e
+                JOIN categories c ON c.id = e.category_id
+                WHERE ${expWhere}
+                ORDER BY e.expense_date DESC, e.id DESC`,
+          args: expArgs,
+        },
+        {
+          sql: `SELECT p.id, p.tx_code, p.amount, p.payment_date, p.month, COALESCE(p.notes, '') AS notes, p.created_at,
+                       cc.card_name, COALESCE(cc.last4, '') AS card_last4
+                FROM credit_card_payments p
+                JOIN credit_cards cc ON cc.id = p.card_id
+                WHERE ${payWhere}
+                ORDER BY p.payment_date DESC, p.id DESC`,
+          args: payArgs,
+        },
+        {
+          sql: `SELECT t.id, t.tx_code, t.from_bank_id, t.to_bank_id, t.amount, t.transfer_date, t.month,
+                       COALESCE(t.notes, '') AS notes, t.created_at,
+                       b1.bank_name AS from_bank_name, COALESCE(b1.nickname, '') AS from_bank_nickname,
+                       b2.bank_name AS to_bank_name, COALESCE(b2.nickname, '') AS to_bank_nickname
+                FROM account_transfers t
+                JOIN bank_accounts b1 ON b1.id = t.from_bank_id
+                JOIN bank_accounts b2 ON b2.id = t.to_bank_id
+                WHERE ${trfWhere}
+                ORDER BY t.transfer_date DESC, t.id DESC`,
+          args: trfArgs,
+        },
+      ];
+
+      if (hasMonth) {
+        stmts.push({
+          sql: `SELECT DISTINCT month FROM income_transactions WHERE user_id = ? AND bank_account_id = ?
+                UNION
+                SELECT DISTINCT month FROM expense_transactions WHERE user_id = ? AND bank_account_id = ? AND credit_card_id IS NULL
+                UNION
+                SELECT DISTINCT month FROM credit_card_payments WHERE user_id = ? AND from_bank_id = ?
+                UNION
+                SELECT DISTINCT month FROM account_transfers WHERE user_id = ? AND (from_bank_id = ? OR to_bank_id = ?)
+                ORDER BY month DESC`,
+          args: [userId, bankId, userId, bankId, userId, bankId, userId, bankId, bankId],
+        });
+      }
+
+      const results = await db.readBatch(stmts);
+      const incomes = (results[0] || []) as Array<{
+        id: number;
+        tx_code: string;
+        source: string;
+        total_amount: number;
+        income_date: string;
+        month: string;
+        notes: string;
+        created_at: string;
+      }>;
+      const expenses = (results[1] || []) as Array<{
+        id: number;
+        tx_code: string;
+        description: string;
+        subcategory: string;
+        amount: number;
+        expense_date: string;
+        month: string;
+        notes: string;
+        created_at: string;
+        category_name: string;
+      }>;
+      const ccPayments = (results[2] || []) as Array<{
+        id: number;
+        tx_code: string;
+        amount: number;
+        payment_date: string;
+        month: string;
+        notes: string;
+        created_at: string;
+        card_name: string;
+        card_last4: string;
+      }>;
+      const transfers = (results[3] || []) as Array<{
+        id: number;
+        tx_code: string;
+        from_bank_id: number;
+        to_bank_id: number;
+        amount: number;
+        transfer_date: string;
+        month: string;
+        notes: string;
+        created_at: string;
+        from_bank_name: string;
+        from_bank_nickname: string;
+        to_bank_name: string;
+        to_bank_nickname: string;
+      }>;
+
+      type BankLedgerEntry = {
+        uid: string;
+        id: number;
+        kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out';
+        direction: 'CREDIT' | 'DEBIT';
+        tx_code: string;
+        date: string;
+        month: string;
+        amount: number;
+        title: string;
+        subtitle: string;
+        notes: string;
+        created_at: string;
+      };
+
+      const transactions: BankLedgerEntry[] = [];
+      let totalCredits = 0;
+      let totalDebits = 0;
+
+      for (const inc of incomes) {
+        const amt = roundMoney(inc.total_amount);
+        totalCredits += amt;
+        transactions.push({
+          uid: `income-${inc.id}`,
+          id: inc.id,
+          kind: 'income',
+          direction: 'CREDIT',
+          tx_code: inc.tx_code,
+          date: inc.income_date,
+          month: inc.month,
+          amount: amt,
+          title: inc.source ? `${inc.source} Income` : 'Income',
+          subtitle: 'Income Deposit',
+          notes: inc.notes || '',
+          created_at: inc.created_at,
+        });
+      }
+
+      for (const exp of expenses) {
+        const amt = roundMoney(exp.amount);
+        totalDebits += amt;
+        transactions.push({
+          uid: `expense-${exp.id}`,
+          id: exp.id,
+          kind: 'expense',
+          direction: 'DEBIT',
+          tx_code: exp.tx_code,
+          date: exp.expense_date,
+          month: exp.month,
+          amount: amt,
+          title: exp.description || exp.category_name,
+          subtitle: exp.subcategory ? `${exp.category_name} • ${exp.subcategory}` : exp.category_name,
+          notes: exp.notes || '',
+          created_at: exp.created_at,
+        });
+      }
+
+      for (const pay of ccPayments) {
+        const amt = roundMoney(pay.amount);
+        totalDebits += amt;
+        const cardLabel = `${pay.card_name}${pay.card_last4 ? ` ••${pay.card_last4}` : ''}`;
+        transactions.push({
+          uid: `cc-payment-${pay.id}`,
+          id: pay.id,
+          kind: 'cc_payment',
+          direction: 'DEBIT',
+          tx_code: pay.tx_code,
+          date: pay.payment_date,
+          month: pay.month,
+          amount: amt,
+          title: `Paid ${cardLabel} bill`,
+          subtitle: 'Credit Card Bill Payment',
+          notes: pay.notes || '',
+          created_at: pay.created_at,
+        });
+      }
+
+      for (const trf of transfers) {
+        const amt = roundMoney(trf.amount);
+        const isIncoming = Number(trf.to_bank_id) === bankId;
+        if (isIncoming) {
+          totalCredits += amt;
+        } else {
+          totalDebits += amt;
+        }
+        const counterparty = isIncoming
+          ? `${trf.from_bank_name}${trf.from_bank_nickname ? ` (${trf.from_bank_nickname})` : ''}`
+          : `${trf.to_bank_name}${trf.to_bank_nickname ? ` (${trf.to_bank_nickname})` : ''}`;
+
+        transactions.push({
+          uid: `transfer-${isIncoming ? 'in' : 'out'}-${trf.id}`,
+          id: trf.id,
+          kind: isIncoming ? 'transfer_in' : 'transfer_out',
+          direction: isIncoming ? 'CREDIT' : 'DEBIT',
+          tx_code: trf.tx_code,
+          date: trf.transfer_date,
+          month: trf.month,
+          amount: amt,
+          title: isIncoming ? `Transfer from ${counterparty}` : `Transfer to ${counterparty}`,
+          subtitle: isIncoming ? 'Account Transfer In' : 'Account Transfer Out',
+          notes: trf.notes || '',
+          created_at: trf.created_at,
+        });
+      }
+
+      transactions.sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return b.created_at.localeCompare(a.created_at);
+      });
+
+      let months: string[] = [];
+      if (hasMonth && results[4]) {
+        months = (results[4] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
+      } else {
+        const mSet = new Set<string>();
+        for (const t of transactions) {
+          if (t.month) mSet.add(t.month);
+        }
+        months = Array.from(mSet).sort().reverse();
+      }
+
+      totalCredits = roundMoney(totalCredits);
+      totalDebits = roundMoney(totalDebits);
+
+      res.json({
+        bank,
+        summary: {
+          totalCredits,
+          totalDebits,
+          netChange: roundMoney(totalCredits - totalDebits),
+          count: transactions.length,
+        },
+        months,
+        transactions,
+      });
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        console.error('Bank transactions fetch error:', err);
+        res.status(500).json({ error: err?.message || 'Failed to fetch bank account transactions.' });
+      }
+    }
+  });
+
   // Seed Cash in Hand account
   app.post('/api/banks/seed-cash', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {

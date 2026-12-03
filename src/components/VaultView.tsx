@@ -30,6 +30,7 @@ import type {
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
 import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
 import { CreditCardsView } from './CreditCardsView';
+import { AccountTransactionsSheet } from './AccountTransactionsSheet';
 
 interface VaultViewProps {
   userId: number;
@@ -44,6 +45,7 @@ interface VaultViewProps {
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
   onViewCardActivity?: (cardId: number) => void;
+  onViewBankActivity?: (bankId: number) => void;
 }
 
 export const VaultView: React.FC<VaultViewProps> = ({
@@ -59,6 +61,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   onRefresh,
   onOpenTransfer,
   onViewCardActivity,
+  onViewBankActivity,
 }) => {
   const [subTab, setSubTab] = useState<'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'>(initialSubTab);
 
@@ -74,6 +77,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [nickname, setNickname] = useState('');
 
   const [editingBank, setEditingBank] = useState<BankAccount | null>(null);
+  const [ledgerBank, setLedgerBank] = useState<BankAccount | null>(null);
   const [editName, setEditName] = useState('');
   const [editNickname, setEditNickname] = useState('');
   const [editOpening, setEditOpening] = useState('');
@@ -603,7 +607,16 @@ export const VaultView: React.FC<VaultViewProps> = ({
               return (
                 <div
                   key={b.id}
-                  className="p-4 rounded-2xl bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] shadow-xs flex flex-col justify-between"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setLedgerBank(b)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setLedgerBank(b);
+                    }
+                  }}
+                  className="p-4 rounded-2xl bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] shadow-xs flex flex-col justify-between hover:border-blue-400/80 dark:hover:border-blue-500/40 hover:bg-[#f1f5f9] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all cursor-pointer text-left"
                 >
                   <div>
                     <div className="flex items-center justify-between">
@@ -626,7 +639,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             setEditingBank(b);
                             setEditName(b.bank_name);
                             setEditNickname(b.nickname || '');
@@ -639,7 +653,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteBank(b)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteBank(b);
+                          }}
                           className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30"
                           title="Delete"
                         >
@@ -673,13 +690,22 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
                   <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
                     <span className="font-mono-num">Opening: {formatINR(b.opening_balance)}</span>
-                    <button
-                      type="button"
-                      onClick={onOpenTransfer}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline py-0.5"
-                    >
-                      Transfer
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-0.5">
+                        <span>Statement</span>
+                        <ArrowUpRight className="w-3 h-3" />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenTransfer();
+                        }}
+                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline py-0.5"
+                      >
+                        Transfer
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -1363,6 +1389,17 @@ export const VaultView: React.FC<VaultViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* Bank Account Transactions Statement Sheet */}
+      {ledgerBank && (
+        <AccountTransactionsSheet
+          key={ledgerBank.id}
+          userId={userId}
+          bank={ledgerBank}
+          onClose={() => setLedgerBank(null)}
+          onViewInActivity={onViewBankActivity}
+        />
       )}
     </div>
   );
