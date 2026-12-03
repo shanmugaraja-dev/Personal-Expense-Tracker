@@ -9,6 +9,7 @@ import {
   Search,
   X,
   PiggyBank,
+  CreditCard as CreditCardIcon,
 } from 'lucide-react';
 import type {
   BootstrapData,
@@ -20,6 +21,7 @@ interface DashboardViewProps {
   data: BootstrapData;
   onNavigate: (page: NavPage, preselectedCategoryId?: number) => void;
   onOpenAiQuickExpense?: () => void;
+  onOpenCards?: () => void;
   onMonthChange?: (month: string) => void;
   onRefresh?: () => Promise<void>;
 }
@@ -27,6 +29,7 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
   onNavigate,
+  onOpenCards,
   onMonthChange,
 }) => {
   // Recent Transactions Filter & Search State
@@ -227,6 +230,90 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* ----------------- Compact Credit Card Watch ----------------- */}
+      {data.creditCardSummary && ((data.creditCards && data.creditCards.length > 0) || data.creditCardSummary.overallMonthlyBudget > 0) && (() => {
+        const ccSum = data.creditCardSummary;
+        const cap = ccSum.overallMonthlyBudget;
+        const pct = cap > 0 ? Math.min(100, Math.max(0, ccSum.overallBudgetPct)) : 0;
+        const isOver = cap > 0 && ccSum.overallMonthSpent > cap;
+        const nextDue = ccSum.nextDueCard;
+        return (
+          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <CreditCardIcon className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      Credit Cards
+                    </span>
+                    <span className="text-xs font-extrabold font-mono-num text-indigo-600 dark:text-indigo-400">
+                      {formatINR(ccSum.totalOutstanding)} due
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    {nextDue
+                      ? `${nextDue.card_name}: ${formatINR(nextDue.statement_due)} ${
+                          nextDue.days_until_due < 0
+                            ? `overdue ${Math.abs(nextDue.days_until_due)}d`
+                            : nextDue.days_until_due === 0
+                            ? 'due today'
+                            : `due in ${nextDue.days_until_due}d`
+                        }`
+                      : `Available credit: ${formatINR(ccSum.totalAvailable)}`}
+                  </div>
+                </div>
+              </div>
+
+              {onOpenCards && (
+                <button
+                  type="button"
+                  onClick={onOpenCards}
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 shrink-0 transition-colors"
+                >
+                  {nextDue ? 'Pay / Cards →' : 'Cards →'}
+                </button>
+              )}
+            </div>
+
+            {cap > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-mono-num">
+                  <span className="text-slate-500 dark:text-slate-400 font-sans">
+                    Monthly CC Cap
+                  </span>
+                  <span
+                    className={
+                      isOver
+                        ? 'text-rose-600 dark:text-rose-400 font-bold'
+                        : ccSum.overallBudgetPct >= 80
+                        ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 font-semibold'
+                    }
+                  >
+                    {formatINR(ccSum.overallMonthSpent)} / {formatINR(cap)} ({ccSum.overallBudgetPct}%)
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      isOver
+                        ? 'bg-rose-500'
+                        : ccSum.overallBudgetPct >= 80
+                        ? 'bg-amber-500'
+                        : 'bg-indigo-500'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* ----------------- Category Spending Summary ----------------- */}
       <section>
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -406,7 +493,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
             {/* Responsive List */}
             <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-              {filteredTransactions.map((tx) => (
+              {filteredTransactions.map((tx) => {
+                const isIncome = tx.tx_type === 'income';
+                const isBillPay = tx.tx_type === 'cc_payment';
+                const isCardExp = tx.tx_type === 'expense' && Boolean(tx.credit_card_id);
+                return (
                 <div
                   key={tx.uid}
                   onClick={() => onNavigate('history')}
@@ -415,19 +506,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        tx.tx_type === 'income'
+                        isIncome
                           ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                          : isBillPay
+                          ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
                           : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {tx.tx_type === 'income' ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
+                      {isIncome ? (
+                        <ArrowUpRight className="w-4 h-4" />
+                      ) : isBillPay ? (
+                        <CreditCardIcon className="w-4 h-4" />
+                      ) : (
+                        <ArrowDownRight className="w-4 h-4" />
+                      )}
                     </div>
                     <div className="min-w-0">
-                      <div className="font-bold text-slate-900 dark:text-white truncate text-[13px]">
-                        {tx.description || tx.source}
+                      <div className="font-bold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
+                        <span className="truncate">{tx.description || tx.source}</span>
+                        {isCardExp && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                            Card
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {formatDateShort(tx.date)} • {tx.category_name || tx.source} • {tx.bank_name}
+                        {formatDateShort(tx.date)} •{' '}
+                        {isBillPay
+                          ? `${tx.bank_name} → ${tx.card_name}`
+                          : isCardExp
+                          ? `${tx.category_name} • ${tx.card_name}`
+                          : `${tx.category_name || tx.source} • ${tx.bank_name}`}
                       </div>
                     </div>
                   </div>
@@ -435,10 +544,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="text-right shrink-0">
                     <div
                       className={`font-extrabold font-mono-num text-sm ${
-                        tx.tx_type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                        isIncome
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : isBillPay
+                          ? 'text-indigo-600 dark:text-indigo-400'
+                          : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {tx.tx_type === 'income' ? '+' : '-'}
+                      {isIncome ? '+' : isBillPay ? '' : '-'}
                       {formatINR(tx.amount)}
                     </div>
                     <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
@@ -446,7 +559,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

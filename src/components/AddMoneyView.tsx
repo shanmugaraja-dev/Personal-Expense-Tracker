@@ -43,9 +43,7 @@ export const AddMoneyView: React.FC<AddMoneyViewProps> = ({
     editingIncome ? String(editingIncome.amount) : ''
   );
   const [bankAccountId, setBankAccountId] = useState<number>(
-    editingIncome
-      ? editingIncome.bank_account_id
-      : bankAccounts[0]?.id ?? 0
+    editingIncome?.bank_account_id ?? bankAccounts[0]?.id ?? 0
   );
   const [notes, setNotes] = useState(editingIncome?.notes || '');
 

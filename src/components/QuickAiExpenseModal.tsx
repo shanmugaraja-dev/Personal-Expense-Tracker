@@ -16,6 +16,7 @@ import {
 import type {
   BankAccount,
   CategorySummary,
+  CreditCard,
   AiParsedExpenseItem,
   BatchExpensePayloadItem,
 } from '../types';
@@ -25,6 +26,7 @@ interface QuickAiExpenseModalProps {
   isOpen: boolean;
   onClose: () => void;
   bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
   categories: CategorySummary[];
   onSuccess: () => Promise<void>;
 }
@@ -41,6 +43,7 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
   isOpen,
   onClose,
   bankAccounts,
+  creditCards = [],
   categories,
   onSuccess,
 }) => {
@@ -138,9 +141,45 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
         const amt = roundMoney(Number(value) || 0);
         item.amount = amt;
         item.is_over_budget = (item.category_remaining ?? 0) < amt;
-        item.is_over_bank = item.bank_balance < amt;
+        if (item.credit_card_id) {
+          item.is_over_bank = (item.card_available ?? 0) < amt;
+        } else {
+          item.is_over_bank = item.bank_balance < amt;
+        }
       }
 
+      updated[index] = item;
+      return updated;
+    });
+  };
+
+  const handlePaymentSelectChange = (index: number, rawKey: string) => {
+    setParsedItems((prev) => {
+      const updated = [...prev];
+      const item = { ...updated[index] };
+      const isCard = rawKey.startsWith('card:');
+      const parsedId = Number(rawKey.split(':')[1] || 0);
+      if (isCard) {
+        const card = creditCards.find((c) => c.id === parsedId);
+        if (card) {
+          item.payment_method = 'CREDIT_CARD';
+          item.credit_card_id = card.id;
+          item.card_name = card.card_name;
+          item.card_available = card.available_credit;
+          item.is_over_bank = card.credit_limit > 0 && card.available_credit < item.amount;
+        }
+      } else {
+        const bank = bankAccounts.find((b) => b.id === parsedId);
+        if (bank) {
+          item.payment_method = 'BANK';
+          item.credit_card_id = null;
+          item.card_name = undefined;
+          item.bank_account_id = bank.id;
+          item.bank_name = bank.bank_name;
+          item.bank_balance = bank.current_balance;
+          item.is_over_bank = bank.current_balance < item.amount;
+        }
+      }
       updated[index] = item;
       return updated;
     });
@@ -165,7 +204,9 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
         category_id: it.category_id,
         subcategory: it.subcategory,
         amount: it.amount,
+        payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
         bank_account_id: it.bank_account_id,
+        credit_card_id: it.credit_card_id ?? null,
         description: it.description,
         notes: 'Added via AI Quick Entry',
       }));
@@ -444,26 +485,43 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
                         <div className="flex items-center justify-between mb-1">
                           <label className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
                             <Building2 className="w-3 h-3 text-slate-400" />
-                            Bank Account
+                            Paid Via
                           </label>
                           <span
                             className={`text-[10px] font-medium ${
                               item.is_over_bank ? 'text-amber-700' : 'text-slate-500'
                             }`}
                           >
-                            Bal: {formatINR(item.bank_balance)}
+                            {item.credit_card_id
+                              ? `Avail: ${formatINR(item.card_available ?? 0)}`
+                              : `Bal: ${formatINR(item.bank_balance)}`}
                           </span>
                         </div>
                         <select
-                          value={item.bank_account_id}
-                          onChange={(e) => handleItemChange(idx, 'bank_account_id', Number(e.target.value))}
+                          value={
+                            item.credit_card_id
+                              ? `card:${item.credit_card_id}`
+                              : `bank:${item.bank_account_id}`
+                          }
+                          onChange={(e) => handlePaymentSelectChange(idx, e.target.value)}
                           className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none"
                         >
-                          {bankAccounts.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
-                            </option>
-                          ))}
+                          <optgroup label="Bank & Cash">
+                            {bankAccounts.map((b) => (
+                              <option key={`bank-${b.id}`} value={`bank:${b.id}`}>
+                                {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
+                              </option>
+                            ))}
+                          </optgroup>
+                          {creditCards.length > 0 && (
+                            <optgroup label="Credit Cards">
+                              {creditCards.map((c) => (
+                                <option key={`card-${c.id}`} value={`card:${c.id}`}>
+                                  {c.card_name} (Avail: {formatINR(c.available_credit)})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
                         </select>
                       </div>
                     </div>
@@ -472,7 +530,9 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
                     {item.is_over_bank ? (
                       <p className="mt-2 text-[11px] text-red-700 font-medium flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-600" />
-                        Insufficient bank balance in {item.bank_name} ({formatINR(item.bank_balance)} available vs {formatINR(item.amount)} required).
+                        {item.credit_card_id
+                          ? `Exceeds credit limit on ${item.card_name} (${formatINR(item.card_available ?? 0)} available).`
+                          : `Insufficient bank balance in ${item.bank_name} (${formatINR(item.bank_balance)} available vs ${formatINR(item.amount)} required).`}
                       </p>
                     ) : item.is_over_budget ? (
                       <p className="mt-2 text-[11px] text-amber-700 font-medium flex items-center gap-1">

@@ -13,6 +13,8 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  CreditCard as CreditCardIcon,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   BankAccount,
@@ -20,9 +22,12 @@ import type {
   IncomeCategory,
   AiParsedExpenseItem,
   BatchExpensePayloadItem,
+  CreditCard,
+  CreditCardSummary,
 } from '../types';
 import {
   apiFetch,
+  currentMonthISO,
   formatDateShort,
   formatINR,
   isNetworkError,
@@ -36,6 +41,8 @@ interface QuickAddModalProps {
   isOpen: boolean;
   onClose: () => void;
   bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
+  creditCardSummary?: CreditCardSummary;
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
   preselectedCategoryId?: number;
@@ -53,6 +60,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   isOpen,
   onClose,
   bankAccounts,
+  creditCards = [],
+  creditCardSummary,
   categories,
   incomeCategories = [],
   preselectedCategoryId,
@@ -85,6 +94,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     return funded?.id ?? categories[0]?.id ?? 0;
   });
   const [expBankId, setExpBankId] = useState<number>(bankAccounts[0]?.id ?? 0);
+  const [expPaymentMode, setExpPaymentMode] = useState<'bank' | 'card'>('bank');
+  const [expCardId, setExpCardId] = useState<number>(creditCards[0]?.id ?? 0);
   const [expDate, setExpDate] = useState(todayISO());
   const [expSubcategory, setExpSubcategory] = useState('');
   const [expDescription, setExpDescription] = useState('');
@@ -103,6 +114,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     }
   }, [bankAccounts, expBankId]);
 
+  useEffect(() => {
+    if (!expCardId && creditCards.length > 0) {
+      setExpCardId(creditCards[0].id);
+    }
+  }, [creditCards, expCardId]);
+
   const selectedExpCategory = useMemo(
     () => categories.find((c) => c.id === expCategoryId) ?? null,
     [categories, expCategoryId]
@@ -111,11 +128,40 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     () => bankAccounts.find((b) => b.id === expBankId) ?? null,
     [bankAccounts, expBankId]
   );
+  const selectedExpCard = useMemo(
+    () => creditCards.find((c) => c.id === expCardId) ?? null,
+    [creditCards, expCardId]
+  );
 
   const parsedExpAmount = useMemo(() => {
     const n = Number(expAmount);
     return Number.isFinite(n) && n > 0 ? roundMoney(n) : 0;
   }, [expAmount]);
+
+  const ccBudgetWarning = useMemo(() => {
+    if (expPaymentMode !== 'card' || !creditCardSummary || creditCardSummary.overallMonthlyBudget <= 0) {
+      return null;
+    }
+    const expMonth = expDate.slice(0, 7);
+    const curMonth = currentMonthISO();
+    const baseSpent = expMonth === curMonth ? creditCardSummary.overallMonthSpent : 0;
+    const projected = roundMoney(baseSpent + parsedExpAmount);
+    const cap = creditCardSummary.overallMonthlyBudget;
+    const pct = Math.round((projected / cap) * 100);
+    if (projected > cap) {
+      return {
+        level: 'over' as const,
+        message: `Soft warning: exceeds monthly CC cap of ${formatINR(cap)} (projected ${formatINR(projected)}).`,
+      };
+    }
+    if (pct >= 80) {
+      return {
+        level: 'warn' as const,
+        message: `${pct}% of your ${formatINR(cap)} monthly CC budget used (${formatINR(roundMoney(cap - projected))} left).`,
+      };
+    }
+    return null;
+  }, [expPaymentMode, creditCardSummary, expDate, parsedExpAmount]);
 
   const handleCreateExpense = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,7 +176,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setError('Please choose a category.');
       return;
     }
-    if (!expBankId) {
+    const useCard = expPaymentMode === 'card';
+    if (useCard && !expCardId) {
+      setError('Please choose a credit card.');
+      return;
+    }
+    if (!useCard && !expBankId) {
       setError('Please choose a bank account.');
       return;
     }
@@ -141,8 +192,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       amount: parsedExpAmount,
       category_id: expCategoryId,
       subcategory: expSubcategory.trim(),
-      bank_account_id: expBankId,
-      description: expDescription.trim(),
+      payment_method: useCard ? 'CREDIT_CARD' : 'BANK',
+      bank_account_id: useCard ? null : expBankId,
+      credit_card_id: useCard ? expCardId : null,
+      description: expDescription.trim() || selectedExpCategory?.name || 'Expense',
       notes: expNotes.trim(),
     };
 
@@ -156,7 +209,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       await applyOptimisticOfflineUpdate({
         kind: 'expense',
         amount: parsedExpAmount,
-        bank_account_id: expBankId,
+        bank_account_id: useCard ? null : expBankId,
+        credit_card_id: useCard ? expCardId : null,
         category_id: expCategoryId,
         description: expDescription.trim() || selectedExpCategory?.name || 'Expense',
         subcategory: expSubcategory.trim(),
@@ -364,7 +418,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         category_id: it.category_id,
         source: it.source || it.category_name || 'Income',
         subcategory: it.subcategory || '',
+        payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
         bank_account_id: it.bank_account_id,
+        credit_card_id: it.credit_card_id ?? null,
         expense_date: it.expense_date,
         income_date: it.expense_date,
         description: it.description || '',
@@ -688,24 +744,31 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 </div>
               </div>
 
-              {/* Unified Account Selector */}
+              {/* Unified Account & Card Selector */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span>Paid From</span>
-                  {selectedExpBank && (
+                  {expPaymentMode === 'card' && selectedExpCard ? (
+                    <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-mono-num font-normal">
+                      Avail limit: {formatINR(selectedExpCard.available_credit)}
+                    </span>
+                  ) : selectedExpBank ? (
                     <span className="text-[11px] text-slate-500 font-mono-num font-normal">
                       Balance: {formatINR(selectedExpBank.current_balance)}
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {bankAccounts.map((b) => {
-                    const isSelected = expBankId === b.id;
+                    const isSelected = expPaymentMode === 'bank' && expBankId === b.id;
                     return (
                       <button
-                        key={b.id}
+                        key={`bank-${b.id}`}
                         type="button"
-                        onClick={() => setExpBankId(b.id)}
+                        onClick={() => {
+                          setExpPaymentMode('bank');
+                          setExpBankId(b.id);
+                        }}
                         className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center gap-1.5 border ${
                           isSelected
                             ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-900 dark:text-blue-200 ring-1 ring-blue-500'
@@ -718,7 +781,43 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       </button>
                     );
                   })}
+
+                  {creditCards.map((c) => {
+                    const isSelected = expPaymentMode === 'card' && expCardId === c.id;
+                    return (
+                      <button
+                        key={`card-${c.id}`}
+                        type="button"
+                        onClick={() => {
+                          setExpPaymentMode('card');
+                          setExpCardId(c.id);
+                        }}
+                        className={`px-3 py-2 rounded-xl text-xs font-semibold transition-all active:scale-95 flex items-center gap-1.5 border ${
+                          isSelected
+                            ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-500 text-indigo-900 dark:text-indigo-200 ring-1 ring-indigo-500'
+                            : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <CreditCardIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span>{c.card_name}</span>
+                        {c.last4 && <span className="text-[10px] font-mono-num text-slate-400">••{c.last4}</span>}
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {ccBudgetWarning && (
+                  <div
+                    className={`mt-1.5 px-3 py-2 rounded-xl border flex items-start gap-2 text-[11px] font-medium ${
+                      ccBudgetWarning.level === 'over'
+                        ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                        : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{ccBudgetWarning.message}</span>
+                  </div>
+                )}
               </div>
 
               {/* Description & Optional Notes */}
@@ -1084,7 +1183,15 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                               <span className="truncate">{item.description || (isIncome ? item.source : 'Expense')}</span>
                             </div>
                             <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
-                              <span>{isIncome ? `Source: ${item.source || 'General'}` : item.category_name} • via {item.bank_name}</span>
+                              <span>
+                                {isIncome
+                                  ? `Source: ${item.source || 'General'}`
+                                  : item.category_name}{' '}
+                                • via{' '}
+                                {!isIncome && item.credit_card_id
+                                  ? `${item.card_name || 'Card'} (Card)`
+                                  : item.bank_name}
+                              </span>
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/80 text-slate-800 dark:text-slate-200 font-mono-num font-semibold text-[10px]">
                                 <Calendar className="w-2.5 h-2.5 text-blue-500 shrink-0" />
                                 <span>{formatDateShort(item.expense_date || todayISO())}</span>

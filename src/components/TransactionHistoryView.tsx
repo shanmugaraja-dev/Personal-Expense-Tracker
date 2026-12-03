@@ -9,10 +9,12 @@ import {
   AlertCircle,
   CheckCircle2,
   Filter,
+  CreditCard as CreditCardIcon,
 } from 'lucide-react';
 import type {
   BankAccount,
   CategorySummary,
+  CreditCard,
   UnifiedTransaction,
 } from '../types';
 import {
@@ -36,6 +38,8 @@ import { EditIncomeModal } from './EditIncomeModal';
 interface TransactionHistoryViewProps {
   userId: number;
   bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
+  initialCardId?: number;
   categories: CategorySummary[];
   onRefreshBootstrap: () => Promise<void>;
 }
@@ -51,6 +55,8 @@ function extractMonths(txs: UnifiedTransaction[]): string[] {
 export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   userId,
   bankAccounts,
+  creditCards = [],
+  initialCardId,
   categories,
   onRefreshBootstrap,
 }) => {
@@ -58,9 +64,19 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
-  const [bankFilter, setBankFilter] = useState<string>('');
+  const [bankFilter, setBankFilter] = useState<string>(() =>
+    initialCardId ? `card:${initialCardId}` : ''
+  );
+  const [paymentModeFilter, setPaymentModeFilter] = useState<'all' | 'bank' | 'credit_card' | 'cc_payment'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
+
+  useEffect(() => {
+    if (initialCardId) {
+      setBankFilter(`card:${initialCardId}`);
+      setTypeFilter('all');
+    }
+  }, [initialCardId]);
 
   const [allTransactions, setAllTransactions] = useState<UnifiedTransaction[]>(() => {
     return getCachedTransactions(userId)?.transactions || [];
@@ -133,32 +149,58 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     void loadAllTransactions(false);
   }, [loadAllTransactions]);
 
-  // Instant 0ms client-side filtering across tabs, month, dates, account, category, and search
+  // Instant 0ms client-side filtering across tabs, month, dates, account, card, category, and search
   const transactions = useMemo(() => {
-    const bankIdNum = bankFilter ? Number(bankFilter) : 0;
     const catIdNum = categoryFilter ? Number(categoryFilter) : 0;
     const searchLower = search.trim().toLowerCase();
+    const isCardFilter = bankFilter.startsWith('card:');
+    const isBankFilter = bankFilter.startsWith('bank:');
+    const filterTargetId = bankFilter.includes(':')
+      ? Number(bankFilter.split(':')[1] || 0)
+      : bankFilter
+      ? Number(bankFilter)
+      : 0;
 
     return allTransactions.filter((item) => {
       if (typeFilter === 'income' && item.tx_type !== 'income') return false;
       if (typeFilter === 'expense' && item.tx_type !== 'expense') return false;
+      if (paymentModeFilter === 'credit_card') {
+        if (item.tx_type !== 'expense' || !item.credit_card_id) return false;
+      } else if (paymentModeFilter === 'bank') {
+        if (item.tx_type === 'cc_payment' || Boolean(item.credit_card_id)) return false;
+      } else if (paymentModeFilter === 'cc_payment') {
+        if (item.tx_type !== 'cc_payment') return false;
+      }
+
       if (monthFilter && monthFilter !== 'all' && item.month !== monthFilter) return false;
       if (startDate && item.date < startDate) return false;
       if (endDate && item.date > endDate) return false;
-      if (bankIdNum > 0 && item.bank_account_id !== bankIdNum) return false;
+
+      if (filterTargetId > 0) {
+        if (isCardFilter) {
+          if (item.credit_card_id !== filterTargetId) return false;
+        } else if (isBankFilter || bankFilter) {
+          if (item.bank_account_id !== filterTargetId) return false;
+        }
+      }
+
       if (catIdNum > 0) {
         if (item.tx_type === 'expense') {
           if (item.category_id !== catIdNum) return false;
-        } else {
+        } else if (item.tx_type === 'income') {
           const hasCat = (item.allocations ?? []).some((a) => a.category_id === catIdNum);
           if (!hasCat) return false;
+        } else {
+          return false;
         }
       }
       if (searchLower) {
         const haystacks = [
           item.tx_code,
-          item.bank_name,
-          item.bank_nickname,
+          item.bank_name || '',
+          item.bank_nickname || '',
+          item.card_name || '',
+          item.card_last4 || '',
           item.notes,
           item.source || '',
           item.description || '',
@@ -175,6 +217,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   }, [
     allTransactions,
     typeFilter,
+    paymentModeFilter,
     monthFilter,
     startDate,
     endDate,
@@ -189,12 +232,21 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     setDeleting(true);
     try {
       const endpoint =
-        tx.tx_type === 'income' ? `/api/income/${tx.id}` : `/api/expenses/${tx.id}`;
-      await apiFetch(endpoint, { method: 'DELETE' });
+        tx.tx_type === 'income'
+          ? `/api/income/${tx.id}`
+          : tx.tx_type === 'cc_payment'
+          ? `/api/credit-cards/payments/${tx.id}/reverse`
+          : `/api/expenses/${tx.id}`;
+      const method = tx.tx_type === 'cc_payment' ? 'POST' : 'DELETE';
+      await apiFetch(endpoint, { method });
       invalidateDataCaches();
       setConfirmDeleteTx(null);
       setSelectedTx(null);
-      setSuccess(`Deleted ${tx.tx_code} successfully.`);
+      setSuccess(
+        tx.tx_type === 'cc_payment'
+          ? `Reversed payment ${tx.tx_code} successfully.`
+          : `Deleted ${tx.tx_code} successfully.`
+      );
       await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
     } catch (err) {
       setConfirmDeleteTx(null);
@@ -206,6 +258,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
   const resetFilters = () => {
     setTypeFilter('all');
+    setPaymentModeFilter('all');
     setMonthFilter('all');
     setStartDate('');
     setEndDate('');
@@ -247,7 +300,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         groups.push(grp);
       }
       grp.items.push(tx);
-      grp.netTotal += tx.tx_type === 'income' ? tx.amount : -tx.amount;
+      grp.netTotal += tx.tx_type === 'income' ? tx.amount : tx.tx_type === 'expense' ? -tx.amount : 0;
     }
     return groups;
   }, [transactions, todayStr, yesterdayStr]);
@@ -262,11 +315,34 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       });
     }
     if (bankFilter) {
-      const bank = bankAccounts.find((b) => String(b.id) === bankFilter);
+      if (bankFilter.startsWith('card:')) {
+        const cId = Number(bankFilter.split(':')[1] || 0);
+        const card = creditCards.find((c) => c.id === cId);
+        chips.push({
+          key: 'account',
+          label: card ? `${card.card_name} (Card)` : 'Credit Card',
+          onClear: () => setBankFilter(''),
+        });
+      } else {
+        const bId = bankFilter.startsWith('bank:') ? bankFilter.split(':')[1] : bankFilter;
+        const bank = bankAccounts.find((b) => String(b.id) === bId);
+        chips.push({
+          key: 'bank',
+          label: bank?.bank_name || 'Account',
+          onClear: () => setBankFilter(''),
+        });
+      }
+    }
+    if (paymentModeFilter !== 'all') {
+      const modeLabels: Record<string, string> = {
+        bank: 'Bank & Cash',
+        credit_card: 'Credit Cards',
+        cc_payment: 'Card Bill Payments',
+      };
       chips.push({
-        key: 'bank',
-        label: bank?.bank_name || 'Account',
-        onClear: () => setBankFilter(''),
+        key: 'mode',
+        label: modeLabels[paymentModeFilter] || paymentModeFilter,
+        onClear: () => setPaymentModeFilter('all'),
       });
     }
     if (categoryFilter) {
@@ -285,7 +361,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       });
     }
     return chips;
-  }, [monthFilter, bankFilter, categoryFilter, search, bankAccounts, categories]);
+  }, [monthFilter, bankFilter, paymentModeFilter, categoryFilter, search, bankAccounts, creditCards, categories]);
 
   return (
     <div className="space-y-4">
@@ -408,35 +484,60 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Account</label>
+            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Account / Card</label>
             <select
               value={bankFilter}
               onChange={(e) => setBankFilter(e.target.value)}
               className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
             >
-              <option value="">All Accounts</option>
-              {bankAccounts.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.bank_name}
-                </option>
-              ))}
+              <option value="">All Accounts & Cards</option>
+              <optgroup label="Bank & Cash">
+                {bankAccounts.map((b) => (
+                  <option key={`b-${b.id}`} value={`bank:${b.id}`}>
+                    {b.bank_name}
+                  </option>
+                ))}
+              </optgroup>
+              {creditCards.length > 0 && (
+                <optgroup label="Credit Cards">
+                  {creditCards.map((c) => (
+                    <option key={`c-${c.id}`} value={`card:${c.id}`}>
+                      {c.card_name} (Card)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Category</label>
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-            >
-              <option value="">All Categories</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Mode / Category</label>
+            <div className="flex gap-1.5">
+              <select
+                value={paymentModeFilter}
+                onChange={(e) => setPaymentModeFilter(e.target.value as any)}
+                className="w-1/2 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                title="Payment Mode"
+              >
+                <option value="all">All Modes</option>
+                <option value="bank">Bank / Cash</option>
+                <option value="credit_card">Credit Cards</option>
+                <option value="cc_payment">Card Bills</option>
+              </select>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="w-1/2 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                title="Category"
+              >
+                <option value="">All Cats</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="flex items-end">
@@ -496,7 +597,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               </div>
 
               <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs divide-y divide-slate-100 dark:divide-white/[0.06]">
-                {group.items.map((tx) => (
+                {group.items.map((tx) => {
+                  const isIncome = tx.tx_type === 'income';
+                  const isBillPay = tx.tx_type === 'cc_payment';
+                  const isCardExp = tx.tx_type === 'expense' && Boolean(tx.credit_card_id);
+                  return (
                   <div
                     key={tx.uid}
                     onClick={() => setSelectedTx(tx)}
@@ -505,20 +610,39 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                     <div className="flex items-center gap-3 min-w-0">
                       <div
                         className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                          tx.tx_type === 'income'
+                          isIncome
                             ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                            : isBillPay
+                            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
                             : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
                         }`}
                       >
-                        {tx.tx_type === 'income' ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
+                        {isIncome ? (
+                          <ArrowUpRight className="w-4 h-4" />
+                        ) : isBillPay ? (
+                          <CreditCardIcon className="w-4 h-4" />
+                        ) : (
+                          <ArrowDownRight className="w-4 h-4" />
+                        )}
                       </div>
 
                       <div className="min-w-0">
-                        <div className="font-bold text-slate-900 dark:text-white truncate text-[13px]">
-                          {tx.tx_type === 'income' ? `${tx.source} Income` : tx.description || tx.category_name}
+                        <div className="font-bold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
+                          <span className="truncate">
+                            {isIncome ? `${tx.source} Income` : tx.description || tx.category_name}
+                          </span>
+                          {isCardExp && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                              Card
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {tx.category_name || tx.source} • {tx.bank_name}
+                          {isBillPay
+                            ? `Bill Payment • ${tx.bank_name} → ${tx.card_name}`
+                            : isCardExp
+                            ? `${tx.category_name} • ${tx.card_name}${tx.card_last4 ? ` ••${tx.card_last4}` : ''}`
+                            : `${tx.category_name || tx.source} • ${tx.bank_name}`}
                         </div>
                       </div>
                     </div>
@@ -527,10 +651,14 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                       <div>
                         <div
                           className={`font-extrabold font-mono-num text-sm ${
-                            tx.tx_type === 'income' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                            isIncome
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : isBillPay
+                              ? 'text-indigo-600 dark:text-indigo-400'
+                              : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
-                          {tx.tx_type === 'income' ? '+' : '-'}
+                          {isIncome ? '+' : isBillPay ? '' : '-'}
                           {formatINR(tx.amount)}
                         </div>
                         <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
@@ -540,19 +668,21 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
                       {tx.tx_code !== 'PENDING' && (
                         <div className="hidden sm:flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => setEditingTx(tx)}
-                            className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
-                            title="Edit"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
+                          {!isBillPay && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingTx(tx)}
+                              className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
+                              title="Edit"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteTx(tx)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                            title="Delete"
+                            title={isBillPay ? 'Reverse Payment' : 'Delete'}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -560,7 +690,8 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -597,8 +728,16 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 </span>
               </div>
               <div>
-                <span className="text-slate-500 dark:text-slate-400 block">Account</span>
-                <span className="font-semibold text-slate-900 dark:text-white">{selectedTx.bank_name}</span>
+                <span className="text-slate-500 dark:text-slate-400 block">
+                  {selectedTx.credit_card_id && selectedTx.tx_type === 'expense' ? 'Credit Card' : 'Account'}
+                </span>
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {selectedTx.tx_type === 'cc_payment'
+                    ? `${selectedTx.bank_name} → ${selectedTx.card_name}`
+                    : selectedTx.credit_card_id
+                    ? `${selectedTx.card_name}${selectedTx.card_last4 ? ` ••${selectedTx.card_last4}` : ''} (Card)`
+                    : selectedTx.bank_name}
+                </span>
               </div>
               <div>
                 <span className="text-slate-500 dark:text-slate-400 block">Category</span>
@@ -621,19 +760,21 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                   }}
                   className="px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl active:scale-95"
                 >
-                  Delete
+                  {selectedTx.tx_type === 'cc_payment' ? 'Reverse Payment' : 'Delete'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const t = selectedTx;
-                    setSelectedTx(null);
-                    setEditingTx(t);
-                  }}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl active:scale-95"
-                >
-                  Edit
-                </button>
+                {selectedTx.tx_type !== 'cc_payment' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const t = selectedTx;
+                      setSelectedTx(null);
+                      setEditingTx(t);
+                    }}
+                    className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl active:scale-95"
+                  >
+                    Edit
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -646,7 +787,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3 shadow-2xl">
             <h4 className="text-sm font-bold text-slate-900 dark:text-white">Delete {confirmDeleteTx.tx_code}?</h4>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              This will refund or reverse {formatINR(confirmDeleteTx.amount)} and update balances across {confirmDeleteTx.bank_name}.
+              This will refund or reverse {formatINR(confirmDeleteTx.amount)} and update balances across{' '}
+              {confirmDeleteTx.credit_card_id
+                ? confirmDeleteTx.card_name || 'your credit card'
+                : confirmDeleteTx.bank_name}
+              .
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -673,6 +818,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         <EditExpenseModal
           expense={editingTx}
           bankAccounts={bankAccounts}
+          creditCards={creditCards}
           categories={categories}
           onClose={() => setEditingTx(null)}
           onSuccess={async () => {

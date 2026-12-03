@@ -219,9 +219,9 @@ async function hasColumn(db: AppDb, table: string, column: string): Promise<bool
 export async function initializeSchema(db: AppDb): Promise<void> {
   try {
     const check = await db.get<{ cnt: number }>(
-      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_push_user', 'idx_income_categories_user')`
+      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_push_user', 'idx_income_categories_user', 'idx_cc_user', 'idx_cc_pay_user', 'idx_expense_cc')`
     );
-    if (check && Number(check.cnt) === 4) {
+    if (check && Number(check.cnt) === 7) {
       return;
     }
   } catch {
@@ -307,6 +307,36 @@ export async function initializeSchema(db: AppDb): Promise<void> {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS credit_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      card_name TEXT NOT NULL,
+      last4 TEXT DEFAULT '',
+      network TEXT DEFAULT 'Visa',
+      credit_limit REAL NOT NULL DEFAULT 0,
+      opening_outstanding REAL NOT NULL DEFAULT 0,
+      current_outstanding REAL NOT NULL DEFAULT 0,
+      billing_day INTEGER NOT NULL DEFAULT 15,
+      due_day INTEGER NOT NULL DEFAULT 5,
+      monthly_soft_cap REAL NOT NULL DEFAULT 0,
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS credit_card_payments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      card_id INTEGER NOT NULL REFERENCES credit_cards(id) ON DELETE CASCADE,
+      from_bank_id INTEGER NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      payment_date TEXT NOT NULL,
+      month TEXT NOT NULL,
+      tx_code TEXT NOT NULL,
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS expense_transactions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -316,7 +346,9 @@ export async function initializeSchema(db: AppDb): Promise<void> {
       category_id INTEGER NOT NULL REFERENCES categories(id),
       subcategory TEXT DEFAULT '',
       amount REAL NOT NULL,
-      bank_account_id INTEGER NOT NULL REFERENCES bank_accounts(id),
+      bank_account_id INTEGER REFERENCES bank_accounts(id),
+      credit_card_id INTEGER REFERENCES credit_cards(id),
+      payment_method TEXT NOT NULL DEFAULT 'BANK',
       description TEXT NOT NULL,
       notes TEXT DEFAULT '',
       created_at TEXT NOT NULL,
@@ -422,6 +454,63 @@ export async function initializeSchema(db: AppDb): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_expense_category ON expense_transactions(category_id);
     CREATE INDEX IF NOT EXISTS idx_ledger_user_date ON transaction_ledger(user_id, tx_date);
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(user_id);
+    CREATE INDEX IF NOT EXISTS idx_cc_user ON credit_cards(user_id);
+    CREATE INDEX IF NOT EXISTS idx_cc_pay_user ON credit_card_payments(user_id, card_id, payment_date DESC);
+  `);
+
+  // Safe migration for existing databases where bank_account_id was NOT NULL or credit_card_id didn't exist yet
+  const expCols = await db.all<{ name: string; notnull: number }>(
+    `PRAGMA table_info(expense_transactions)`
+  );
+  const hasCcCol = expCols.some((c) => c.name === 'credit_card_id');
+  const bankCol = expCols.find((c) => c.name === 'bank_account_id');
+  const bankIsNotNull = Boolean(bankCol && bankCol.notnull === 1);
+
+  if (!hasCcCol || bankIsNotNull) {
+    const selectCc = hasCcCol ? 'credit_card_id' : 'NULL';
+    const hasPmCol = expCols.some((c) => c.name === 'payment_method');
+    const selectPm = hasPmCol ? "COALESCE(payment_method, 'BANK')" : "'BANK'";
+
+    await db.transaction(async (tx) => {
+      await tx.batch([
+        `CREATE TABLE expense_transactions_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+          tx_code TEXT NOT NULL,
+          expense_date TEXT NOT NULL,
+          month TEXT NOT NULL,
+          category_id INTEGER NOT NULL REFERENCES categories(id),
+          subcategory TEXT DEFAULT '',
+          amount REAL NOT NULL,
+          bank_account_id INTEGER REFERENCES bank_accounts(id),
+          credit_card_id INTEGER REFERENCES credit_cards(id),
+          payment_method TEXT NOT NULL DEFAULT 'BANK',
+          description TEXT NOT NULL,
+          notes TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )`,
+        `INSERT INTO expense_transactions_migrated (
+          id, user_id, tx_code, expense_date, month, category_id, subcategory, amount,
+          bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at
+        )
+        SELECT
+          id, user_id, tx_code, expense_date, month, category_id, subcategory, amount,
+          bank_account_id, ${selectCc}, ${selectPm}, description, notes, created_at, updated_at
+        FROM expense_transactions`,
+        `DROP TABLE expense_transactions`,
+        `ALTER TABLE expense_transactions_migrated RENAME TO expense_transactions`,
+      ]);
+    });
+  }
+
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_expense_user_month ON expense_transactions(user_id, month);
+    CREATE INDEX IF NOT EXISTS idx_expense_cat_user ON expense_transactions(category_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_expense_bank_user ON expense_transactions(bank_account_id, user_id);
+    CREATE INDEX IF NOT EXISTS idx_expense_date ON expense_transactions(expense_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_expense_category ON expense_transactions(category_id);
+    CREATE INDEX IF NOT EXISTS idx_expense_cc ON expense_transactions(credit_card_id, user_id);
   `);
 }
 
@@ -568,9 +657,14 @@ export async function claimLegacyRowsForFirstUser(db: AppDb, userId: number): Pr
 export async function generateTxCode(
   db: AppDb,
   userId: number,
-  prefix: 'INC' | 'EXP'
+  prefix: 'INC' | 'EXP' | 'CCP'
 ): Promise<string> {
-  const table = prefix === 'INC' ? 'income_transactions' : 'expense_transactions';
+  const table =
+    prefix === 'INC'
+      ? 'income_transactions'
+      : prefix === 'CCP'
+      ? 'credit_card_payments'
+      : 'expense_transactions';
   const row = (await db.get<{ cnt: number }>(
     `SELECT COUNT(*) as cnt FROM ${table} WHERE user_id = ?`,
     userId

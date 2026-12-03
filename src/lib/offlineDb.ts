@@ -243,7 +243,8 @@ export type OptimisticOfflineAction =
   | {
       kind: 'expense';
       amount: number;
-      bank_account_id: number;
+      bank_account_id?: number | null;
+      credit_card_id?: number | null;
       category_id: number;
       description: string;
       subcategory?: string;
@@ -265,6 +266,15 @@ export type OptimisticOfflineAction =
       from_bank_id: number;
       to_bank_id: number;
       amount: number;
+    }
+  | {
+      kind: 'cc_payment';
+      card_id: number;
+      from_bank_id: number;
+      amount: number;
+      payment_date: string;
+      month: string;
+      notes?: string;
     };
 
 export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineAction): Promise<void> {
@@ -285,6 +295,10 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
     const next: BootstrapData = {
       ...bootstrap,
       bankAccounts: bootstrap.bankAccounts.map((b) => ({ ...b })),
+      creditCards: (bootstrap.creditCards || []).map((c) => ({ ...c })),
+      creditCardSummary: bootstrap.creditCardSummary
+        ? { ...bootstrap.creditCardSummary }
+        : undefined,
       categories: bootstrap.categories.map((c) => ({ ...c })),
       totals: { ...bootstrap.totals },
       periodSummary: bootstrap.periodSummary ? { ...bootstrap.periodSummary } : undefined,
@@ -294,17 +308,58 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
     let optimisticTx: UnifiedTransaction | null = null;
 
     if (action.kind === 'expense') {
-      const bank = next.bankAccounts.find((b) => b.id === action.bank_account_id);
-      if (bank) {
-        bank.current_balance = roundMoney(bank.current_balance - action.amount);
+      const isCard = Boolean(action.credit_card_id);
+      const bank = !isCard
+        ? next.bankAccounts.find((b) => b.id === action.bank_account_id)
+        : undefined;
+      const card = isCard
+        ? (next.creditCards || []).find((c) => c.id === action.credit_card_id)
+        : undefined;
+
+      if (card) {
+        card.current_outstanding = roundMoney(card.current_outstanding + action.amount);
+        card.available_credit = Math.max(0, roundMoney(card.credit_limit - card.current_outstanding));
+        card.utilization_pct =
+          card.credit_limit > 0
+            ? Math.round((card.current_outstanding / card.credit_limit) * 100)
+            : 0;
+        card.unbilled_amount = roundMoney(card.unbilled_amount + action.amount);
+        card.month_spent = roundMoney(card.month_spent + action.amount);
+        if (next.creditCardSummary) {
+          next.creditCardSummary.totalOutstanding = roundMoney(
+            next.creditCardSummary.totalOutstanding + action.amount
+          );
+          next.creditCardSummary.totalAvailable = Math.max(
+            0,
+            roundMoney(next.creditCardSummary.totalAvailable - action.amount)
+          );
+          next.creditCardSummary.overallMonthSpent = roundMoney(
+            next.creditCardSummary.overallMonthSpent + action.amount
+          );
+          if (next.creditCardSummary.overallMonthlyBudget > 0) {
+            next.creditCardSummary.overallBudgetRemaining = roundMoney(
+              next.creditCardSummary.overallMonthlyBudget - next.creditCardSummary.overallMonthSpent
+            );
+            next.creditCardSummary.overallBudgetPct = Math.round(
+              (next.creditCardSummary.overallMonthSpent /
+                next.creditCardSummary.overallMonthlyBudget) *
+                100
+            );
+          }
+        }
+      } else {
+        if (bank) {
+          bank.current_balance = roundMoney(bank.current_balance - action.amount);
+        }
+        next.totals.totalBankBalance = roundMoney(next.totals.totalBankBalance - action.amount);
       }
+
       const cat = next.categories.find((c) => c.id === action.category_id);
       if (cat) {
         cat.spent_amount = roundMoney(cat.spent_amount + action.amount);
         cat.spent_in_period = roundMoney((cat.spent_in_period || 0) + action.amount);
         cat.remaining_balance = roundMoney(cat.remaining_balance - action.amount);
       }
-      next.totals.totalBankBalance = roundMoney(next.totals.totalBankBalance - action.amount);
       next.totals.totalExpenses = roundMoney(next.totals.totalExpenses + action.amount);
       if (
         next.periodSummary &&
@@ -325,9 +380,13 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
         date: action.expense_date,
         month: action.month,
         amount: action.amount,
-        bank_account_id: action.bank_account_id,
-        bank_name: bank?.bank_name || 'Account',
-        bank_nickname: bank?.nickname || '',
+        bank_account_id: isCard ? null : action.bank_account_id ?? null,
+        bank_name: isCard ? '' : bank?.bank_name || 'Account',
+        bank_nickname: isCard ? '' : bank?.nickname || '',
+        credit_card_id: isCard ? action.credit_card_id ?? null : null,
+        card_name: card?.card_name || '',
+        card_last4: card?.last4 || '',
+        payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
         category_id: action.category_id,
         category_name: cat?.name || 'Category',
         subcategory: action.subcategory || '',
@@ -378,6 +437,56 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
       const toBank = next.bankAccounts.find((b) => b.id === action.to_bank_id);
       if (fromBank) fromBank.current_balance = roundMoney(fromBank.current_balance - action.amount);
       if (toBank) toBank.current_balance = roundMoney(toBank.current_balance + action.amount);
+    } else if (action.kind === 'cc_payment') {
+      const bank = next.bankAccounts.find((b) => b.id === action.from_bank_id);
+      const card = (next.creditCards || []).find((c) => c.id === action.card_id);
+      if (bank) {
+        bank.current_balance = roundMoney(bank.current_balance - action.amount);
+      }
+      next.totals.totalBankBalance = roundMoney(next.totals.totalBankBalance - action.amount);
+      if (card) {
+        card.current_outstanding = Math.max(0, roundMoney(card.current_outstanding - action.amount));
+        card.available_credit = Math.max(0, roundMoney(card.credit_limit - card.current_outstanding));
+        card.statement_due = Math.max(0, roundMoney(card.statement_due - action.amount));
+        card.utilization_pct =
+          card.credit_limit > 0
+            ? Math.round((card.current_outstanding / card.credit_limit) * 100)
+            : 0;
+      }
+      if (next.creditCardSummary) {
+        next.creditCardSummary.totalOutstanding = Math.max(
+          0,
+          roundMoney(next.creditCardSummary.totalOutstanding - action.amount)
+        );
+        next.creditCardSummary.totalAvailable = Math.min(
+          next.creditCardSummary.totalLimit,
+          roundMoney(next.creditCardSummary.totalAvailable + action.amount)
+        );
+        next.creditCardSummary.totalStatementDue = Math.max(
+          0,
+          roundMoney(next.creditCardSummary.totalStatementDue - action.amount)
+        );
+      }
+      optimisticTx = {
+        uid: `offline-ccp-${Date.now()}`,
+        id: -Date.now(),
+        tx_type: 'cc_payment',
+        tx_code: 'PENDING',
+        date: action.payment_date,
+        month: action.month,
+        amount: action.amount,
+        bank_account_id: action.from_bank_id,
+        bank_name: bank?.bank_name || 'Bank',
+        credit_card_id: action.card_id,
+        card_name: card?.card_name || 'Card',
+        card_last4: card?.last4 || '',
+        payment_method: 'BANK',
+        category_name: 'Card Bill Payment',
+        description: `Paid ${card?.card_name || 'Card'} bill`,
+        notes: action.notes || '',
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
     }
 
     if (optimisticTx) {

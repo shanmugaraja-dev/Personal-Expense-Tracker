@@ -29,6 +29,12 @@ import {
   seedDefaultIncomeCategoriesForUser,
   verifyPassword,
 } from './server/db.ts';
+import {
+  getCreditCardBootstrapData,
+  getIstTodayIso,
+  type CreditCardPaymentRow,
+  type CreditCardRow,
+} from './server/creditCards.ts';
 
 const PORT = 3000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -229,7 +235,9 @@ interface ExpenseRow {
   category_id: number;
   subcategory: string;
   amount: number;
-  bank_account_id: number;
+  bank_account_id: number | null;
+  credit_card_id: number | null;
+  payment_method?: string;
   description: string;
   notes: string;
   created_at: string;
@@ -239,14 +247,18 @@ interface ExpenseRow {
 interface UnifiedTxItem {
   uid: string;
   id: number;
-  tx_type: 'income' | 'expense';
+  tx_type: 'income' | 'expense' | 'cc_payment';
   tx_code: string;
   date: string;
   month: string;
   amount: number;
-  bank_account_id: number;
+  bank_account_id: number | null;
   bank_name: string;
   bank_nickname: string;
+  credit_card_id?: number | null;
+  card_name?: string;
+  card_last4?: string;
+  payment_method?: 'BANK' | 'CREDIT_CARD';
   source?: string;
   unallocated_amount?: number;
   allocations?: Array<{ category_id: number; category_name: string; amount: number }>;
@@ -267,7 +279,16 @@ function mapAndMergeUnifiedTransactions(
     amount: number;
     category_name: string;
   }>,
-  expenses: Array<ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }>
+  expenses: Array<
+    ExpenseRow & {
+      bank_name: string;
+      bank_nickname: string;
+      card_name?: string;
+      card_last4?: string;
+      category_name: string;
+    }
+  >,
+  ccPayments: CreditCardPaymentRow[] = []
 ): UnifiedTxItem[] {
   const allocMap = new Map<
     number,
@@ -297,6 +318,7 @@ function mapAndMergeUnifiedTransactions(
       bank_account_id: inc.bank_account_id,
       bank_name: inc.bank_name,
       bank_nickname: inc.bank_nickname,
+      payment_method: 'BANK',
       source: inc.source,
       unallocated_amount: roundMoney(inc.unallocated_amount),
       allocations: allocMap.get(inc.id) ?? [],
@@ -307,6 +329,7 @@ function mapAndMergeUnifiedTransactions(
   }
 
   for (const exp of expenses) {
+    const isCard = Boolean(exp.credit_card_id) || exp.payment_method === 'CREDIT_CARD';
     unified.push({
       uid: `expense-${exp.id}`,
       id: exp.id,
@@ -315,9 +338,13 @@ function mapAndMergeUnifiedTransactions(
       date: exp.expense_date,
       month: exp.month,
       amount: roundMoney(exp.amount),
-      bank_account_id: exp.bank_account_id,
-      bank_name: exp.bank_name,
-      bank_nickname: exp.bank_nickname,
+      bank_account_id: exp.bank_account_id ?? null,
+      bank_name: exp.bank_name || '',
+      bank_nickname: exp.bank_nickname || '',
+      credit_card_id: exp.credit_card_id ?? null,
+      card_name: exp.card_name || '',
+      card_last4: exp.card_last4 || '',
+      payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
       category_id: exp.category_id,
       category_name: exp.category_name,
       subcategory: exp.subcategory || '',
@@ -325,6 +352,30 @@ function mapAndMergeUnifiedTransactions(
       notes: exp.notes || '',
       created_at: exp.created_at,
       updated_at: exp.updated_at,
+    });
+  }
+
+  for (const pay of ccPayments) {
+    unified.push({
+      uid: `cc-payment-${pay.id}`,
+      id: pay.id,
+      tx_type: 'cc_payment',
+      tx_code: pay.tx_code,
+      date: pay.payment_date,
+      month: pay.month,
+      amount: roundMoney(pay.amount),
+      bank_account_id: pay.from_bank_id,
+      bank_name: pay.from_bank_name,
+      bank_nickname: '',
+      credit_card_id: pay.card_id,
+      card_name: pay.card_name,
+      card_last4: pay.last4 || '',
+      payment_method: 'BANK',
+      category_name: 'Card Bill Payment',
+      description: `Paid ${pay.card_name}${pay.last4 ? ` ••${pay.last4}` : ''} bill`,
+      notes: pay.notes || '',
+      created_at: pay.created_at,
+      updated_at: pay.created_at,
     });
   }
 
@@ -345,14 +396,26 @@ async function getTransactionsWithMonths(
     startDate?: string;
     endDate?: string;
     bankId?: string;
+    cardId?: string;
+    paymentMode?: string;
     categoryId?: string;
     search?: string;
   },
   includeMonths: boolean
 ): Promise<{ transactions: UnifiedTxItem[]; months: string[] }> {
   const typeFilter = (filters.type || 'all').toLowerCase();
-  const needIncomes = typeFilter !== 'expense';
-  const needExpenses = typeFilter !== 'income';
+  const paymentMode = (filters.paymentMode || 'all').toLowerCase();
+  const cardIdNum = filters.cardId ? Number(filters.cardId) : 0;
+
+  const needIncomes =
+    (typeFilter === 'all' || typeFilter === 'income') &&
+    paymentMode !== 'credit_card' &&
+    !(cardIdNum > 0);
+  const needExpenses = typeFilter === 'all' || typeFilter === 'expense';
+  const needCcPayments =
+    (typeFilter === 'all' || typeFilter === 'cc_payment') &&
+    !(filters.categoryId && Number(filters.categoryId) > 0);
+
   const monthFilter = filters.month?.trim() || '';
   const hasMonth = Boolean(monthFilter && monthFilter !== 'all');
   const startDate = filters.startDate?.trim() || '';
@@ -364,16 +427,20 @@ async function getTransactionsWithMonths(
   const isUnfilteredAll =
     needIncomes &&
     needExpenses &&
+    needCcPayments &&
     !hasMonth &&
     !startDate &&
     !endDate &&
     !(bankIdNum > 0) &&
+    !(cardIdNum > 0) &&
+    paymentMode === 'all' &&
     !(catIdNum > 0);
 
   const stmts: Array<{ sql: string; args?: any[] }> = [];
   let incIdx = -1;
   let allocIdx = -1;
   let expIdx = -1;
+  let payIdx = -1;
   let monthsIdx = -1;
 
   if (needIncomes) {
@@ -455,6 +522,14 @@ async function getTransactionsWithMonths(
       expConds.push('e.bank_account_id = ?');
       expArgs.push(bankIdNum);
     }
+    if (cardIdNum > 0) {
+      expConds.push('e.credit_card_id = ?');
+      expArgs.push(cardIdNum);
+    } else if (paymentMode === 'credit_card') {
+      expConds.push('e.credit_card_id IS NOT NULL');
+    } else if (paymentMode === 'bank') {
+      expConds.push('e.credit_card_id IS NULL');
+    }
     if (catIdNum > 0) {
       expConds.push('e.category_id = ?');
       expArgs.push(catIdNum);
@@ -466,16 +541,59 @@ async function getTransactionsWithMonths(
       sql: `
         SELECT
           e.*,
-          b.bank_name,
+          COALESCE(b.bank_name, '') AS bank_name,
           COALESCE(b.nickname, '') AS bank_nickname,
+          COALESCE(cc.card_name, '') AS card_name,
+          COALESCE(cc.last4, '') AS card_last4,
           c.name AS category_name
         FROM expense_transactions e
-        JOIN bank_accounts b ON b.id = e.bank_account_id
+        LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
+        LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
         JOIN categories c ON c.id = e.category_id
         WHERE ${expWhereSql}
         ORDER BY e.expense_date DESC, e.id DESC
       `,
       args: expArgs,
+    });
+  }
+
+  if (needCcPayments) {
+    const payConds = ['p.user_id = ?'];
+    const payArgs: any[] = [userId];
+    if (hasMonth) {
+      payConds.push('p.month = ?');
+      payArgs.push(monthFilter);
+    }
+    if (startDate) {
+      payConds.push('p.payment_date >= ?');
+      payArgs.push(startDate);
+    }
+    if (endDate) {
+      payConds.push('p.payment_date <= ?');
+      payArgs.push(endDate);
+    }
+    if (bankIdNum > 0) {
+      payConds.push('p.from_bank_id = ?');
+      payArgs.push(bankIdNum);
+    }
+    if (cardIdNum > 0) {
+      payConds.push('p.card_id = ?');
+      payArgs.push(cardIdNum);
+    }
+    payIdx = stmts.length;
+    stmts.push({
+      sql: `
+        SELECT
+          p.id, p.user_id, p.card_id, c.card_name, COALESCE(c.last4, '') AS last4,
+          p.from_bank_id, b.bank_name AS from_bank_name,
+          p.amount, p.payment_date, p.month, p.tx_code, COALESCE(p.notes, '') AS notes, p.created_at
+        FROM credit_card_payments p
+        JOIN credit_cards c ON c.id = p.card_id
+        JOIN bank_accounts b ON b.id = p.from_bank_id
+        WHERE ${payConds.join(' AND ')}
+        ORDER BY p.payment_date DESC, p.id DESC
+      `,
+      args: payArgs,
     });
   }
 
@@ -486,9 +604,11 @@ async function getTransactionsWithMonths(
         SELECT DISTINCT month FROM income_transactions WHERE user_id = ?
         UNION
         SELECT DISTINCT month FROM expense_transactions WHERE user_id = ?
+        UNION
+        SELECT DISTINCT month FROM credit_card_payments WHERE user_id = ?
         ORDER BY month DESC
       `,
-      args: [userId, userId],
+      args: [userId, userId, userId],
     });
   }
 
@@ -504,10 +624,17 @@ async function getTransactionsWithMonths(
     category_name: string;
   }>;
   const expenses = (expIdx >= 0 ? results[expIdx] : []) as Array<
-    ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }
+    ExpenseRow & {
+      bank_name: string;
+      bank_nickname: string;
+      card_name: string;
+      card_last4: string;
+      category_name: string;
+    }
   >;
+  const ccPayments = (payIdx >= 0 ? results[payIdx] : []) as CreditCardPaymentRow[];
 
-  let unified = mapAndMergeUnifiedTransactions(incomes, allocRows, expenses);
+  let unified = mapAndMergeUnifiedTransactions(incomes, allocRows, expenses, ccPayments);
 
   if (searchLower) {
     unified = unified.filter((item) => {
@@ -515,6 +642,8 @@ async function getTransactionsWithMonths(
         item.tx_code,
         item.bank_name,
         item.bank_nickname,
+        item.card_name || '',
+        item.card_last4 || '',
         item.notes,
         item.source || '',
         item.description || '',
@@ -534,6 +663,7 @@ async function getTransactionsWithMonths(
       const mSet = new Set<string>();
       for (const i of incomes) if (i.month) mSet.add(i.month);
       for (const e of expenses) if (e.month) mSet.add(e.month);
+      for (const p of ccPayments) if (p.month) mSet.add(p.month);
       months = Array.from(mSet).sort().reverse();
     } else if (monthsIdx >= 0) {
       months = (results[monthsIdx] || []).map((m: { month: string }) => m.month);
@@ -552,6 +682,8 @@ async function getUnifiedTransactions(
     startDate?: string;
     endDate?: string;
     bankId?: string;
+    cardId?: string;
+    paymentMode?: string;
     categoryId?: string;
     search?: string;
   }
@@ -654,9 +786,15 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     // 10: recentExpenses (LIMIT 15)
     {
       sql: `
-        SELECT e.*, b.bank_name, COALESCE(b.nickname, '') AS bank_nickname, c.name AS category_name
+        SELECT e.*,
+               COALESCE(b.bank_name, '') AS bank_name,
+               COALESCE(b.nickname, '') AS bank_nickname,
+               COALESCE(cc.card_name, '') AS card_name,
+               COALESCE(cc.last4, '') AS card_last4,
+               c.name AS category_name
         FROM expense_transactions e
-        JOIN bank_accounts b ON b.id = e.bank_account_id
+        LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
+        LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
         JOIN categories c ON c.id = e.category_id
         WHERE e.user_id = ? ${hasPeriod ? 'AND e.month = ?' : ''}
         ORDER BY e.expense_date DESC, e.id DESC
@@ -717,9 +855,21 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
   const spentRowsByCat = (results[8] || []) as Array<{ category_id: number; total: number }>;
   const recentIncomes = (results[9] || []) as Array<IncomeRow & { bank_name: string; bank_nickname: string }>;
   const recentExpenses = (results[10] || []) as Array<
-    ExpenseRow & { bank_name: string; bank_nickname: string; category_name: string }
+    ExpenseRow & {
+      bank_name: string;
+      bank_nickname: string;
+      card_name: string;
+      card_last4: string;
+      category_name: string;
+    }
   >;
   const transfers = (results[11] || []) as any[];
+
+  const ccBootstrap = await getCreditCardBootstrapData(
+    db,
+    userId,
+    selectedMonth === 'all' ? currentMonth : selectedMonth
+  );
 
   const pInc = hasPeriod ? ((results[12]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
   const pExp = hasPeriod ? ((results[13]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
@@ -753,10 +903,15 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     hasPeriod
   );
 
+  const recentPeriodPayments = ccBootstrap.creditCardPayments.filter(
+    (p) => !hasPeriod || p.month === selectedMonth
+  ) as unknown as CreditCardPaymentRow[];
+
   const recentTransactions = mapAndMergeUnifiedTransactions(
     recentIncomes,
     recentAllocRows,
-    recentExpenses
+    recentExpenses,
+    recentPeriodPayments.slice(0, 10)
   ).slice(0, 15);
 
   const availableMonths = Array.from(
@@ -785,6 +940,9 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       opening_balance: roundMoney(b.opening_balance),
       current_balance: roundMoney(b.current_balance),
     })),
+    creditCards: ccBootstrap.creditCards,
+    creditCardSummary: ccBootstrap.creditCardSummary,
+    creditCardPayments: ccBootstrap.creditCardPayments,
     categories,
     incomeCategories,
     periodSummary: {
@@ -1753,6 +1911,398 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  // Credit Cards & Bill Payments
+  app.get('/api/credit-cards', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const monthParam =
+        typeof req.query.month === 'string' && isValidMonthStr(req.query.month.trim())
+          ? req.query.month.trim()
+          : getIstTodayIso().slice(0, 7);
+      const data = await getCreditCardBootstrapData(db, userId, monthParam);
+      res.json(data);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to load credit cards.' });
+    }
+  });
+
+  app.put('/api/credit-cards/overall-budget', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const budget = parseNonNegativeAmount(req.body.monthly_budget, 'Overall credit card monthly budget');
+      const now = new Date().toISOString();
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO app_settings (user_id, key, value, updated_at) VALUES (?, 'cc_overall_monthly_budget', ?, ?)`
+        )
+        .run(userId, String(budget), now);
+      res.json({ success: true, overallMonthlyBudget: budget });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to update overall credit card budget.' });
+      }
+    }
+  });
+
+  app.post('/api/credit-cards', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const cardName = typeof req.body.card_name === 'string' ? req.body.card_name.trim() : '';
+      const last4 =
+        typeof req.body.last4 === 'string' ? req.body.last4.replace(/\D/g, '').slice(-4) : '';
+      const network = typeof req.body.network === 'string' && req.body.network.trim() ? req.body.network.trim() : 'Visa';
+      const creditLimit = parsePositiveAmount(req.body.credit_limit, 'Credit limit');
+      const openingOutstanding = parseNonNegativeAmount(
+        req.body.opening_outstanding ?? 0,
+        'Opening outstanding'
+      );
+      const billingDay = Math.floor(Number(req.body.billing_day ?? 15));
+      const dueDay = Math.floor(Number(req.body.due_day ?? 5));
+      const monthlySoftCap = parseNonNegativeAmount(req.body.monthly_soft_cap ?? 0, 'Card monthly cap');
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!cardName) {
+        throw new HttpError(400, 'Card name is required.');
+      }
+      if (!Number.isInteger(billingDay) || billingDay < 1 || billingDay > 31) {
+        throw new HttpError(400, 'Billing cycle day must be between 1 and 31.');
+      }
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+        throw new HttpError(400, 'Due day must be between 1 and 31.');
+      }
+      if (openingOutstanding > creditLimit) {
+        throw new HttpError(400, 'Opening outstanding cannot exceed credit limit.');
+      }
+
+      const now = new Date().toISOString();
+      const result = await db
+        .prepare(
+          `INSERT INTO credit_cards (user_id, card_name, last4, network, credit_limit, opening_outstanding, current_outstanding, billing_day, due_day, monthly_soft_cap, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          userId,
+          cardName,
+          last4,
+          network,
+          creditLimit,
+          openingOutstanding,
+          openingOutstanding,
+          billingDay,
+          dueDay,
+          monthlySoftCap,
+          notes,
+          now,
+          now
+        );
+
+      res.status(201).json({ id: Number(result.lastInsertRowid) });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to create credit card.' });
+      }
+    }
+  });
+
+  app.put('/api/credit-cards/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const cardId = Number(req.params.id);
+      if (!Number.isInteger(cardId) || cardId <= 0) {
+        throw new HttpError(400, 'Invalid credit card ID.');
+      }
+
+      const cardName = typeof req.body.card_name === 'string' ? req.body.card_name.trim() : '';
+      const last4 =
+        typeof req.body.last4 === 'string' ? req.body.last4.replace(/\D/g, '').slice(-4) : '';
+      const network = typeof req.body.network === 'string' && req.body.network.trim() ? req.body.network.trim() : 'Visa';
+      const creditLimit = parsePositiveAmount(req.body.credit_limit, 'Credit limit');
+      const newOpening = parseNonNegativeAmount(
+        req.body.opening_outstanding ?? 0,
+        'Opening outstanding'
+      );
+      const billingDay = Math.floor(Number(req.body.billing_day ?? 15));
+      const dueDay = Math.floor(Number(req.body.due_day ?? 5));
+      const monthlySoftCap = parseNonNegativeAmount(req.body.monthly_soft_cap ?? 0, 'Card monthly cap');
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!cardName) {
+        throw new HttpError(400, 'Card name is required.');
+      }
+      if (!Number.isInteger(billingDay) || billingDay < 1 || billingDay > 31) {
+        throw new HttpError(400, 'Billing cycle day must be between 1 and 31.');
+      }
+      if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+        throw new HttpError(400, 'Due day must be between 1 and 31.');
+      }
+
+      await db.transaction(async () => {
+        const existing = (await db
+          .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+          .get(cardId, userId)) as CreditCardRow | undefined;
+        if (!existing) {
+          throw new HttpError(404, 'Credit card not found.');
+        }
+
+        const delta = roundMoney(newOpening - Number(existing.opening_outstanding || 0));
+        const nextOutstanding = roundMoney(Number(existing.current_outstanding || 0) + delta);
+        if (nextOutstanding < 0) {
+          throw new HttpError(400, 'Opening outstanding adjustment would cause negative outstanding balance.');
+        }
+        if (nextOutstanding > creditLimit) {
+          throw new HttpError(400, 'Credit limit cannot be lower than current outstanding balance.');
+        }
+
+        const now = new Date().toISOString();
+        await db
+          .prepare(
+            `UPDATE credit_cards
+             SET card_name = ?, last4 = ?, network = ?, credit_limit = ?, opening_outstanding = ?, current_outstanding = ?,
+                 billing_day = ?, due_day = ?, monthly_soft_cap = ?, notes = ?, updated_at = ?
+             WHERE id = ? AND user_id = ?`
+          )
+          .run(
+            cardName,
+            last4,
+            network,
+            creditLimit,
+            newOpening,
+            nextOutstanding,
+            billingDay,
+            dueDay,
+            monthlySoftCap,
+            notes,
+            now,
+            cardId,
+            userId
+          );
+      });
+
+      res.json({ success: true });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to update credit card.' });
+      }
+    }
+  });
+
+  app.delete('/api/credit-cards/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const cardId = Number(req.params.id);
+      if (!Number.isInteger(cardId) || cardId <= 0) {
+        throw new HttpError(400, 'Invalid credit card ID.');
+      }
+
+      await db.transaction(async () => {
+        const existing = (await db
+          .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+          .get(cardId, userId)) as CreditCardRow | undefined;
+        if (!existing) {
+          throw new HttpError(404, 'Credit card not found.');
+        }
+
+        const expCount = (
+          (await db
+            .prepare(`SELECT COUNT(*) as cnt FROM expense_transactions WHERE credit_card_id = ? AND user_id = ?`)
+            .get(cardId, userId)) as { cnt: number }
+        ).cnt;
+        const payCount = (
+          (await db
+            .prepare(`SELECT COUNT(*) as cnt FROM credit_card_payments WHERE card_id = ? AND user_id = ?`)
+            .get(cardId, userId)) as { cnt: number }
+        ).cnt;
+
+        if (expCount > 0 || payCount > 0) {
+          throw new HttpError(
+            400,
+            'Cannot delete a credit card with existing expenses or bill payments. Edit or remove them first.'
+          );
+        }
+
+        await db.prepare(`DELETE FROM credit_cards WHERE id = ? AND user_id = ?`).run(cardId, userId);
+      });
+
+      res.json({ success: true });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to delete credit card.' });
+      }
+    }
+  });
+
+  app.post('/api/credit-cards/:id/pay', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const cardId = Number(req.params.id);
+      const fromBankId = Number(req.body.from_bank_id);
+      const amount = parsePositiveAmount(req.body.amount, 'Bill payment amount');
+      const paymentDate = isValidDateStr(req.body.payment_date)
+        ? req.body.payment_date
+        : getIstTodayIso();
+      const month = paymentDate.slice(0, 7);
+      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
+
+      if (!Number.isInteger(cardId) || cardId <= 0) {
+        throw new HttpError(400, 'Invalid credit card ID.');
+      }
+      if (!Number.isInteger(fromBankId) || fromBankId <= 0) {
+        throw new HttpError(400, 'Please select a bank account to pay from.');
+      }
+
+      const created = await db.transaction(async () => {
+        const card = (await db
+          .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+          .get(cardId, userId)) as CreditCardRow | undefined;
+        if (!card) {
+          throw new HttpError(404, 'Credit card not found.');
+        }
+
+        const bank = (await db
+          .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+          .get(fromBankId, userId)) as BankAccountRow | undefined;
+        if (!bank) {
+          throw new HttpError(404, 'Selected bank account not found.');
+        }
+
+        if (bank.current_balance < amount) {
+          throw new HttpError(
+            400,
+            `Insufficient bank balance in ${bank.bank_name}. Available: ${formatINR(bank.current_balance)}, Required: ${formatINR(amount)}.`
+          );
+        }
+
+        if (amount > roundMoney(card.current_outstanding)) {
+          throw new HttpError(
+            400,
+            `Payment (${formatINR(amount)}) exceeds card outstanding balance (${formatINR(card.current_outstanding)}).`
+          );
+        }
+
+        const now = new Date().toISOString();
+        const txCode = await generateTxCode(db, userId, 'CCP');
+        const nextBankBal = roundMoney(bank.current_balance - amount);
+        const nextCardOut = Math.max(0, roundMoney(card.current_outstanding - amount));
+
+        await db
+          .prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+          .run(nextBankBal, now, fromBankId, userId);
+
+        await db
+          .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+          .run(nextCardOut, now, cardId, userId);
+
+        const ins = await db
+          .prepare(
+            `INSERT INTO credit_card_payments (user_id, card_id, from_bank_id, amount, payment_date, month, tx_code, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(userId, cardId, fromBankId, amount, paymentDate, month, txCode, notes, now);
+
+        const paymentId = Number(ins.lastInsertRowid);
+
+        await db
+          .prepare(
+            `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+             VALUES (?, 'CC_PAYMENT', 'credit_card_payments', ?, ?, ?, ?, ?, NULL, ?, 'DEBIT', ?, ?)`
+          )
+          .run(
+            userId,
+            paymentId,
+            txCode,
+            paymentDate,
+            month,
+            fromBankId,
+            amount,
+            `Card Bill Paid: ${card.card_name} from ${bank.bank_name}`,
+            now
+          );
+
+        return { id: paymentId, tx_code: txCode };
+      });
+
+      res.status(201).json({ payment: created });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to record credit card payment.' });
+      }
+    }
+  });
+
+  const handleReverseCcPayment = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const paymentId = Number(req.params.id);
+      if (!Number.isInteger(paymentId) || paymentId <= 0) {
+        throw new HttpError(400, 'Invalid payment ID.');
+      }
+
+      await db.transaction(async () => {
+        const pay = (await db
+          .prepare(`SELECT * FROM credit_card_payments WHERE id = ? AND user_id = ?`)
+          .get(paymentId, userId)) as
+          | { id: number; card_id: number; from_bank_id: number; amount: number; tx_code: string }
+          | undefined;
+        if (!pay) {
+          throw new HttpError(404, 'Credit card payment record not found.');
+        }
+
+        const bank = (await db
+          .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+          .get(pay.from_bank_id, userId)) as BankAccountRow | undefined;
+        const card = (await db
+          .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+          .get(pay.card_id, userId)) as CreditCardRow | undefined;
+
+        const now = new Date().toISOString();
+        if (bank) {
+          await db
+            .prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+            .run(roundMoney(bank.current_balance + pay.amount), now, pay.from_bank_id, userId);
+        }
+        if (card) {
+          await db
+            .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+            .run(roundMoney(card.current_outstanding + pay.amount), now, pay.card_id, userId);
+        }
+
+        await db
+          .prepare(`DELETE FROM transaction_ledger WHERE ref_table = 'credit_card_payments' AND ref_id = ? AND user_id = ?`)
+          .run(paymentId, userId);
+        await db
+          .prepare(`DELETE FROM credit_card_payments WHERE id = ? AND user_id = ?`)
+          .run(paymentId, userId);
+      });
+
+      res.json({ success: true });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        res.status(500).json({ error: 'Failed to reverse credit card payment.' });
+      }
+    }
+  };
+  app.delete('/api/credit-cards/payments/:id', requireAuth, handleReverseCcPayment);
+  app.post('/api/credit-cards/payments/:id/reverse', requireAuth, handleReverseCcPayment);
+
   // Categories
   app.get('/api/categories', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDb();
@@ -2620,7 +3170,11 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           : '';
       const categoryId = Number(req.body.category_id);
       const subcategory = typeof req.body.subcategory === 'string' ? req.body.subcategory.trim() : '';
-      const bankAccountId = Number(req.body.bank_account_id);
+      const rawCardId = req.body.credit_card_id ? Number(req.body.credit_card_id) : 0;
+      const rawBankId = req.body.bank_account_id ? Number(req.body.bank_account_id) : 0;
+      const useCard = Number.isInteger(rawCardId) && rawCardId > 0;
+      const bankAccountId = useCard ? null : rawBankId;
+      const creditCardId = useCard ? rawCardId : null;
       const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
       const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
 
@@ -2633,8 +3187,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       if (!Number.isInteger(categoryId) || categoryId <= 0) {
         throw new HttpError(400, 'Please select a valid category.');
       }
-      if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
-        throw new HttpError(400, 'Please select a valid bank account.');
+      if (!useCard && (!Number.isInteger(rawBankId) || rawBankId <= 0)) {
+        throw new HttpError(400, 'Please select a valid bank account or credit card.');
       }
       if (!description) {
         throw new HttpError(400, 'Expense description is required.');
@@ -2642,16 +3196,81 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       const amount = parsePositiveAmount(req.body.amount, 'Expense amount');
 
       const created = await db.transaction(async () => {
+        const catBalance = await getCategoryBalance(db, userId, categoryId);
+        if (!catBalance) {
+          throw new HttpError(404, 'Selected category not found.');
+        }
+
+        const now = new Date().toISOString();
+        const txCode = await generateTxCode(db, userId, 'EXP');
+
+        if (useCard && creditCardId) {
+          const card = (await db
+            .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+            .get(creditCardId, userId)) as CreditCardRow | undefined;
+          if (!card) {
+            throw new HttpError(404, 'Selected credit card not found.');
+          }
+          const availableCredit = roundMoney(card.credit_limit - card.current_outstanding);
+          if (card.credit_limit > 0 && availableCredit < amount) {
+            throw new HttpError(
+              400,
+              `Exceeds available credit limit on "${card.card_name}". Available: ${formatINR(Math.max(0, availableCredit))}, Expense: ${formatINR(amount)}.`
+            );
+          }
+
+          const expRes = await db
+            .prepare(
+              `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`
+            )
+            .run(
+              userId,
+              txCode,
+              expenseDate,
+              month,
+              categoryId,
+              subcategory,
+              amount,
+              creditCardId,
+              description,
+              notes,
+              now,
+              now
+            );
+
+          const expenseId = Number(expRes.lastInsertRowid);
+          const nextOutstanding = roundMoney(card.current_outstanding + amount);
+
+          await db
+            .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+            .run(nextOutstanding, now, creditCardId, userId);
+
+          await db
+            .prepare(
+              `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+               VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, NULL, ?, ?, 'DEBIT', ?, ?)`
+            )
+            .run(
+              userId,
+              expenseId,
+              txCode,
+              expenseDate,
+              month,
+              categoryId,
+              amount,
+              `${catBalance.name}: ${description} (${card.card_name})`,
+              now
+            );
+
+          return { id: expenseId, tx_code: txCode };
+        }
+
         const bank = (await db
           .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
           .get(bankAccountId, userId)) as BankAccountRow | undefined;
         if (!bank) {
           throw new HttpError(404, 'Selected bank account not found.');
-        }
-
-        const catBalance = await getCategoryBalance(db, userId, categoryId);
-        if (!catBalance) {
-          throw new HttpError(404, 'Selected category not found.');
         }
 
         if (bank.current_balance < amount) {
@@ -2661,13 +3280,10 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           );
         }
 
-        const now = new Date().toISOString();
-        const txCode = await generateTxCode(db, userId, 'EXP');
-
         const expRes = await db
           .prepare(
-            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`
           )
           .run(
             userId,
@@ -2741,6 +3357,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
         // Track running balances in memory for the transaction
         const bankBalances = new Map<number, { current_balance: number; bank_name: string }>();
+        const cardBalances = new Map<number, { current_outstanding: number; credit_limit: number; card_name: string }>();
         const catBalances = new Map<number, { remaining: number; name: string }>();
 
         for (let i = 0; i < items.length; i++) {
@@ -2753,6 +3370,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               : isValidDateStr(txDate)
               ? txDate.slice(0, 7)
               : '';
+          const rawCardId = !isIncome && item.credit_card_id ? Number(item.credit_card_id) : 0;
+          const useCard = !isIncome && Number.isInteger(rawCardId) && rawCardId > 0;
           const bankAccountId = Number(item.bank_account_id);
           const description = typeof item.description === 'string' ? item.description.trim() : '';
           const notes = typeof item.notes === 'string' ? item.notes.trim() : '';
@@ -2763,25 +3382,27 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           if (!isValidMonthStr(month)) {
             throw new HttpError(400, `Item #${i + 1}: Month must be in YYYY-MM format.`);
           }
-          if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
-            throw new HttpError(400, `Item #${i + 1}: Please select a valid bank account.`);
+          if (!useCard && (!Number.isInteger(bankAccountId) || bankAccountId <= 0)) {
+            throw new HttpError(400, `Item #${i + 1}: Please select a valid bank account or credit card.`);
           }
           const amount = parsePositiveAmount(item.amount, `Item #${i + 1} amount`);
 
-          // Bank balance check
-          if (!bankBalances.has(bankAccountId)) {
-            const bankRow = (await db
-              .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-              .get(bankAccountId, userId)) as BankAccountRow | undefined;
-            if (!bankRow) {
-              throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
+          let bankState: { current_balance: number; bank_name: string } | null = null;
+          if (!useCard) {
+            if (!bankBalances.has(bankAccountId)) {
+              const bankRow = (await db
+                .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+                .get(bankAccountId, userId)) as BankAccountRow | undefined;
+              if (!bankRow) {
+                throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
+              }
+              bankBalances.set(bankAccountId, {
+                current_balance: bankRow.current_balance,
+                bank_name: bankRow.bank_name,
+              });
             }
-            bankBalances.set(bankAccountId, {
-              current_balance: bankRow.current_balance,
-              bank_name: bankRow.bank_name,
-            });
+            bankState = bankBalances.get(bankAccountId)!;
           }
-          const bankState = bankBalances.get(bankAccountId)!;
 
           if (isIncome) {
             const source = (typeof item.source === 'string' && item.source.trim()) || description || 'Salary';
@@ -2807,8 +3428,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               );
 
             const incomeId = Number(incRes.lastInsertRowid);
-            const nextBankBal = roundMoney(bankState.current_balance + amount);
-            bankState.current_balance = nextBankBal;
+            const nextBankBal = roundMoney(bankState!.current_balance + amount);
+            bankState!.current_balance = nextBankBal;
 
             await db.prepare(
               `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
@@ -2825,7 +3446,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               month,
               bankAccountId,
               amount,
-              `Income (${source}) credited to ${bankState.bank_name}`,
+              `Income (${source}) credited to ${bankState!.bank_name}`,
               now
             );
 
@@ -2847,13 +3468,6 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               throw new HttpError(400, `Item #${i + 1}: Expense description is required.`);
             }
 
-            if (bankState.current_balance < amount) {
-              throw new HttpError(
-                400,
-                `Insufficient bank balance in "${bankState.bank_name}" for "${description}". Available: ${formatINR(bankState.current_balance)}, Expense: ${formatINR(amount)}.`
-              );
-            }
-
             // Category balance check
             if (!catBalances.has(categoryId)) {
               const catRow = await getCategoryBalance(db, userId, categoryId);
@@ -2867,61 +3481,144 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
             }
             const catState = catBalances.get(categoryId)!;
 
-            const txCode = await generateTxCode(db, userId, 'EXP');
-            const expRes = await db
-              .prepare(
-                `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-              )
-              .run(
+            if (useCard) {
+              if (!cardBalances.has(rawCardId)) {
+                const cardRow = (await db
+                  .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+                  .get(rawCardId, userId)) as CreditCardRow | undefined;
+                if (!cardRow) {
+                  throw new HttpError(404, `Item #${i + 1}: Credit card not found.`);
+                }
+                cardBalances.set(rawCardId, {
+                  current_outstanding: cardRow.current_outstanding,
+                  credit_limit: cardRow.credit_limit,
+                  card_name: cardRow.card_name,
+                });
+              }
+              const cardState = cardBalances.get(rawCardId)!;
+              const avail = roundMoney(cardState.credit_limit - cardState.current_outstanding);
+              if (cardState.credit_limit > 0 && avail < amount) {
+                throw new HttpError(
+                  400,
+                  `Exceeds available credit limit on "${cardState.card_name}" for "${description}". Available: ${formatINR(Math.max(0, avail))}, Expense: ${formatINR(amount)}.`
+                );
+              }
+
+              const txCode = await generateTxCode(db, userId, 'EXP');
+              const expRes = await db
+                .prepare(
+                  `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`
+                )
+                .run(
+                  userId,
+                  txCode,
+                  txDate,
+                  month,
+                  categoryId,
+                  subcategory,
+                  amount,
+                  rawCardId,
+                  description,
+                  notes,
+                  now,
+                  now
+                );
+
+              const expenseId = Number(expRes.lastInsertRowid);
+              cardState.current_outstanding = roundMoney(cardState.current_outstanding + amount);
+              catState.remaining = roundMoney(catState.remaining - amount);
+
+              await db
+                .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+                .run(cardState.current_outstanding, now, rawCardId, userId);
+
+              await db
+                .prepare(
+                  `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+                   VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, NULL, ?, ?, 'DEBIT', ?, ?)`
+                )
+                .run(
+                  userId,
+                  expenseId,
+                  txCode,
+                  txDate,
+                  month,
+                  categoryId,
+                  amount,
+                  `${catState.name}: ${description} (${cardState.card_name})`,
+                  now
+                );
+
+              results.push({
+                id: expenseId,
+                tx_code: txCode,
+                description,
+                amount,
+                type: 'expense',
+              });
+            } else {
+              if (bankState!.current_balance < amount) {
+                throw new HttpError(
+                  400,
+                  `Insufficient bank balance in "${bankState!.bank_name}" for "${description}". Available: ${formatINR(bankState!.current_balance)}, Expense: ${formatINR(amount)}.`
+                );
+              }
+
+              const txCode = await generateTxCode(db, userId, 'EXP');
+              const expRes = await db
+                .prepare(
+                  `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`
+                )
+                .run(
+                  userId,
+                  txCode,
+                  txDate,
+                  month,
+                  categoryId,
+                  subcategory,
+                  amount,
+                  bankAccountId,
+                  description,
+                  notes,
+                  now,
+                  now
+                );
+
+              const expenseId = Number(expRes.lastInsertRowid);
+              const nextBankBal = roundMoney(bankState!.current_balance - amount);
+              bankState!.current_balance = nextBankBal;
+              catState.remaining = roundMoney(catState.remaining - amount);
+
+              await db.prepare(
+                `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+              ).run(nextBankBal, now, bankAccountId, userId);
+
+              await db.prepare(
+                `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+                 VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
+              ).run(
                 userId,
+                expenseId,
                 txCode,
                 txDate,
                 month,
-                categoryId,
-                subcategory,
-                amount,
                 bankAccountId,
-                description,
-                notes,
-                now,
+                categoryId,
+                amount,
+                `${catState.name}: ${description} (${bankState!.bank_name})`,
                 now
               );
 
-            const expenseId = Number(expRes.lastInsertRowid);
-            const nextBankBal = roundMoney(bankState.current_balance - amount);
-            bankState.current_balance = nextBankBal;
-
-            const nextCatRemaining = roundMoney(catState.remaining - amount);
-            catState.remaining = nextCatRemaining;
-
-            await db.prepare(
-              `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-            ).run(nextBankBal, now, bankAccountId, userId);
-
-            await db.prepare(
-              `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-               VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
-            ).run(
-              userId,
-              expenseId,
-              txCode,
-              txDate,
-              month,
-              bankAccountId,
-              categoryId,
-              amount,
-              `${catState.name}: ${description} (${bankState.bank_name})`,
-              now
-            );
-
-            results.push({
-              id: expenseId,
-              tx_code: txCode,
-              description,
-              amount,
-              type: 'expense',
-            });
+              results.push({
+                id: expenseId,
+                tx_code: txCode,
+                description,
+                amount,
+                type: 'expense',
+              });
+            }
           }
         }
 
@@ -2994,6 +3691,16 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         throw new HttpError(400, 'Please create at least one bank account before recording transactions.');
       }
 
+      const creditCards = (await db
+        .prepare(`SELECT id, card_name, COALESCE(last4, '') AS last4, credit_limit, current_outstanding FROM credit_cards WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId)) as Array<{
+        id: number;
+        card_name: string;
+        last4: string;
+        credit_limit: number;
+        current_outstanding: number;
+      }>;
+
       const defaultBank = bankAccounts[0];
 
       const prompt = `You are a financial assistant for an Indian personal finance app (RupeeLedger).
@@ -3010,8 +3717,11 @@ ${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })), null, 2)
 Available Income Sources (For income, pick closest source):
 ${JSON.stringify(incomeSourcesList, null, 2)}
 
-Available Bank Accounts (Assign bankAccountId if mentioned, otherwise use Default Bank Account ID ${defaultBank.id}):
+Available Bank Accounts (Assign bankAccountId if mentioned or default ${defaultBank.id}):
 ${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nickname: b.nickname })), null, 2)}
+
+Available Credit Cards (For expenses paid via card / "cc" / "credit card" / card name, set paymentMethod="CREDIT_CARD" and creditCardId):
+${JSON.stringify(creditCards.map((c) => ({ id: c.id, name: c.card_name, last4: c.last4 })), null, 2)}
 
 Instructions:
 1. Classify each item into type: "income" or "expense":
@@ -3020,9 +3730,11 @@ Instructions:
 2. For "income":
    - Match "source" to one of the Available Income Sources (or "Salary", "Freelance", "Business", "Investment", "Bonus", "Refund", "Gift", "Other").
    - "description" should state the income description (e.g. "Monthly Salary", "Freelance Design").
+   - Always use paymentMethod="BANK".
 3. For "expense":
    - Match "categoryId" from Available Expense Categories.
    - Extract "subcategory" if specific (e.g. "Tea", "Uber", "Groceries", "Dinner").
+   - If the text mentions a credit card (e.g. "credit card", "cc", card name, or last 4 digits matching Available Credit Cards), set paymentMethod="CREDIT_CARD" and matching creditCardId. Otherwise set paymentMethod="BANK" and bankAccountId.
 4. Resolve relative dates relative to Reference Date (${clientDate}, ${clientDay}):
    - "today" or unspecified date -> ${clientDate}
    - "yesterday" -> 1 day before ${clientDate}
@@ -3052,7 +3764,9 @@ ${rawText}
               categoryId: { type: Type.INTEGER, description: 'ID of matched category if expense' },
               categoryName: { type: Type.STRING, description: 'Name of matched category if expense' },
               subcategory: { type: Type.STRING, description: 'Optional subcategory tag if expense' },
+              paymentMethod: { type: Type.STRING, description: "'BANK' or 'CREDIT_CARD'" },
               bankAccountId: { type: Type.INTEGER, description: 'Target bank account ID' },
+              creditCardId: { type: Type.INTEGER, description: 'Credit card ID if paid by credit card' },
               date: { type: Type.STRING, description: 'Date in YYYY-MM-DD format' },
             },
             required: ['type', 'description', 'amount', 'bankAccountId', 'date'],
@@ -3108,6 +3822,7 @@ ${rawText}
       // Enrich with current balances and validate IDs
       const categoryMap = new Map(catSummaries.map((c) => [c.id, c]));
       const bankMap = new Map(bankAccounts.map((b) => [b.id, b]));
+      const cardMap = new Map(creditCards.map((c) => [c.id, c]));
 
       const enrichedItems = (Array.isArray(parsedJson) ? parsedJson : []).map((item: any, idx: number) => {
         const isIncome = String(item.type || '').toLowerCase() === 'income';
@@ -3125,6 +3840,12 @@ ${rawText}
           }
         }
 
+        const requestedCcId = Number(item.creditCardId);
+        const matchedCard =
+          !isIncome && (String(item.paymentMethod || '').toUpperCase() === 'CREDIT_CARD' || requestedCcId > 0)
+            ? cardMap.get(requestedCcId) || (creditCards.length === 1 ? creditCards[0] : undefined)
+            : undefined;
+
         let bankId = Number(item.bankAccountId);
         let bank = bankMap.get(bankId);
         if (!bank) {
@@ -3134,6 +3855,9 @@ ${rawText}
 
         const amt = roundMoney(Number(item.amount) || 0);
         const txDate = isValidDateStr(item.date) ? item.date : clientDate;
+        const cardAvailable = matchedCard
+          ? Math.max(0, roundMoney(matchedCard.credit_limit - matchedCard.current_outstanding))
+          : 0;
 
         return {
           id: `ai-item-${Date.now()}-${idx}`,
@@ -3145,13 +3869,23 @@ ${rawText}
           category_name: isIncome ? undefined : (cat ? cat.name : 'Unknown'),
           category_remaining: isIncome ? undefined : (cat ? cat.remaining_balance : 0),
           subcategory: isIncome ? undefined : String(item.subcategory || '').trim(),
+          payment_method: matchedCard ? 'CREDIT_CARD' : 'BANK',
           bank_account_id: bankId,
           bank_name: bank ? bank.bank_name : 'Default',
           bank_balance: bank ? bank.current_balance : 0,
+          credit_card_id: matchedCard ? matchedCard.id : null,
+          card_name: matchedCard ? matchedCard.card_name : undefined,
+          card_available: matchedCard ? cardAvailable : undefined,
           expense_date: txDate,
           month: txDate.slice(0, 7),
           is_over_budget: !isIncome && cat ? cat.remaining_balance < amt : false,
-          is_over_bank: !isIncome && bank ? bank.current_balance < amt : false,
+          is_over_bank: !isIncome
+            ? matchedCard
+              ? matchedCard.credit_limit > 0 && cardAvailable < amt
+              : bank
+              ? bank.current_balance < amt
+              : false
+            : false,
         };
       });
 
@@ -3202,7 +3936,11 @@ ${rawText}
           : '';
       const categoryId = Number(req.body.category_id);
       const subcategory = typeof req.body.subcategory === 'string' ? req.body.subcategory.trim() : '';
-      const bankAccountId = Number(req.body.bank_account_id);
+      const rawCardId = req.body.credit_card_id ? Number(req.body.credit_card_id) : 0;
+      const rawBankId = req.body.bank_account_id ? Number(req.body.bank_account_id) : 0;
+      const useCard = Number.isInteger(rawCardId) && rawCardId > 0;
+      const newBankId = useCard ? null : rawBankId;
+      const newCardId = useCard ? rawCardId : null;
       const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
       const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
 
@@ -3215,8 +3953,8 @@ ${rawText}
       if (!Number.isInteger(categoryId) || categoryId <= 0) {
         throw new HttpError(400, 'Please select a valid category.');
       }
-      if (!Number.isInteger(bankAccountId) || bankAccountId <= 0) {
-        throw new HttpError(400, 'Please select a valid bank account.');
+      if (!useCard && (!Number.isInteger(rawBankId) || rawBankId <= 0)) {
+        throw new HttpError(400, 'Please select a valid bank account or credit card.');
       }
       if (!description) {
         throw new HttpError(400, 'Expense description is required.');
@@ -3231,62 +3969,81 @@ ${rawText}
           throw new HttpError(404, 'Expense transaction not found.');
         }
 
-        const oldBank = (await db
-          .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(oldExpense.bank_account_id, userId)) as BankAccountRow;
-        const newBank = (await db
-          .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(bankAccountId, userId)) as BankAccountRow | undefined;
-        if (!newBank) {
-          throw new HttpError(404, 'Selected bank account not found.');
-        }
-
         const catBalance = await getCategoryBalance(db, userId, categoryId);
         if (!catBalance) {
           throw new HttpError(404, 'Selected category not found.');
         }
 
-        const effectiveCatRemaining =
-          oldExpense.category_id === categoryId
-            ? roundMoney(catBalance.remaining + oldExpense.amount)
-            : catBalance.remaining;
-
-        const effectiveBankBalance =
-          oldExpense.bank_account_id === bankAccountId
-            ? roundMoney(oldBank.current_balance + oldExpense.amount)
-            : newBank.current_balance;
-
-        if (effectiveBankBalance < newAmount) {
-          throw new HttpError(
-            400,
-            `Insufficient bank balance in "${newBank.bank_name}". Available: ${formatINR(effectiveBankBalance)}, Required: ${formatINR(newAmount)}.`
-          );
-        }
-
         const now = new Date().toISOString();
 
-        if (oldExpense.bank_account_id === bankAccountId) {
-          const nextBal = roundMoney(oldBank.current_balance + oldExpense.amount - newAmount);
-          await db.prepare(
-            `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-          ).run(nextBal, now, bankAccountId, userId);
-        } else {
-          await db.prepare(
-            `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-          ).run(
-            roundMoney(oldBank.current_balance + oldExpense.amount),
-            now,
-            oldExpense.bank_account_id,
-            userId
-          );
-          await db.prepare(
-            `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-          ).run(roundMoney(newBank.current_balance - newAmount), now, bankAccountId, userId);
+        // 1) Revert old balance impact first
+        if (oldExpense.credit_card_id) {
+          const oldCard = (await db
+            .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+            .get(oldExpense.credit_card_id, userId)) as CreditCardRow | undefined;
+          if (oldCard) {
+            await db
+              .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+              .run(
+                Math.max(0, roundMoney(oldCard.current_outstanding - oldExpense.amount)),
+                now,
+                oldExpense.credit_card_id,
+                userId
+              );
+          }
+        } else if (oldExpense.bank_account_id) {
+          const oldBank = (await db
+            .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+            .get(oldExpense.bank_account_id, userId)) as BankAccountRow | undefined;
+          if (oldBank) {
+            await db
+              .prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+              .run(roundMoney(oldBank.current_balance + oldExpense.amount), now, oldExpense.bank_account_id, userId);
+          }
+        }
+
+        // 2) Validate and apply new account/card balance impact
+        let accountLabel = '';
+        if (useCard && newCardId) {
+          const newCard = (await db
+            .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+            .get(newCardId, userId)) as CreditCardRow | undefined;
+          if (!newCard) {
+            throw new HttpError(404, 'Selected credit card not found.');
+          }
+          const availableCredit = roundMoney(newCard.credit_limit - newCard.current_outstanding);
+          if (newCard.credit_limit > 0 && availableCredit < newAmount) {
+            throw new HttpError(
+              400,
+              `Exceeds available credit limit on "${newCard.card_name}". Available: ${formatINR(Math.max(0, availableCredit))}, Required: ${formatINR(newAmount)}.`
+            );
+          }
+          await db
+            .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+            .run(roundMoney(newCard.current_outstanding + newAmount), now, newCardId, userId);
+          accountLabel = newCard.card_name;
+        } else if (newBankId) {
+          const newBank = (await db
+            .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+            .get(newBankId, userId)) as BankAccountRow | undefined;
+          if (!newBank) {
+            throw new HttpError(404, 'Selected bank account not found.');
+          }
+          if (newBank.current_balance < newAmount) {
+            throw new HttpError(
+              400,
+              `Insufficient bank balance in "${newBank.bank_name}". Available: ${formatINR(newBank.current_balance)}, Required: ${formatINR(newAmount)}.`
+            );
+          }
+          await db
+            .prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+            .run(roundMoney(newBank.current_balance - newAmount), now, newBankId, userId);
+          accountLabel = newBank.bank_name;
         }
 
         await db.prepare(
           `UPDATE expense_transactions
-           SET expense_date = ?, month = ?, category_id = ?, subcategory = ?, amount = ?, bank_account_id = ?, description = ?, notes = ?, updated_at = ?
+           SET expense_date = ?, month = ?, category_id = ?, subcategory = ?, amount = ?, bank_account_id = ?, credit_card_id = ?, payment_method = ?, description = ?, notes = ?, updated_at = ?
            WHERE id = ? AND user_id = ?`
         ).run(
           expenseDate,
@@ -3294,7 +4051,9 @@ ${rawText}
           categoryId,
           subcategory,
           newAmount,
-          bankAccountId,
+          newBankId,
+          newCardId,
+          useCard ? 'CREDIT_CARD' : 'BANK',
           description,
           notes,
           now,
@@ -3314,10 +4073,10 @@ ${rawText}
           oldExpense.tx_code,
           expenseDate,
           month,
-          bankAccountId,
+          newBankId,
           categoryId,
           newAmount,
-          `${catBalance.name}: ${description} (${newBank.bank_name})`,
+          `${catBalance.name}: ${description} (${accountLabel})`,
           now
         );
 
@@ -3365,16 +4124,34 @@ ${rawText}
           throw new HttpError(404, 'Expense transaction not found.');
         }
 
-        const bank = (await db
-          .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-          .get(oldExpense.bank_account_id, userId)) as BankAccountRow;
-
         const now = new Date().toISOString();
-        const refundedBal = roundMoney(bank.current_balance + oldExpense.amount);
 
-        await db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(refundedBal, now, oldExpense.bank_account_id, userId);
+        if (oldExpense.credit_card_id) {
+          const card = (await db
+            .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+            .get(oldExpense.credit_card_id, userId)) as CreditCardRow | undefined;
+          if (card) {
+            await db
+              .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+              .run(
+                Math.max(0, roundMoney(card.current_outstanding - oldExpense.amount)),
+                now,
+                oldExpense.credit_card_id,
+                userId
+              );
+          }
+        } else if (oldExpense.bank_account_id) {
+          const bank = (await db
+            .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+            .get(oldExpense.bank_account_id, userId)) as BankAccountRow | undefined;
+          if (bank) {
+            const refundedBal = roundMoney(bank.current_balance + oldExpense.amount);
+            await db.prepare(
+              `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+            ).run(refundedBal, now, oldExpense.bank_account_id, userId);
+          }
+        }
+
         await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'expense_transactions' AND ref_id = ? AND user_id = ?`
         ).run(expenseId, userId);
@@ -3413,6 +4190,8 @@ ${rawText}
           startDate: typeof req.query.startDate === 'string' ? req.query.startDate : '',
           endDate: typeof req.query.endDate === 'string' ? req.query.endDate : '',
           bankId: typeof req.query.bankId === 'string' ? req.query.bankId : '',
+          cardId: typeof req.query.cardId === 'string' ? req.query.cardId : '',
+          paymentMode: typeof req.query.paymentMode === 'string' ? req.query.paymentMode : 'all',
           categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : '',
           search: typeof req.query.search === 'string' ? req.query.search : '',
         },
@@ -3681,6 +4460,41 @@ ${rawText}
         };
       }
 
+      // Credit Cards & Payment Mode Breakdown for Reports
+      const cardData = await getCreditCardBootstrapData(
+        db,
+        userId,
+        isAll ? getIstTodayIso().slice(0, 7) : requestedMonth
+      );
+      const pmRows = (await db.all<{ is_card: number; total: number; cnt: number }>(
+        `SELECT CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END AS is_card,
+                COALESCE(SUM(amount), 0) AS total,
+                COUNT(*) AS cnt
+         FROM expense_transactions
+         WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
+         GROUP BY CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END`,
+        ...(isAll ? [userId] : [userId, requestedMonth])
+      )) || [];
+      const bankPm = pmRows.find((r) => Number(r.is_card) === 0);
+      const cardPm = pmRows.find((r) => Number(r.is_card) === 1);
+
+      const cardSpentRows = (await db.all<{ credit_card_id: number; spent: number }>(
+        `SELECT credit_card_id, COALESCE(SUM(amount), 0) AS spent
+         FROM expense_transactions
+         WHERE user_id = ? AND credit_card_id IS NOT NULL ${isAll ? '' : 'AND month = ?'}
+         GROUP BY credit_card_id`,
+        ...(isAll ? [userId] : [userId, requestedMonth])
+      )) || [];
+      const cardPaidRows = (await db.all<{ card_id: number; paid: number }>(
+        `SELECT card_id, COALESCE(SUM(amount), 0) AS paid
+         FROM credit_card_payments
+         WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
+         GROUP BY card_id`,
+        ...(isAll ? [userId] : [userId, requestedMonth])
+      )) || [];
+      const cardSpentMap = new Map(cardSpentRows.map((r) => [Number(r.credit_card_id), roundMoney(Number(r.spent || 0))]));
+      const cardPaidMap = new Map(cardPaidRows.map((r) => [Number(r.card_id), roundMoney(Number(r.paid || 0))]));
+
       res.json({
         selectedMonth: requestedMonth,
         availableMonths,
@@ -3695,6 +4509,21 @@ ${rawText}
         categoryBreakdown,
         bankBreakdown,
         monthlyTrend,
+        paymentModeBreakdown: {
+          bankAndCash: roundMoney(Number(bankPm?.total || 0)),
+          creditCard: roundMoney(Number(cardPm?.total || 0)),
+          bankCount: Number(bankPm?.cnt || 0),
+          cardCount: Number(cardPm?.cnt || 0),
+        },
+        creditCardBreakdown: cardData.creditCards.map((c) => ({
+          id: c.id,
+          card_name: c.card_name,
+          last4: c.last4,
+          spent_in_period: cardSpentMap.get(c.id) || 0,
+          paid_in_period: cardPaidMap.get(c.id) || 0,
+          current_outstanding: c.current_outstanding,
+          credit_limit: c.credit_limit,
+        })),
       });
     } catch (err) {
       console.error('Monthly report generation error:', err);
@@ -3752,10 +4581,16 @@ ${rawText}
       ...txs.map((t) =>
         [
           csvEscape(t.tx_code),
-          t.tx_type === 'income' ? 'INCOME' : 'EXPENSE',
+          t.tx_type === 'income' ? 'INCOME' : t.tx_type === 'cc_payment' ? 'CC_PAYMENT' : 'EXPENSE',
           csvEscape(t.date),
           csvEscape(t.month),
-          csvEscape(t.bank_name),
+          csvEscape(
+            t.tx_type === 'cc_payment'
+              ? `${t.bank_name} -> ${t.card_name || 'Card'}`
+              : t.credit_card_id
+              ? `${t.card_name || 'Credit Card'} (Card)`
+              : t.bank_name
+          ),
           csvEscape(t.tx_type === 'income' ? t.source : t.category_name),
           csvEscape(
             t.tx_type === 'income'
@@ -3764,7 +4599,9 @@ ${rawText}
           ),
           t.amount.toFixed(2),
           t.tx_type === 'income' ? (t.unallocated_amount ?? 0).toFixed(2) : '',
-          csvEscape(t.tx_type === 'expense' ? t.description : `Income (${t.source})`),
+          csvEscape(
+            t.tx_type === 'income' ? `Income (${t.source})` : t.description || ''
+          ),
           csvEscape(t.notes),
         ].join(',')
       ),
@@ -3799,10 +4636,16 @@ ${rawText}
       ...txs.map((t) =>
         [
           csvEscape(t.tx_code),
-          t.tx_type === 'income' ? 'INCOME' : 'EXPENSE',
+          t.tx_type === 'income' ? 'INCOME' : t.tx_type === 'cc_payment' ? 'CC_PAYMENT' : 'EXPENSE',
           csvEscape(t.date),
           csvEscape(t.month),
-          csvEscape(t.bank_name),
+          csvEscape(
+            t.tx_type === 'cc_payment'
+              ? `${t.bank_name} -> ${t.card_name || 'Card'}`
+              : t.credit_card_id
+              ? `${t.card_name || 'Credit Card'} (Card)`
+              : t.bank_name
+          ),
           csvEscape(t.tx_type === 'income' ? t.source : t.category_name),
           csvEscape(
             t.tx_type === 'income'
@@ -3811,7 +4654,9 @@ ${rawText}
           ),
           t.amount.toFixed(2),
           t.tx_type === 'income' ? (t.unallocated_amount ?? 0).toFixed(2) : '',
-          csvEscape(t.tx_type === 'expense' ? t.description : `Income (${t.source})`),
+          csvEscape(
+            t.tx_type === 'income' ? `Income (${t.source})` : t.description || ''
+          ),
           csvEscape(t.notes),
         ].join(',')
       ),
@@ -3848,10 +4693,16 @@ ${rawText}
     const userId = req.user!.id;
     const payload = {
       exportedAt: new Date().toISOString(),
-      version: 2,
+      version: 3,
       username: req.user!.username,
       bank_accounts: await db
         .prepare(`SELECT * FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId),
+      credit_cards: await db
+        .prepare(`SELECT * FROM credit_cards WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId),
+      credit_card_payments: await db
+        .prepare(`SELECT * FROM credit_card_payments WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
       categories: await db
         .prepare(`SELECT * FROM categories WHERE user_id = ? ORDER BY id ASC`)
@@ -4043,11 +4894,13 @@ ${rawText}
         // Delete only records belonging to the authenticated user
         await db.prepare(`DELETE FROM audit_logs WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM transaction_ledger WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM credit_card_payments WHERE user_id = ?`).run(userId);
         await db.prepare(
           `DELETE FROM income_allocations WHERE income_id IN (SELECT id FROM income_transactions WHERE user_id = ?)`
         ).run(userId);
         await db.prepare(`DELETE FROM expense_transactions WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM income_transactions WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM credit_cards WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM categories WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM bank_accounts WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM app_settings WHERE user_id = ?`).run(userId);
@@ -4067,6 +4920,32 @@ ${rawText}
             b.updated_at
           );
           bankIdMap.set(Number(b.id), Number(r.lastInsertRowid));
+        }
+
+        const cardIdMap = new Map<number, number>();
+        if (Array.isArray(data.credit_cards)) {
+          const insCard = db.prepare(
+            `INSERT INTO credit_cards (user_id, card_name, last4, network, credit_limit, opening_outstanding, current_outstanding, billing_day, due_day, monthly_soft_cap, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const c of data.credit_cards) {
+            const r = await insCard.run(
+              userId,
+              c.card_name,
+              c.last4 || '',
+              c.network || 'Visa',
+              roundMoney(Number(c.credit_limit || 0)),
+              roundMoney(Number(c.opening_outstanding || 0)),
+              roundMoney(Number(c.current_outstanding || 0)),
+              Number(c.billing_day || 15),
+              Number(c.due_day || 5),
+              roundMoney(Number(c.monthly_soft_cap || 0)),
+              c.notes || '',
+              c.created_at,
+              c.updated_at
+            );
+            cardIdMap.set(Number(c.id), Number(r.lastInsertRowid));
+          }
         }
 
         const catIdMap = new Map<number, number>();
@@ -4113,12 +4992,14 @@ ${rawText}
 
         const expIdMap = new Map<number, number>();
         const insExp = db.prepare(
-          `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         );
         for (const e of data.expense_transactions) {
           const mappedCatId = catIdMap.get(Number(e.category_id));
-          const mappedBankId = bankIdMap.get(Number(e.bank_account_id));
-          if (!mappedCatId || !mappedBankId) continue;
+          const mappedBankId = e.bank_account_id ? bankIdMap.get(Number(e.bank_account_id)) ?? null : null;
+          const mappedCardId = e.credit_card_id ? cardIdMap.get(Number(e.credit_card_id)) ?? null : null;
+          if (!mappedCatId || (!mappedBankId && !mappedCardId)) continue;
           const r = await insExp.run(
             userId,
             e.tx_code,
@@ -4128,12 +5009,37 @@ ${rawText}
             e.subcategory || '',
             roundMoney(Number(e.amount)),
             mappedBankId,
+            mappedCardId,
+            mappedCardId ? 'CREDIT_CARD' : 'BANK',
             e.description,
             e.notes || '',
             e.created_at,
             e.updated_at
           );
           expIdMap.set(Number(e.id), Number(r.lastInsertRowid));
+        }
+
+        if (Array.isArray(data.credit_card_payments)) {
+          const insPay = db.prepare(
+            `INSERT INTO credit_card_payments (user_id, card_id, from_bank_id, amount, payment_date, month, tx_code, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const p of data.credit_card_payments) {
+            const mappedCardId = cardIdMap.get(Number(p.card_id));
+            const mappedBankId = bankIdMap.get(Number(p.from_bank_id));
+            if (!mappedCardId || !mappedBankId) continue;
+            await insPay.run(
+              userId,
+              mappedCardId,
+              mappedBankId,
+              roundMoney(Number(p.amount)),
+              p.payment_date,
+              p.month,
+              p.tx_code,
+              p.notes || '',
+              p.created_at
+            );
+          }
         }
 
         if (Array.isArray(data.transaction_ledger)) {
@@ -4364,17 +5270,11 @@ ${rawText}
 
       const txToday = txCountRow?.cnt ?? 0;
 
-      if (txToday === 0) {
-        const subs = (await db
-          .prepare(`SELECT * FROM push_subscriptions WHERE user_id = ?`)
-          .all(user_id)) as Array<{ id: number; endpoint: string; p256dh: string; auth: string }>;
+      const subs = (await db
+        .prepare(`SELECT * FROM push_subscriptions WHERE user_id = ?`)
+        .all(user_id)) as Array<{ id: number; endpoint: string; p256dh: string; auth: string }>;
 
-        const payload = JSON.stringify({
-          title: 'Money Manager 🌙',
-          body: "You haven't logged any expenses today. Take 10 seconds to keep your ledger up to date!",
-          url: '/',
-        });
-
+      const sendToUserSubs = async (payloadStr: string) => {
         for (const s of subs) {
           try {
             await webpush.sendNotification(
@@ -4382,7 +5282,7 @@ ${rawText}
                 endpoint: s.endpoint,
                 keys: { p256dh: s.p256dh, auth: s.auth },
               },
-              payload
+              payloadStr
             );
             notificationsSent++;
           } catch (err: any) {
@@ -4390,6 +5290,38 @@ ${rawText}
               await db.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).run(s.id);
             }
           }
+        }
+      };
+
+      if (txToday === 0 && subs.length > 0) {
+        await sendToUserSubs(
+          JSON.stringify({
+            title: 'Money Manager 🌙',
+            body: "You haven't logged any expenses today. Take 10 seconds to keep your ledger up to date!",
+            url: '/',
+          })
+        );
+      }
+
+      if (subs.length > 0) {
+        const ccData = await getCreditCardBootstrapData(db, user_id, todayStr.slice(0, 7), todayStr);
+        const urgentCards = ccData.creditCards.filter(
+          (c) => c.statement_due > 0 && (c.days_until_due === 3 || c.days_until_due === 1 || c.days_until_due === 0)
+        );
+        for (const card of urgentCards) {
+          const when =
+            card.days_until_due === 0
+              ? 'today'
+              : card.days_until_due === 1
+              ? 'tomorrow'
+              : `in ${card.days_until_due} days`;
+          await sendToUserSubs(
+            JSON.stringify({
+              title: `Card Bill Due ${card.days_until_due === 0 ? 'Today' : 'Soon'} 💳`,
+              body: `${card.card_name}${card.last4 ? ` ••${card.last4}` : ''} bill of ${formatINR(card.statement_due)} is due ${when}.`,
+              url: '/',
+            })
+          );
         }
       }
     }

@@ -16,31 +16,55 @@ import {
   Target,
   ArrowUpRight,
   ArrowDownRight,
+  CreditCard as CreditCardIcon,
 } from 'lucide-react';
-import type { BankAccount, CategorySummary, IncomeCategory, AccountTransfer } from '../types';
+import type {
+  BankAccount,
+  CategorySummary,
+  IncomeCategory,
+  AccountTransfer,
+  CreditCard,
+  CreditCardPayment,
+  CreditCardSummary,
+} from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
 import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
+import { CreditCardsView } from './CreditCardsView';
 
 interface VaultViewProps {
   userId: number;
   bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
+  creditCardSummary?: CreditCardSummary;
+  creditCardPayments?: CreditCardPayment[];
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
   totalBankBalance: number;
+  initialSubTab?: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers';
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
+  onViewCardActivity?: (cardId: number) => void;
 }
 
 export const VaultView: React.FC<VaultViewProps> = ({
   userId,
   bankAccounts,
+  creditCards = [],
+  creditCardSummary,
+  creditCardPayments = [],
   categories,
   incomeCategories = [],
   totalBankBalance,
+  initialSubTab = 'accounts',
   onRefresh,
   onOpenTransfer,
+  onViewCardActivity,
 }) => {
-  const [subTab, setSubTab] = useState<'accounts' | 'categories' | 'budgets' | 'transfers'>('accounts');
+  const [subTab, setSubTab] = useState<'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
   const [catSection, setCatSection] = useState<'expense' | 'income'>('expense');
 
   // Account Add / Edit State
@@ -386,12 +410,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub Tabs Segmented Control: Accounts | Categories | Budgets | Transfers */}
-      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl grid grid-cols-4 gap-1">
+      {/* Sub Tabs Segmented Control: Accounts | Cards | Categories | Budgets | Transfers */}
+      <div className="p-1 bg-slate-100 dark:bg-slate-800/80 rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1">
         <button
           type="button"
           onClick={() => setSubTab('accounts')}
-          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] shrink-0 min-w-[74px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'accounts'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -403,8 +427,21 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
         <button
           type="button"
+          onClick={() => setSubTab('cards')}
+          className={`min-h-[44px] shrink-0 min-w-[70px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+            subTab === 'cards'
+              ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <CreditCardIcon className="w-4 h-4 shrink-0" />
+          <span className="truncate">Cards</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setSubTab('categories')}
-          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] shrink-0 min-w-[78px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'categories'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -417,7 +454,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('budgets')}
-          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] shrink-0 min-w-[72px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'budgets'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -430,7 +467,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => setSubTab('transfers')}
-          className={`min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[44px] shrink-0 min-w-[76px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'transfers'
               ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -649,6 +686,31 @@ export const VaultView: React.FC<VaultViewProps> = ({
             })}
           </div>
         </div>
+      )}
+
+      {/* ================= SUBTAB: CARDS ================= */}
+      {subTab === 'cards' && (
+        <CreditCardsView
+          bankAccounts={bankAccounts}
+          creditCards={creditCards}
+          summary={
+            creditCardSummary ?? {
+              totalLimit: 0,
+              totalOutstanding: 0,
+              totalAvailable: 0,
+              totalStatementDue: 0,
+              overallMonthlyBudget: 0,
+              overallMonthSpent: 0,
+              overallBudgetRemaining: 0,
+              overallBudgetPct: 0,
+              nextDueCard: null,
+            }
+          }
+          payments={creditCardPayments}
+          totalBankBalance={totalBankBalance}
+          onRefresh={onRefresh}
+          onViewCardActivity={onViewCardActivity}
+        />
       )}
 
       {/* ================= SUBTAB: CATEGORIES (EXPENSE & INCOME) ================= */}

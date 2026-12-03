@@ -483,6 +483,124 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
           </div>
         </div>
       </div>
+
+      {/* Row 3: Credit Card & Payment Mode Breakdown */}
+      {((report.creditCardBreakdown && report.creditCardBreakdown.length > 0) ||
+        (report.paymentModeBreakdown &&
+          report.paymentModeBreakdown.bankAndCash + report.paymentModeBreakdown.creditCard > 0)) && (() => {
+        const pm = report.paymentModeBreakdown;
+        const totalPm = pm ? pm.bankAndCash + pm.creditCard : 0;
+        const ccPct = totalPm > 0 ? Math.round((pm!.creditCard / totalPm) * 100) : 0;
+        const bankPct = totalPm > 0 ? 100 - ccPct : 0;
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {pm && totalPm > 0 && (
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-4">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Spend by Payment Mode
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Bank/UPI/Cash vs. Credit Cards
+                  </p>
+                </div>
+
+                <div className="h-3.5 w-full rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full bg-blue-500 transition-all"
+                    style={{ width: `${bankPct}%` }}
+                  />
+                  <div
+                    className="h-full bg-indigo-500 transition-all"
+                    style={{ width: `${ccPct}%` }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/40">
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Bank & Cash ({bankPct}%)
+                    </div>
+                    <div className="mt-1 text-base font-extrabold text-blue-600 dark:text-blue-400 font-mono-num">
+                      {formatINR(pm.bankAndCash)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono-num">
+                      {pm.bankCount} transactions
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40">
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Credit Cards ({ccPct}%)
+                    </div>
+                    <div className="mt-1 text-base font-extrabold text-indigo-600 dark:text-indigo-400 font-mono-num">
+                      {formatINR(pm.creditCard)}
+                    </div>
+                    <div className="text-[10px] text-slate-400 font-mono-num">
+                      {pm.cardCount} transactions
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {report.creditCardBreakdown && report.creditCardBreakdown.length > 0 && (
+              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3.5">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Credit Card Spend & Repayments
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Period usage, bill payments, and active outstanding
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {report.creditCardBreakdown.map((c) => {
+                    const utilPct =
+                      c.credit_limit > 0
+                        ? Math.min(100, Math.round((c.current_outstanding / c.credit_limit) * 100))
+                        : 0;
+                    return (
+                      <div key={c.id} className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                            {c.card_name}
+                            {c.last4 ? ` ••${c.last4}` : ''}
+                          </span>
+                          <span className="font-mono-num font-bold text-indigo-600 dark:text-indigo-400">
+                            Due: {formatINR(c.current_outstanding)}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              utilPct >= 70
+                                ? 'bg-rose-500'
+                                : utilPct >= 30
+                                ? 'bg-amber-500'
+                                : 'bg-indigo-500'
+                            }`}
+                            style={{ width: `${utilPct}%` }}
+                          />
+                        </div>
+                        <div className="flex justify-between text-[10px] text-slate-400 font-mono-num">
+                          <span className="text-rose-600 dark:text-rose-400">
+                            Spent: {formatINR(c.spent_in_period)}
+                          </span>
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            Paid: {formatINR(c.paid_in_period)}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </section>
   );
 };

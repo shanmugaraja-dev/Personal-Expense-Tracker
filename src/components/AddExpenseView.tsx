@@ -45,7 +45,7 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
   });
   const [subcategory, setSubcategory] = useState(editingExpense?.subcategory || '');
   const [bankAccountId, setBankAccountId] = useState<number>(
-    editingExpense ? editingExpense.bank_account_id : bankAccounts[0]?.id ?? 0
+    editingExpense?.bank_account_id ?? bankAccounts[0]?.id ?? 0
   );
   const [description, setDescription] = useState(editingExpense?.description || '');
   const [notes, setNotes] = useState(editingExpense?.notes || '');

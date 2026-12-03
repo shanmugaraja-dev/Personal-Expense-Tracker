@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { X, Calendar, Building2, Tag, FileText, AlertCircle, CheckCircle2 } from 'lucide-react';
-import type { BankAccount, CategorySummary, UnifiedTransaction } from '../types';
+import type { BankAccount, CategorySummary, CreditCard, UnifiedTransaction } from '../types';
 import { apiFetch, formatINR, roundMoney } from '../lib/format';
 
 interface EditExpenseModalProps {
   expense: UnifiedTransaction;
   bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
   categories: CategorySummary[];
   onClose: () => void;
   onSuccess: () => Promise<void>;
@@ -14,6 +15,7 @@ interface EditExpenseModalProps {
 export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
   expense,
   bankAccounts,
+  creditCards = [],
   categories,
   onClose,
   onSuccess,
@@ -22,8 +24,10 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
   const [month, setMonth] = useState(expense.month);
   const [amount, setAmount] = useState(String(expense.amount));
   const [categoryId, setCategoryId] = useState<number>(expense.category_id || categories[0]?.id || 1);
-  const [bankAccountId, setBankAccountId] = useState<number>(
-    expense.bank_account_id || bankAccounts[0]?.id || 1
+  const [accountKey, setAccountKey] = useState<string>(() =>
+    expense.credit_card_id
+      ? `card:${expense.credit_card_id}`
+      : `bank:${expense.bank_account_id || bankAccounts[0]?.id || 1}`
   );
   const [description, setDescription] = useState(expense.description || '');
   const [subcategory, setSubcategory] = useState(expense.subcategory || '');
@@ -53,6 +57,8 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
 
     setSubmitting(true);
     setError(null);
+    const isCard = accountKey.startsWith('card:');
+    const parsedId = Number(accountKey.split(':')[1] || 0);
     try {
       await apiFetch(`/api/expenses/${expense.id}`, {
         method: 'PUT',
@@ -61,7 +67,9 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
           month,
           category_id: categoryId,
           subcategory: subcategory.trim() || undefined,
-          bank_account_id: bankAccountId,
+          payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
+          bank_account_id: isCard ? null : parsedId,
+          credit_card_id: isCard ? parsedId : null,
           amount: roundMoney(num),
           description: description.trim(),
           notes: notes.trim(),
@@ -161,18 +169,29 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Paid From Account
+                Paid From Account / Card
               </label>
               <select
-                value={bankAccountId}
-                onChange={(e) => setBankAccountId(Number(e.target.value))}
+                value={accountKey}
+                onChange={(e) => setAccountKey(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer"
               >
-                {bankAccounts.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
-                  </option>
-                ))}
+                <optgroup label="Bank & Cash Accounts">
+                  {bankAccounts.map((b) => (
+                    <option key={`bank-${b.id}`} value={`bank:${b.id}`}>
+                      {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
+                    </option>
+                  ))}
+                </optgroup>
+                {creditCards.length > 0 && (
+                  <optgroup label="Credit Cards">
+                    {creditCards.map((c) => (
+                      <option key={`card-${c.id}`} value={`card:${c.id}`}>
+                        {c.card_name} {c.last4 ? `••${c.last4}` : ''} (Avail: {formatINR(c.available_credit)})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
           </div>

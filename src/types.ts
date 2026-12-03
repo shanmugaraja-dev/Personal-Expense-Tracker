@@ -18,6 +18,65 @@ export interface BankAccount {
   updated_at: string;
 }
 
+export interface CreditCard {
+  id: number;
+  card_name: string;
+  last4: string;
+  network: string;
+  credit_limit: number;
+  opening_outstanding: number;
+  current_outstanding: number;
+  available_credit: number;
+  utilization_pct: number;
+  billing_day: number;
+  due_day: number;
+  monthly_soft_cap: number;
+  month_spent: number;
+  unbilled_amount: number;
+  statement_due: number;
+  last_statement_date: string;
+  next_statement_date: string;
+  due_date: string;
+  days_until_due: number;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreditCardPayment {
+  id: number;
+  card_id: number;
+  card_name: string;
+  last4: string;
+  from_bank_id: number;
+  from_bank_name: string;
+  amount: number;
+  payment_date: string;
+  month: string;
+  tx_code: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface CreditCardSummary {
+  totalLimit: number;
+  totalOutstanding: number;
+  totalAvailable: number;
+  totalStatementDue: number;
+  overallMonthlyBudget: number;
+  overallMonthSpent: number;
+  overallBudgetRemaining: number;
+  overallBudgetPct: number;
+  nextDueCard: {
+    id: number;
+    card_name: string;
+    last4: string;
+    statement_due: number;
+    due_date: string;
+    days_until_due: number;
+  } | null;
+}
+
 export interface AccountTransfer {
   id: number;
   from_bank_id: number;
@@ -79,14 +138,18 @@ export interface AllocationItem {
 export interface UnifiedTransaction {
   uid: string;
   id: number;
-  tx_type: 'income' | 'expense';
+  tx_type: 'income' | 'expense' | 'cc_payment';
   tx_code: string;
   date: string;
   month: string;
   amount: number;
-  bank_account_id: number;
-  bank_name: string;
-  bank_nickname: string;
+  bank_account_id?: number | null;
+  bank_name?: string;
+  bank_nickname?: string;
+  credit_card_id?: number | null;
+  card_name?: string;
+  card_last4?: string;
+  payment_method?: 'BANK' | 'CREDIT_CARD';
   source?: string;
   unallocated_amount?: number;
   allocations?: AllocationItem[];
@@ -120,6 +183,9 @@ export interface BootstrapData {
   user: AuthUser;
   needsSetup: boolean;
   bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
+  creditCardSummary?: CreditCardSummary;
+  creditCardPayments?: CreditCardPayment[];
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
   periodSummary?: PeriodSummary;
@@ -189,6 +255,21 @@ export interface MonthlyReportResponse {
     expenses: number;
     net: number;
   }>;
+  paymentModeBreakdown?: {
+    bankAndCash: number;
+    creditCard: number;
+    bankCount: number;
+    cardCount: number;
+  };
+  creditCardBreakdown?: Array<{
+    id: number;
+    card_name: string;
+    last4: string;
+    spent_in_period: number;
+    paid_in_period: number;
+    current_outstanding: number;
+    credit_limit: number;
+  }>;
 }
 
 export interface AiParsedExpenseItem {
@@ -201,9 +282,13 @@ export interface AiParsedExpenseItem {
   category_remaining?: number;
   source?: string;
   subcategory?: string;
+  payment_method?: 'BANK' | 'CREDIT_CARD';
   bank_account_id: number;
   bank_name: string;
   bank_balance: number;
+  credit_card_id?: number | null;
+  card_name?: string;
+  card_available?: number;
   expense_date: string;
   month: string;
   is_over_budget?: boolean;
@@ -224,7 +309,9 @@ export interface BatchExpensePayloadItem {
   source?: string;
   subcategory?: string;
   amount: number;
-  bank_account_id: number;
+  payment_method?: 'BANK' | 'CREDIT_CARD';
+  bank_account_id?: number | null;
+  credit_card_id?: number | null;
   description: string;
   notes?: string;
 }

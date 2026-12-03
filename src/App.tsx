@@ -104,6 +104,10 @@ export default function App() {
   const [preselectedCategoryId, setPreselectedCategoryId] = useState<number | undefined>(
     undefined
   );
+  const [vaultInitialTab, setVaultInitialTab] = useState<
+    'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'
+  >('accounts');
+  const [historyInitialCardId, setHistoryInitialCardId] = useState<number | undefined>(undefined);
 
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -390,8 +394,15 @@ export default function App() {
       return;
     }
     if (page === 'banks' || page === 'categories') {
+      setVaultInitialTab(page === 'categories' ? 'categories' : 'accounts');
       setActivePage('vault');
       return;
+    }
+    if (page === 'vault') {
+      setVaultInitialTab('accounts');
+    }
+    if (page === 'history') {
+      setHistoryInitialCardId(undefined);
     }
     setPreselectedCategoryId(categoryId);
     setActivePage(page);
@@ -675,6 +686,10 @@ export default function App() {
               data={bootstrap}
               onNavigate={handleNavigate}
               onOpenAiQuickExpense={() => openQuickAdd('ai')}
+              onOpenCards={() => {
+                setVaultInitialTab('cards');
+                setActivePage('vault');
+              }}
               onMonthChange={(m) => { void loadBootstrap(m); }}
               onRefresh={loadBootstrap}
             />
@@ -683,17 +698,27 @@ export default function App() {
             <VaultView
               userId={bootstrap.user.id}
               bankAccounts={bootstrap.bankAccounts}
+              creditCards={bootstrap.creditCards ?? []}
+              creditCardSummary={bootstrap.creditCardSummary}
+              creditCardPayments={bootstrap.creditCardPayments ?? []}
               categories={bootstrap.categories}
               incomeCategories={bootstrap.incomeCategories}
               totalBankBalance={bootstrap.totals.totalBankBalance}
+              initialSubTab={vaultInitialTab}
               onRefresh={loadBootstrap}
               onOpenTransfer={() => openQuickAdd('transfer')}
+              onViewCardActivity={(cardId) => {
+                setHistoryInitialCardId(cardId);
+                setActivePage('history');
+              }}
             />
           )}
           {activePage === 'history' && (
             <TransactionHistoryView
               userId={bootstrap.user.id}
               bankAccounts={bootstrap.bankAccounts}
+              creditCards={bootstrap.creditCards ?? []}
+              initialCardId={historyInitialCardId}
               categories={bootstrap.categories}
               onRefreshBootstrap={loadBootstrap}
             />
@@ -727,6 +752,8 @@ export default function App() {
           isOpen={quickAddOpen}
           onClose={() => setQuickAddOpen(false)}
           bankAccounts={bootstrap.bankAccounts}
+          creditCards={bootstrap.creditCards ?? []}
+          creditCardSummary={bootstrap.creditCardSummary}
           categories={bootstrap.categories}
           incomeCategories={bootstrap.incomeCategories}
           preselectedCategoryId={preselectedCategoryId}
