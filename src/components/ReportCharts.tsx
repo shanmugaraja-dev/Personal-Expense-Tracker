@@ -126,7 +126,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
       {/* Row 1: Bar Chart & Donut */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Income vs Expenses Bar Chart */}
-        <div className="lg:col-span-7 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+        <div className="lg:col-span-7 bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -278,7 +278,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
         </div>
 
         {/* Expense Donut Chart */}
-        <div className="lg:col-span-5 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between shadow-xs">
+        <div className="lg:col-span-5 bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between shadow-xs">
           <div className="mb-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Spending Share by Category
@@ -386,7 +386,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
       {/* Row 2: Category Bars & Bank Flows */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Category Allocated vs Spent */}
-        <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs">
+        <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -446,7 +446,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
         </div>
 
         {/* Bank Holdings & Flow */}
-        <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs">
+        <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs">
           <div className="mb-4">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
               Account Cashflows & Holdings
@@ -495,48 +495,48 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
         return (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {pm && totalPm > 0 && (
-              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-4">
+              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-4">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     Spend by Payment Mode
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
                     Bank/UPI/Cash vs. Credit Cards
                   </p>
                 </div>
 
-                <div className="h-3.5 w-full rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
+                <div className="h-3.5 w-full rounded-full overflow-hidden flex bg-[#e2e8f0] dark:bg-slate-800">
                   <div
-                    className="h-full bg-blue-500 transition-all"
+                    className="h-full bg-blue-600 dark:bg-blue-500 transition-all"
                     style={{ width: `${bankPct}%` }}
                   />
                   <div
-                    className="h-full bg-indigo-500 transition-all"
+                    className="h-full bg-indigo-600 dark:bg-indigo-500 transition-all"
                     style={{ width: `${ccPct}%` }}
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-800/40">
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="p-3 rounded-xl bg-blue-100/70 dark:bg-blue-950/30 border border-blue-300/65 dark:border-blue-800/40">
+                    <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-400">
                       Bank & Cash ({bankPct}%)
                     </div>
-                    <div className="mt-1 text-base font-extrabold text-blue-600 dark:text-blue-400 font-mono-num">
+                    <div className="mt-1 text-base font-extrabold text-blue-700 dark:text-blue-400 font-mono-num">
                       {formatINR(pm.bankAndCash)}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono-num">
+                    <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono-num">
                       {pm.bankCount} transactions
                     </div>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-800/40">
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  <div className="p-3 rounded-xl bg-indigo-100/70 dark:bg-indigo-950/30 border border-indigo-300/65 dark:border-indigo-800/40">
+                    <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-400">
                       Credit Cards ({ccPct}%)
                     </div>
-                    <div className="mt-1 text-base font-extrabold text-indigo-600 dark:text-indigo-400 font-mono-num">
+                    <div className="mt-1 text-base font-extrabold text-indigo-700 dark:text-indigo-400 font-mono-num">
                       {formatINR(pm.creditCard)}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono-num">
+                    <div className="text-[10px] text-slate-600 dark:text-slate-400 font-mono-num">
                       {pm.cardCount} transactions
                     </div>
                   </div>
@@ -545,7 +545,7 @@ export const ReportCharts: React.FC<ReportChartsProps> = ({ report }) => {
             )}
 
             {report.creditCardBreakdown && report.creditCardBreakdown.length > 0 && (
-              <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3.5">
+              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3.5">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                     Credit Card Spend & Repayments

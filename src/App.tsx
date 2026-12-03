@@ -441,7 +441,7 @@ export default function App() {
 
   if (!authStatus.checked || validatingSession) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
+      <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
         <div className="text-sm">Connecting to Money Manager...</div>
       </div>
     );
@@ -451,7 +451,7 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
+          <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
             <div className="text-sm">Loading Sign In...</div>
           </div>
         }
@@ -467,7 +467,7 @@ export default function App() {
 
   if (loading && !bootstrap) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
+      <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
         <div className="text-sm">Loading Money Manager...</div>
       </div>
     );
@@ -475,7 +475,7 @@ export default function App() {
 
   if (loadError || !bootstrap) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6">
         <div className="max-w-md w-full border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 rounded-2xl p-6 text-center space-y-3">
           <div className="text-base font-bold text-red-800 dark:text-red-300">
             Database Connection Error
@@ -492,7 +492,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 bg-[#f8fafc] dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl"
             >
               Sign Out
             </button>
@@ -506,8 +506,26 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
+          <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
             <div className="text-sm">Loading Setup...</div>
+          </div>
+        }
+      >
+        <InitialBankSetup
+          username={currentUser?.username}
+          onSignOut={handleSignOut}
+          onComplete={loadBootstrap}
+        />
+      </Suspense>
+    );
+  }
+
+  if (widgetMode) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
+            <div className="text-sm">Loading AI Widget...</div>
           </div>
         }
       >
@@ -549,22 +567,22 @@ export default function App() {
   const userDisplay = currentUser?.display_name?.trim() || currentUser?.username || 'User';
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 backdrop-blur-md">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-300/80 dark:border-slate-800/80 bg-[#f4f7fb] dark:bg-slate-900/60 backdrop-blur-md">
         {/* Brand header */}
-        <div className="h-16 px-5 border-b border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
+        <div className="h-16 px-5 border-b border-slate-300/75 dark:border-slate-800/80 flex items-center justify-between">
           <AppLogo size="sm" />
           <button
             type="button"
             onClick={toggleTheme}
-            className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-xl hover:bg-[#e2e8f0]/80 dark:hover:bg-slate-800 transition-colors"
             title="Toggle Theme"
           >
             {resolvedTheme === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-400" />
             ) : (
-              <Moon className="w-4 h-4 text-slate-600" />
+              <Moon className="w-4 h-4 text-slate-700" />
             )}
           </button>
         </div>
@@ -581,13 +599,13 @@ export default function App() {
                 onClick={() => handleNavigate(item.id)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-xs font-semibold rounded-xl transition-all whitespace-nowrap ${
                   isActive
-                    ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 shadow-xs font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-blue-100/80 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 shadow-xs font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-[#e9eef5] dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
-                    isActive ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                    isActive ? 'text-blue-700 dark:text-blue-400' : 'text-slate-500 dark:text-slate-500'
                   }`}
                 />
                 <span>{item.label}</span>
@@ -597,10 +615,10 @@ export default function App() {
         </nav>
 
         {/* Sidebar Footer */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800/80 space-y-3">
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-100 dark:border-slate-800">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Total Bank Balance</div>
-            <div className="mt-0.5 text-base font-extrabold text-blue-600 dark:text-blue-400 font-mono-num">
+        <div className="p-4 border-t border-slate-300/75 dark:border-slate-800/80 space-y-3">
+          <div className="p-3 bg-[#e9eef5] dark:bg-slate-800/60 rounded-xl border border-slate-300/75 dark:border-slate-800">
+            <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Total Bank Balance</div>
+            <div className="mt-0.5 text-base font-extrabold text-blue-700 dark:text-blue-400 font-mono-num">
               {formatINR(bootstrap.totals.totalBankBalance)}
             </div>
           </div>
@@ -649,7 +667,7 @@ export default function App() {
       {/* Main View Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean, Minimal Top Header Bar */}
-        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-200/60 dark:border-white/[0.06] bg-slate-50/85 dark:bg-[#090d16]/85 backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
+        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-300/75 dark:border-white/[0.06] bg-[#e9eef5]/90 dark:bg-[#090d16]/85 backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             {activePage === 'dashboard' && (
               <div className="lg:hidden shrink-0">
@@ -822,7 +840,7 @@ export default function App() {
       {/* Minimal Mobile-First Bottom Navigation Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0b101b]/95 backdrop-blur-xl border-t border-slate-200/70 dark:border-white/[0.06] pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#f8fafc]/95 dark:bg-[#0b101b]/95 backdrop-blur-xl border-t border-slate-300/80 dark:border-white/[0.06] pb-safe"
       >
         <div className="grid grid-cols-5 h-[62px] items-center px-1.5">
           {/* Tab 1: Home */}
@@ -916,7 +934,7 @@ export default function App() {
             onClick={() => setSyncModalOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[85dvh] overflow-y-auto pb-safe z-10">
+          <div className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[85dvh] overflow-y-auto pb-safe z-10">
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-1 sm:hidden" />
             <div className="flex items-center justify-between">
               <div>
@@ -955,13 +973,13 @@ export default function App() {
                 {pendingItems.map((item) => (
                   <div
                     key={item.id}
-                    className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 flex items-start justify-between gap-2.5 text-xs"
+                    className="p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/60 border border-slate-300/70 dark:border-slate-700/80 flex items-start justify-between gap-2.5 text-xs"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900 dark:text-white truncate">
                         {item.label}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                         {new Date(item.createdAt).toLocaleString()}
                       </div>
                       {item.lastError && (

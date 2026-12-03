@@ -16,6 +16,7 @@ import {
   ArrowUpRight,
   History,
 } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import type {
   BankAccount,
   CreditCard,
@@ -360,7 +361,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
 
       {/* Hero Summary Card OR Focused Onboarding Empty State */}
       {creditCards.length === 0 ? (
-        <div className="p-6 sm:p-8 text-center bg-gradient-to-br from-white via-slate-50/70 to-indigo-50/40 dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-200/90 dark:border-white/[0.08] rounded-3xl space-y-4 shadow-xs">
+        <div className="p-6 sm:p-8 text-center bg-gradient-to-br from-[#f8fafc] via-[#eff3fb] to-[#e4eaf8] dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-300/80 dark:border-white/[0.08] rounded-3xl space-y-4 shadow-sm shadow-slate-300/30 dark:shadow-none">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-100/80 dark:bg-indigo-500/15 border border-indigo-200/60 dark:border-indigo-400/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
             <CreditCardIcon className="w-6 h-6" />
           </div>
@@ -402,7 +403,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         </div>
       ) : (
         <>
-          <div className="bg-gradient-to-br from-white via-slate-50/70 to-indigo-50/40 dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-xs space-y-3.5">
+          <div className="bg-gradient-to-br from-[#f8fafc] via-[#eff3fb] to-[#e4eaf8] dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-300/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-sm shadow-slate-300/30 dark:shadow-none space-y-3.5">
             {/* Top Zone: Total Debt + Available + Add Card */}
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -550,7 +551,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               return (
                 <div
                   key={c.id}
-                  className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-white/[0.08] shadow-xs flex flex-col justify-between space-y-4"
+                  className="p-4 sm:p-5 rounded-2xl bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] shadow-xs flex flex-col justify-between space-y-4"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -747,7 +748,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-slate-50/80 dark:bg-[#0d1322] border border-slate-200/80 dark:border-white/[0.06] rounded-2xl px-4 divide-y divide-slate-200/70 dark:divide-white/[0.05]">
+          <div className="bg-[#f4f7fb] dark:bg-[#0d1322] border border-slate-300/80 dark:border-white/[0.06] rounded-2xl px-4 divide-y divide-slate-200/80 dark:divide-white/[0.05]">
             {displayedPayments.map((p) => (
               <div key={p.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
@@ -792,7 +793,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
           <div className="fixed inset-0" onClick={() => setCapModalOpen(false)} aria-hidden="true" />
           <form
             onSubmit={handleSaveCap}
-            className="relative w-full sm:max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 pb-safe"
+            className="relative w-full sm:max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 pb-safe"
           >
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
             <div className="flex items-center justify-between">
@@ -856,7 +857,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
           <div className="fixed inset-0" onClick={() => setCardModalOpen(false)} aria-hidden="true" />
           <form
             onSubmit={handleSaveCard}
-            className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 max-h-[90dvh] overflow-y-auto pb-safe"
+            className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 max-h-[90dvh] overflow-y-auto pb-safe"
           >
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
             <div className="flex items-center justify-between">
@@ -939,17 +940,12 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Network
                 </label>
-                <select
+                <AppSelect
+                  title="Card Network"
                   value={network}
-                  onChange={(e) => setNetwork(e.target.value)}
-                  className="w-full px-2.5 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
-                >
-                  {NETWORKS.map((n) => (
-                    <option key={n} value={n}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNetwork(val)}
+                  options={NETWORKS.map((n) => ({ value: n, label: n }))}
+                />
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -1045,7 +1041,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
           <div className="fixed inset-0" onClick={() => setPayCard(null)} aria-hidden="true" />
           <form
             onSubmit={handlePaySubmit}
-            className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 pb-safe"
+            className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 pb-safe"
           >
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
             <div className="flex items-center justify-between">
@@ -1095,18 +1091,16 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                   Pay From Bank Account
                 </label>
-                <select
-                  value={payBankId}
-                  onChange={(e) => setPayBankId(Number(e.target.value))}
-                  required
-                  className="w-full min-h-[44px] px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
-                >
-                  {bankAccounts.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.bank_name} ({formatINR(b.current_balance)} avail)
-                    </option>
-                  ))}
-                </select>
+                <AppSelect
+                  title="Pay From Bank Account"
+                  value={String(payBankId)}
+                  onChange={(val) => setPayBankId(Number(val))}
+                  options={bankAccounts.map((b) => ({
+                    value: String(b.id),
+                    label: b.bank_name,
+                    hint: `${formatINR(b.current_balance)} avail`,
+                  }))}
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">

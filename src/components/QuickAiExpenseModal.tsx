@@ -13,6 +13,7 @@ import {
   ArrowRight,
   RefreshCw,
 } from 'lucide-react';
+import { AppSelect, type AppSelectGroup } from './AppSelect';
 import type {
   BankAccount,
   CategorySummary,
@@ -468,17 +469,16 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
                             Rem: {formatINR(item.category_remaining ?? 0)}
                           </span>
                         </div>
-                        <select
-                          value={item.category_id}
-                          onChange={(e) => handleItemChange(idx, 'category_id', Number(e.target.value))}
-                          className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none"
-                        >
-                          {categories.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({formatINR(c.remaining_balance)} left)
-                            </option>
-                          ))}
-                        </select>
+                        <AppSelect
+                          title="Select Category"
+                          value={String(item.category_id)}
+                          onChange={(val) => handleItemChange(idx, 'category_id', Number(val))}
+                          options={categories.map((c) => ({
+                            value: String(c.id),
+                            label: c.name,
+                            hint: `${formatINR(c.remaining_balance)} left`,
+                          }))}
+                        />
                       </div>
 
                       <div>
@@ -497,32 +497,39 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
                               : `Bal: ${formatINR(item.bank_balance)}`}
                           </span>
                         </div>
-                        <select
+                        <AppSelect
+                          title="Paid Via"
                           value={
                             item.credit_card_id
                               ? `card:${item.credit_card_id}`
                               : `bank:${item.bank_account_id}`
                           }
-                          onChange={(e) => handlePaymentSelectChange(idx, e.target.value)}
-                          className="w-full px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none"
-                        >
-                          <optgroup label="Bank & Cash">
-                            {bankAccounts.map((b) => (
-                              <option key={`bank-${b.id}`} value={`bank:${b.id}`}>
-                                {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
-                              </option>
-                            ))}
-                          </optgroup>
-                          {creditCards.length > 0 && (
-                            <optgroup label="Credit Cards">
-                              {creditCards.map((c) => (
-                                <option key={`card-${c.id}`} value={`card:${c.id}`}>
-                                  {c.card_name} (Avail: {formatINR(c.available_credit)})
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                        </select>
+                          onChange={(val) => handlePaymentSelectChange(idx, val)}
+                          groups={
+                            [
+                              {
+                                label: 'Bank & Cash',
+                                options: bankAccounts.map((b) => ({
+                                  value: `bank:${b.id}`,
+                                  label: `${b.bank_name}${b.nickname ? ` (${b.nickname})` : ''}`,
+                                  hint: formatINR(b.current_balance),
+                                })),
+                              },
+                              ...(creditCards.length > 0
+                                ? [
+                                    {
+                                      label: 'Credit Cards',
+                                      options: creditCards.map((c) => ({
+                                        value: `card:${c.id}`,
+                                        label: c.card_name,
+                                        hint: `Avail ${formatINR(c.available_credit)}`,
+                                      })),
+                                    },
+                                  ]
+                                : []),
+                            ] satisfies AppSelectGroup[]
+                          }
+                        />
                       </div>
                     </div>
 

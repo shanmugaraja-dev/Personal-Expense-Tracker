@@ -92,8 +92,8 @@ export const InitialBankSetup: React.FC<InitialBankSetupProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-4 sm:p-8">
-      <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl">
+    <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-4 sm:p-8">
+      <div className="w-full max-w-lg bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-white/[0.08] rounded-3xl p-6 sm:p-8 shadow-xl shadow-slate-300/35 dark:shadow-none">
         <div className="flex items-start justify-between gap-3 mb-6">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/60 flex items-center justify-center text-blue-600 dark:text-blue-400 shrink-0">
@@ -145,7 +145,7 @@ export const InitialBankSetup: React.FC<InitialBankSetupProps> = ({
               placeholder="e.g., SBI, HDFC, ICICI"
               value={bankName}
               onChange={(e) => setBankName(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              className="w-full px-3.5 py-2.5 text-sm bg-[#edf2f7] dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
             />
           </div>
 
@@ -166,7 +166,7 @@ export const InitialBankSetup: React.FC<InitialBankSetupProps> = ({
               placeholder="e.g., 100000"
               value={openingBalance}
               onChange={(e) => setOpeningBalance(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono-num bg-white dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono-num bg-[#edf2f7] dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
             />
           </div>
 
@@ -175,7 +175,7 @@ export const InitialBankSetup: React.FC<InitialBankSetupProps> = ({
               htmlFor="setup-nickname"
               className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
             >
-              Nickname <span className="text-slate-400 font-normal">(optional)</span>
+              Nickname <span className="text-slate-500 dark:text-slate-400 font-normal">(optional)</span>
             </label>
             <input
               id="setup-nickname"
@@ -183,7 +183,7 @@ export const InitialBankSetup: React.FC<InitialBankSetupProps> = ({
               placeholder="e.g., Salary Account, Primary Savings"
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-white dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              className="w-full px-3.5 py-2.5 text-sm bg-[#edf2f7] dark:bg-slate-800/80 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
             />
           </div>
 

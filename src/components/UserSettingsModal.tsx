@@ -162,7 +162,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto pb-safe z-10 animate-in slide-in-from-bottom duration-200">
+      <div className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto pb-safe z-10 animate-in slide-in-from-bottom duration-200">
         {/* Mobile drag handle */}
         <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-2 sm:hidden shrink-0" />
 
@@ -197,12 +197,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         )}
 
         {/* Profile Card */}
-        <div className="p-3.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-100 dark:border-slate-800 flex items-center gap-3">
+        <div className="p-3.5 bg-[#edf2f7] dark:bg-slate-800/60 rounded-2xl border border-slate-300/70 dark:border-slate-800 flex items-center gap-3">
           {currentUser?.avatar_url ? (
             <img
               src={currentUser.avatar_url}
               alt={userDisplay}
-              className="w-11 h-11 rounded-full object-cover border-2 border-white dark:border-slate-700 shadow-xs shrink-0"
+              className="w-11 h-11 rounded-full object-cover border-2 border-[#f8fafc] dark:border-slate-700 shadow-xs shrink-0"
               referrerPolicy="no-referrer"
             />
           ) : (
@@ -217,7 +217,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               </span>
               <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             </div>
-            <div className="text-xs text-slate-400 truncate mt-0.5">
+            <div className="text-xs text-slate-600 dark:text-slate-400 truncate mt-0.5">
               {currentUser?.email || `@${currentUser?.username}`}
             </div>
           </div>
@@ -226,9 +226,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         {/* Settings Group */}
         <div className="space-y-2">
           {/* Theme Row */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/50 border border-slate-300/70 dark:border-slate-800">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
+              <div className="p-2 rounded-xl bg-[#f8fafc] dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
                 {resolvedTheme === 'dark' ? (
                   <Moon className="w-4 h-4 text-indigo-400" />
                 ) : (
@@ -238,14 +238,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               <span className="text-xs font-semibold text-slate-900 dark:text-white">Theme</span>
             </div>
 
-            <div className="flex items-center p-0.5 bg-slate-200/70 dark:bg-slate-700/60 rounded-xl text-xs font-semibold">
+            <div className="flex items-center p-0.5 bg-[#dce3ee] dark:bg-slate-700/60 rounded-xl text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => { if (resolvedTheme === 'dark') toggleTheme(); }}
                 className={`px-3 py-1 rounded-lg transition-all ${
                   resolvedTheme !== 'dark'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                    ? 'bg-[#f8fafc] text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                 }`}
               >
                 Light
@@ -256,7 +256,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 className={`px-3 py-1 rounded-lg transition-all ${
                   resolvedTheme === 'dark'
                     ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                 }`}
               >
                 Dark
@@ -265,13 +265,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           </div>
 
           {/* 9 PM Daily Reminder Row */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/50 border border-slate-300/70 dark:border-slate-800">
             <div className="flex items-center gap-2.5 min-w-0 pr-2">
               <div
                 className={`p-2 rounded-xl shrink-0 ${
                   pushActive
-                    ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400'
-                    : 'bg-white dark:bg-slate-700/80 text-slate-500 dark:text-slate-400'
+                    ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-[#f8fafc] dark:bg-slate-700/80 text-slate-600 dark:text-slate-400'
                 }`}
               >
                 <Bell className="w-4 h-4" />
@@ -280,7 +280,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 <div className="text-xs font-semibold text-slate-900 dark:text-white">
                   Daily 9:00 PM Reminder
                 </div>
-                <div className="text-[10px] text-slate-400 truncate">
+                <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
                   {!pushSupported
                     ? 'Not supported in this browser'
                     : pushBlocked
@@ -326,9 +326,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           </div>
 
           {/* Home Screen App Row */}
-          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/50 border border-slate-300/70 dark:border-slate-800">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/80 text-blue-600 dark:text-blue-400 shadow-xs shrink-0">
+              <div className="p-2 rounded-xl bg-[#f8fafc] dark:bg-slate-700/80 text-blue-700 dark:text-blue-400 shadow-xs shrink-0">
                 <Smartphone className="w-4 h-4" />
               </div>
               <div className="min-w-0">
@@ -336,7 +336,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                   Home Screen App
                 </div>
                 {!isStandalone && !installPrompt && (
-                  <div className="text-[10px] text-slate-400 truncate">
+                  <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
                     {isIOS
                       ? 'Tap Share → Add to Home Screen'
                       : 'Chrome menu (⋮) → Add to Home screen → Install'}

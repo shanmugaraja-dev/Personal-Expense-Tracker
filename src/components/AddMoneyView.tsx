@@ -8,6 +8,7 @@ import {
   AlertCircle,
   CheckCircle2,
 } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import type { BankAccount, CategorySummary, UnifiedTransaction } from '../types';
 import {
   apiFetch,
@@ -300,15 +301,16 @@ export const AddMoneyView: React.FC<AddMoneyViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Income Source <span className="text-red-600">*</span>
               </label>
-              <select
+              <AppSelect
+                title="Income Source"
                 value={source}
-                onChange={(e) => setSource(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              >
-                <option value="Salary">Salary</option>
-                <option value="Bonus">Bonus</option>
-                <option value="Other Income">Other Income</option>
-              </select>
+                onChange={(val) => setSource(val)}
+                options={[
+                  { value: 'Salary', label: 'Salary' },
+                  { value: 'Bonus', label: 'Bonus' },
+                  { value: 'Other Income', label: 'Other Income' },
+                ]}
+              />
             </div>
 
             <div>
@@ -332,18 +334,16 @@ export const AddMoneyView: React.FC<AddMoneyViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">
                 Receiving Bank Account <span className="text-red-600">*</span>
               </label>
-              <select
-                value={bankAccountId}
-                onChange={(e) => setBankAccountId(Number(e.target.value))}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
-              >
-                {bankAccounts.map((bank) => (
-                  <option key={bank.id} value={bank.id}>
-                    {bank.bank_name}
-                    {bank.nickname ? ` (${bank.nickname})` : ''} — {formatINR(bank.current_balance)}
-                  </option>
-                ))}
-              </select>
+              <AppSelect
+                title="Receiving Bank Account"
+                value={String(bankAccountId)}
+                onChange={(val) => setBankAccountId(Number(val))}
+                options={bankAccounts.map((bank) => ({
+                  value: String(bank.id),
+                  label: `${bank.bank_name}${bank.nickname ? ` (${bank.nickname})` : ''}`,
+                  hint: formatINR(bank.current_balance),
+                }))}
+              />
             </div>
 
             <div>

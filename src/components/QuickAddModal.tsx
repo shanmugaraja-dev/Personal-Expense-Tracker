@@ -599,13 +599,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative w-full sm:max-w-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85vh] z-10 overflow-hidden pb-safe transition-all animate-in slide-in-from-bottom duration-200">
+      <div className="relative w-full sm:max-w-xl bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85vh] z-10 overflow-hidden pb-safe transition-all animate-in slide-in-from-bottom duration-200">
         {/* Mobile bottom sheet drag handle */}
         <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0" />
 
         {/* Minimal Header with Segmented Tabs: AI -> Expense -> Income -> Transfer */}
-        <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex-1 flex items-center p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
+        <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex-1 flex items-center p-1 bg-[#dce3ee] dark:bg-slate-800/80 border border-slate-300/60 dark:border-transparent rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
             {/* Tab 1: AI Quick */}
             <button
               type="button"

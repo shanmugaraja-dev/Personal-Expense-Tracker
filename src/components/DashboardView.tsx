@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ArrowUpRight,
@@ -12,6 +11,7 @@ import {
   CreditCard as CreditCardIcon,
   Loader2,
 } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import type {
   BootstrapData,
   CategorySummary,
@@ -167,12 +167,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* ----------------- Modern Cash Flow Hero Card ----------------- */}
-      <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-xs">
+      <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-sm shadow-slate-300/30 dark:shadow-none">
         {/* Top Header Row: Period & Month Switcher */}
-        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-white/[0.06]">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-white/[0.06]">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
+            <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-500 shrink-0" />
+            <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
               Cash Flow
             </span>
           </div>
@@ -184,37 +184,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={handlePrevMonth}
                 disabled={currentMonthIndex >= availableMonths.length - 1}
-                className="w-8 h-8 flex items-center justify-center border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-600 dark:text-slate-300 transition-all active:scale-95"
+                className="w-8 h-8 flex items-center justify-center bg-[#edf2f7] dark:bg-transparent border border-slate-300/85 dark:border-white/10 hover:bg-[#e2e8f0] dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95"
                 title="Previous Month"
                 aria-label="Previous Month"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
 
-              <div className="relative">
-                <select
-                  value={selectedMonth}
-                  onChange={(e) => onMonthChange(e.target.value)}
-                  className="appearance-none pl-3 pr-7 py-1.5 text-xs font-bold bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-white/10 rounded-xl text-slate-900 dark:text-white outline-none cursor-pointer hover:border-slate-300 transition-all"
-                >
-                  <option value={currentMonthISO}>{formatMonthLabel(currentMonthISO)}</option>
-                  {availableMonths
+              <AppSelect
+                title="Select Month"
+                value={selectedMonth}
+                onChange={(val) => onMonthChange(val)}
+                className="min-w-[138px] !min-h-[32px] !py-1"
+                options={[
+                  { value: currentMonthISO, label: formatMonthLabel(currentMonthISO) },
+                  ...availableMonths
                     .filter((m) => m !== currentMonthISO)
-                    .map((m) => (
-                      <option key={m} value={m}>
-                        {formatMonthLabel(m)}
-                      </option>
-                    ))}
-                  <option value="all">Lifetime</option>
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-2 pointer-events-none" />
-              </div>
+                    .map((m) => ({ value: m, label: formatMonthLabel(m) })),
+                  { value: 'all', label: 'Lifetime' },
+                ]}
+              />
 
               <button
                 type="button"
                 onClick={handleNextMonth}
                 disabled={currentMonthIndex <= 0}
-                className="w-8 h-8 flex items-center justify-center border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-600 dark:text-slate-300 transition-all active:scale-95"
+                className="w-8 h-8 flex items-center justify-center bg-[#edf2f7] dark:bg-transparent border border-slate-300/85 dark:border-white/10 hover:bg-[#e2e8f0] dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95"
                 title="Next Month"
                 aria-label="Next Month"
               >
@@ -248,8 +243,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span
               className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
                 displayNet >= 0
-                  ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60'
-                  : 'bg-rose-50 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/60'
+                  ? 'bg-emerald-100/80 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300/70 dark:border-emerald-800/60'
+                  : 'bg-rose-100/80 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300 border border-rose-300/70 dark:border-rose-800/60'
               }`}
             >
               {displayNet >= 0 ? `${displaySavingsRate}% Saved` : 'Deficit'}
@@ -259,31 +254,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* 2-Column Mobile Grid for Inflow / Outflow */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
             {/* Tile 1: Inflow */}
-            <div className="p-3 sm:p-3.5 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900/40">
+            <div className="p-3 sm:p-3.5 rounded-2xl bg-emerald-100/65 dark:bg-emerald-950/20 border border-emerald-300/65 dark:border-emerald-900/40">
               <div className="flex items-center gap-1.5">
-                <span className="p-1 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400">
+                <span className="p-1 rounded-lg bg-emerald-200/80 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400">
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </span>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Inflow
                 </span>
               </div>
-              <div className="mt-2 text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-mono-num tabular-nums truncate">
+              <div className="mt-2 text-base sm:text-lg font-extrabold text-emerald-700 dark:text-emerald-400 font-mono-num tabular-nums truncate">
                 +{formatINR(displayIncome)}
               </div>
             </div>
 
             {/* Tile 2: Outflow */}
-            <div className="p-3 sm:p-3.5 rounded-2xl bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/60 dark:border-rose-900/40">
+            <div className="p-3 sm:p-3.5 rounded-2xl bg-rose-100/65 dark:bg-rose-950/20 border border-rose-300/65 dark:border-rose-900/40">
               <div className="flex items-center gap-1.5">
-                <span className="p-1 rounded-lg bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400">
+                <span className="p-1 rounded-lg bg-rose-200/80 dark:bg-rose-950/80 text-rose-700 dark:text-rose-400">
                   <ArrowDownRight className="w-3.5 h-3.5" />
                 </span>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Outflow
                 </span>
               </div>
-              <div className="mt-2 text-base sm:text-lg font-extrabold text-rose-600 dark:text-rose-400 font-mono-num tabular-nums truncate">
+              <div className="mt-2 text-base sm:text-lg font-extrabold text-rose-700 dark:text-rose-400 font-mono-num tabular-nums truncate">
                 -{formatINR(displayExpenses)}
               </div>
             </div>
@@ -299,7 +294,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const isOver = cap > 0 && ccSum.overallMonthSpent > cap;
         const nextDue = ccSum.nextDueCard;
         return (
-          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-4 shadow-xs space-y-3">
+          <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-slate-300/25 dark:shadow-none space-y-3">
             {/* Row 1: Title + Cards Link */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -370,7 +365,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {cap > 0 && (
               <div className="space-y-1">
-                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-[#e2e8f0] dark:bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
                       isOver
@@ -435,10 +430,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     void openCategorySpends(cat);
                   }
                 }}
-                className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between hover:border-slate-300 dark:hover:border-white/20 hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between hover:border-slate-400 dark:hover:border-white/20 hover:bg-[#f1f5f9] dark:hover:bg-[#161f33] hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer"
               >
                 <div className="space-y-1">
-                  <div className="text-xs font-bold text-slate-700 dark:text-slate-200 truncate">
+                  <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
                     {cat.name}
                   </div>
                   <div className="text-sm sm:text-base font-black text-slate-900 dark:text-white font-mono-num tabular-nums">
@@ -446,10 +441,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-2.5 pt-2 border-t border-slate-100 dark:border-white/[0.06]">
+                <div className="mt-2.5 pt-2 border-t border-slate-200/80 dark:border-white/[0.06]">
                   {hasMonthlyBudget ? (
                     <div className="space-y-1.5">
-                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full bg-[#e2e8f0] dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
                             isOverMonthlyBudget
@@ -487,7 +482,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => setShowAllCategories((prev) => !prev)}
-              className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-full hover:bg-slate-50 dark:hover:bg-slate-800 transition-all active:scale-95"
+              className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/85 dark:border-white/[0.08] rounded-full hover:bg-[#edf2f7] dark:hover:bg-slate-800 transition-all active:scale-95"
             >
               {showAllCategories ? 'Show fewer categories' : `Show all ${orderedCategories.length} categories`}
             </button>
@@ -522,7 +517,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               placeholder="Search description, category..."
               value={txSearchQuery}
               onChange={(e) => setTxSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500/40 shadow-2xs"
+              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/85 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40 shadow-2xs"
             />
             {txSearchQuery && (
               <button
@@ -536,13 +531,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-slate-100 dark:bg-slate-800/90 p-1 rounded-xl text-xs font-semibold shrink-0">
+          <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-[#dce3ee] dark:bg-slate-800/90 border border-slate-300/60 dark:border-transparent p-1 rounded-xl text-xs font-semibold shrink-0">
             <button
               type="button"
               onClick={() => setTxTypeFilter('all')}
               className={`px-3 py-1.5 rounded-lg transition active:scale-95 ${
                 txTypeFilter === 'all'
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
+                  ? 'bg-[#f8fafc] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -553,7 +548,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => setTxTypeFilter('expense')}
               className={`px-3 py-1.5 rounded-lg transition active:scale-95 ${
                 txTypeFilter === 'expense'
-                  ? 'bg-white dark:bg-slate-700 text-rose-600 dark:text-rose-400 shadow-2xs font-bold'
+                  ? 'bg-[#f8fafc] dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-2xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -564,7 +559,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => setTxTypeFilter('income')}
               className={`px-3 py-1.5 rounded-lg transition active:scale-95 ${
                 txTypeFilter === 'income'
-                  ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-2xs font-bold'
+                  ? 'bg-[#f8fafc] dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -574,13 +569,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {filteredTransactions.length === 0 ? (
-          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+          <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
             No transactions found matching your filters.
           </div>
         ) : (
-          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
+          <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
             {/* Responsive List */}
-            <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+            <div className="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
               {filteredTransactions.map((tx) => {
                 const isIncome = tx.tx_type === 'income';
                 const isBillPay = tx.tx_type === 'cc_payment';
@@ -594,10 +589,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                         isIncome
-                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+                          ? 'bg-emerald-100/85 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
                           : isBillPay
-                          ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
-                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400'
+                          ? 'bg-indigo-100/85 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400'
+                          : 'bg-rose-100/85 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400'
                       }`}
                     >
                       {isIncome ? (
@@ -612,12 +607,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <div className="font-bold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
                         <span className="truncate">{tx.description || tx.source}</span>
                         {isCardExp && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
                             Card
                           </span>
                         )}
                         {isBillPay && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
                             Bill Pay
                           </span>
                         )}
@@ -666,7 +661,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={() => setCategorySheetCat(null)}
             aria-hidden="true"
           />
-          <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl max-h-[82dvh] flex flex-col z-10 pb-safe">
+          <div className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl max-h-[82dvh] flex flex-col z-10 pb-safe">
             <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden shrink-0" />
             <div className="flex items-start justify-between gap-3 shrink-0">
               <div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Calendar, Building2, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import type { BankAccount, UnifiedTransaction } from '../types';
 import { apiFetch, formatINR, roundMoney } from '../lib/format';
 
@@ -73,7 +74,7 @@ export const EditIncomeModal: React.FC<EditIncomeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="w-full max-w-lg bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-[#f8fafc] dark:bg-[#0f172a] border border-slate-300/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2">
@@ -141,17 +142,16 @@ export const EditIncomeModal: React.FC<EditIncomeModalProps> = ({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Deposit to Account
               </label>
-              <select
-                value={bankAccountId}
-                onChange={(e) => setBankAccountId(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
-              >
-                {bankAccounts.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
-                  </option>
-                ))}
-              </select>
+              <AppSelect
+                title="Deposit to Account"
+                value={String(bankAccountId)}
+                onChange={(val) => setBankAccountId(Number(val))}
+                options={bankAccounts.map((b) => ({
+                  value: String(b.id),
+                  label: `${b.bank_name}${b.nickname ? ` (${b.nickname})` : ''}`,
+                  hint: formatINR(b.current_balance),
+                }))}
+              />
             </div>
 
             <div>

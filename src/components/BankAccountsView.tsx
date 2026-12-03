@@ -13,6 +13,7 @@ import {
   ArrowRight,
   RotateCcw,
 } from 'lucide-react';
+import { AppSelect } from './AppSelect';
 import type { BankAccount, AccountTransfer } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO } from '../lib/format';
 
@@ -560,37 +561,35 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
             <form onSubmit={handleExecuteTransfer} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     From (Deduct)
                   </label>
-                  <select
-                    value={fromBankId}
-                    onChange={(e) => setFromBankId(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.bank_name} ({formatINR(b.current_balance)})
-                      </option>
-                    ))}
-                  </select>
+                  <AppSelect
+                    title="Transfer From"
+                    value={String(fromBankId)}
+                    onChange={(val) => setFromBankId(Number(val))}
+                    options={bankAccounts.map((b) => ({
+                      value: String(b.id),
+                      label: b.bank_name,
+                      hint: formatINR(b.current_balance),
+                    }))}
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     To (Credit)
                   </label>
-                  <select
-                    value={toBankId}
-                    onChange={(e) => setToBankId(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600"
-                  >
-                    {bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.bank_name}
-                      </option>
-                    ))}
-                  </select>
+                  <AppSelect
+                    title="Transfer To"
+                    value={String(toBankId)}
+                    onChange={(val) => setToBankId(Number(val))}
+                    options={bankAccounts.map((b) => ({
+                      value: String(b.id),
+                      label: b.bank_name,
+                      hint: formatINR(b.current_balance),
+                    }))}
+                  />
                 </div>
               </div>
 

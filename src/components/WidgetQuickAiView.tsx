@@ -192,7 +192,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
     .reduce((acc, it) => acc + (it.amount || 0), 0);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col justify-between p-4 sm:p-6 transition-colors font-sans">
+    <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex flex-col justify-between p-4 sm:p-6 transition-colors font-sans">
       {/* Top Bar / Widget Header */}
       <div className="w-full max-w-md mx-auto flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-2">
@@ -217,7 +217,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
       {/* Main Content Area */}
       <div className="w-full max-w-md mx-auto my-auto space-y-4 py-4">
         {saveSuccess ? (
-          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-emerald-500/30 text-center space-y-4 shadow-xl">
+          <div className="p-6 rounded-3xl bg-[#f8fafc] dark:bg-slate-900 border border-emerald-500/30 text-center space-y-4 shadow-xl shadow-slate-300/35 dark:shadow-none">
             <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 dark:bg-emerald-950/60 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 className="w-8 h-8" />
             </div>
@@ -244,14 +244,14 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
         ) : (
           <>
             {/* Input Card */}
-            <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-3">
+            <div className="p-4 sm:p-5 rounded-3xl bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 shadow-xl shadow-slate-300/35 dark:shadow-none space-y-3">
               <textarea
                 ref={textareaRef}
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="e.g. coffee 60, lunch 220"
                 rows={3}
-                className="w-full p-3.5 text-sm rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+                className="w-full p-3.5 text-sm rounded-2xl bg-[#edf2f7] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
               />
 
               {parseError && (

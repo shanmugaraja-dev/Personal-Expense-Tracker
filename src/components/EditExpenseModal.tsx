@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X, Calendar, Building2, Tag, FileText, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AppSelect, type AppSelectGroup } from './AppSelect';
 import type { BankAccount, CategorySummary, CreditCard, UnifiedTransaction } from '../types';
 import { apiFetch, formatINR, roundMoney } from '../lib/format';
 
@@ -86,7 +87,7 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="w-full max-w-lg bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-[#f8fafc] dark:bg-[#0f172a] border border-slate-300/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2">
@@ -154,45 +155,50 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Category
               </label>
-              <select
-                value={categoryId}
-                onChange={(e) => setCategoryId(Number(e.target.value))}
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer"
-              >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <AppSelect
+                title="Select Category"
+                value={String(categoryId)}
+                onChange={(val) => setCategoryId(Number(val))}
+                options={categories.map((c) => ({
+                  value: String(c.id),
+                  label: c.name,
+                }))}
+              />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Paid From Account / Card
               </label>
-              <select
+              <AppSelect
+                title="Paid From Account / Card"
                 value={accountKey}
-                onChange={(e) => setAccountKey(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500 cursor-pointer"
-              >
-                <optgroup label="Bank & Cash Accounts">
-                  {bankAccounts.map((b) => (
-                    <option key={`bank-${b.id}`} value={`bank:${b.id}`}>
-                      {b.bank_name} {b.nickname ? `(${b.nickname})` : ''} - {formatINR(b.current_balance)}
-                    </option>
-                  ))}
-                </optgroup>
-                {creditCards.length > 0 && (
-                  <optgroup label="Credit Cards">
-                    {creditCards.map((c) => (
-                      <option key={`card-${c.id}`} value={`card:${c.id}`}>
-                        {c.card_name} {c.last4 ? `••${c.last4}` : ''} (Avail: {formatINR(c.available_credit)})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+                onChange={(val) => setAccountKey(val)}
+                groups={
+                  [
+                    {
+                      label: 'Bank & Cash Accounts',
+                      options: bankAccounts.map((b) => ({
+                        value: `bank:${b.id}`,
+                        label: `${b.bank_name}${b.nickname ? ` (${b.nickname})` : ''}`,
+                        hint: formatINR(b.current_balance),
+                      })),
+                    },
+                    ...(creditCards.length > 0
+                      ? [
+                          {
+                            label: 'Credit Cards',
+                            options: creditCards.map((c) => ({
+                              value: `card:${c.id}`,
+                              label: `${c.card_name}${c.last4 ? ` ••${c.last4}` : ''}`,
+                              hint: `Avail ${formatINR(c.available_credit)}`,
+                            })),
+                          },
+                        ]
+                      : []),
+                  ] satisfies AppSelectGroup[]
+                }
+              />
             </div>
           </div>
 
