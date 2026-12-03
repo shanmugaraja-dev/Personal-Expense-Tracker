@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { useTheme } from '../lib/theme';
+import { BottomSheetModal } from './BottomSheetModal';
 import {
   getSubscriptionStatus,
   isPushNotificationSupported,
@@ -155,17 +156,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   const userDisplay = currentUser?.display_name || currentUser?.username || 'User';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 transition-all">
-      <div
-        className="fixed inset-0"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      <div className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90dvh] overflow-y-auto pb-safe z-10 animate-in slide-in-from-bottom duration-200">
-        {/* Mobile drag handle */}
-        <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-2 sm:hidden shrink-0" />
-
+    <BottomSheetModal
+      onClose={onClose}
+      maxWidthClass="sm:max-w-md"
+      panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
+      ariaLabel="Settings"
+    >
         {/* Header */}
         <div className="flex items-center justify-between pb-2">
           <h3 className="text-base font-extrabold text-slate-900 dark:text-white">Settings</h3>
@@ -407,7 +403,6 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
             <span>Sign Out</span>
           </button>
         </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 };

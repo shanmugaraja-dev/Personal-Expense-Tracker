@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { useBackHandler } from '../lib/backNav';
+import { BottomSheetModal } from './BottomSheetModal';
 
 export interface AppSelectOption {
   value: string;
@@ -230,51 +231,47 @@ export const AppSelect: React.FC<AppSelectProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           isMobile ? (
-            <div className="fixed inset-0 z-[100] bg-slate-950/55 backdrop-blur-xs flex items-end justify-center">
-              <div
-                className="fixed inset-0"
-                onClick={() => setOpen(false)}
-                aria-hidden="true"
-              />
-              <div
-                role="listbox"
-                className="relative w-full bg-[#f8fafc] dark:bg-[#0f172a] border-t border-slate-300/70 dark:border-white/[0.1] rounded-t-[28px] shadow-2xl max-h-[78dvh] flex flex-col z-10 pb-safe"
-              >
-                <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
-                <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {label || title || 'Choose an option'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setOpen(false)}
-                    className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg"
-                    aria-label="Close"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {enableSearch && (
-                  <div className="px-4 py-2 border-b border-slate-200/60 dark:border-white/[0.06] shrink-0">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
-                      <input
-                        type="text"
-                        placeholder="Filter options..."
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        className="w-full pl-8 pr-3 py-2 text-xs bg-[#e9eef5] dark:bg-slate-800/80 border border-slate-300/70 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex-1 overflow-y-auto overscroll-contain">
-                  {renderOptionsBody()}
-                </div>
+            <BottomSheetModal
+              onClose={() => setOpen(false)}
+              zIndexClass="z-[100]"
+              maxWidthClass="sm:max-w-md"
+              maxHeightClass="max-h-[78dvh]"
+              scrollableBody={false}
+              role="listbox"
+            >
+              <div className="px-4 py-2.5 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+                <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {label || title || 'Choose an option'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            </div>
+
+              {enableSearch && (
+                <div className="px-4 py-2 border-b border-slate-200/60 dark:border-white/[0.06] shrink-0">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      placeholder="Filter options..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 text-xs bg-[#e9eef5] dark:bg-slate-800/80 border border-slate-300/70 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto overscroll-contain">
+                {renderOptionsBody()}
+              </div>
+            </BottomSheetModal>
           ) : (
             <div
               ref={popoverRef}

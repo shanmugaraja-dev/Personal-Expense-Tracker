@@ -28,6 +28,7 @@ import { ReportCharts } from './ReportCharts';
 
 interface MonthlyReportsViewProps {
   userId: number;
+  refreshNonce?: number;
   onRefreshBootstrap: () => Promise<void>;
 }
 
@@ -75,6 +76,7 @@ function getFallbackReport(monthParam: string): MonthlyReportResponse | null {
 
 export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
   userId,
+  refreshNonce,
   onRefreshBootstrap,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>('');
@@ -139,7 +141,7 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
       return;
     }
     void loadReport(selectedMonth);
-  }, [selectedMonth, loadReport]);
+  }, [selectedMonth, loadReport, refreshNonce]);
 
   const handleRestoreUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

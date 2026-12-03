@@ -30,8 +30,11 @@ import {
   pushRouteState,
   subscribeRoutePop,
   useBackHandler,
+  hasOpenOverlay,
 } from './lib/backNav';
+import { hapticLight } from './lib/haptics';
 import { AppLogo } from './components/AppLogo';
+import { BottomSheetModal } from './components/BottomSheetModal';
 import { DashboardView } from './components/DashboardView';
 
 const AuthScreen = lazy(() =>
@@ -142,6 +145,32 @@ export default function App() {
   // User Settings & Sync Queue Modal state
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+
+  // Pull-to-Refresh & Edge-Safe Horizontal Tab Swipe state
+  const [pullDist, setPullDist] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const mainGestureRef = useRef<{
+    active: boolean;
+    mode: 'none' | 'pull' | 'tab';
+    startX: number;
+    startY: number;
+    startTime: number;
+    lastX: number;
+    lastY: number;
+    edgeZone: boolean;
+    insideHorizontalScroll: boolean;
+  }>({
+    active: false,
+    mode: 'none',
+    startX: 0,
+    startY: 0,
+    startTime: 0,
+    lastX: 0,
+    lastY: 0,
+    edgeZone: false,
+    insideHorizontalScroll: false,
+  });
 
   // Android / browser hardware & gesture back-stack for App-level modals
   useBackHandler(Boolean(bootstrap && quickAddOpen), () => setQuickAddOpen(false));
@@ -474,6 +503,129 @@ export default function App() {
     });
   }, [widgetMode]);
 
+  const SWIPE_TABS: NavPage[] = ['dashboard', 'history', 'vault', 'reports'];
+
+  const hasHorizontalScrollerAncestor = (target: HTMLElement | null, boundary: HTMLElement | null) => {
+    let cur = target;
+    while (cur && cur !== boundary) {
+      const tag = cur.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      const style = window.getComputedStyle(cur);
+      if (
+        (style.overflowX === 'auto' || style.overflowX === 'scroll') &&
+        cur.scrollWidth > cur.clientWidth + 6
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || hasOpenOverlay() || pullRefreshing) {
+      mainGestureRef.current.active = false;
+      return;
+    }
+    const touch = e.touches[0];
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
+    // Preserve 32px left/right edge zone exclusively for Android system Back gesture
+    const edgeZone = touch.clientX <= 32 || touch.clientX >= vw - 32;
+    const insideHorizontalScroll = hasHorizontalScrollerAncestor(
+      e.target as HTMLElement | null,
+      e.currentTarget
+    );
+
+    mainGestureRef.current = {
+      active: true,
+      mode: 'none',
+      startX: touch.clientX,
+      startY: touch.clientY,
+      startTime: performance.now(),
+      lastX: touch.clientX,
+      lastY: touch.clientY,
+      edgeZone,
+      insideHorizontalScroll,
+    };
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const g = mainGestureRef.current;
+    if (!g.active || e.touches.length !== 1 || hasOpenOverlay()) return;
+
+    const touch = e.touches[0];
+    g.lastX = touch.clientX;
+    g.lastY = touch.clientY;
+    const dx = touch.clientX - g.startX;
+    const dy = touch.clientY - g.startY;
+
+    if (g.mode === 'none') {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.35) {
+        if (g.edgeZone || g.insideHorizontalScroll) {
+          g.active = false;
+          return;
+        }
+        g.mode = 'tab';
+      } else if (dy > 0 && window.scrollY <= 2) {
+        g.mode = 'pull';
+      } else {
+        g.active = false;
+        return;
+      }
+    }
+
+    if (g.mode === 'pull') {
+      if (window.scrollY > 2 || dy <= 0) {
+        setPullDist(0);
+        return;
+      }
+      const damped = Math.min(84, Math.round(dy * 0.42));
+      setPullDist(damped);
+    }
+  };
+
+  const handleMainTouchEnd = async () => {
+    const g = mainGestureRef.current;
+    if (!g.active) return;
+    g.active = false;
+
+    if (g.mode === 'pull') {
+      const reached = pullDist >= 54;
+      if (reached && !pullRefreshing) {
+        hapticLight();
+        setPullRefreshing(true);
+        setPullDist(48);
+        try {
+          await loadBootstrap(undefined, true);
+          setRefreshNonce((n) => n + 1);
+        } finally {
+          setPullRefreshing(false);
+          setPullDist(0);
+        }
+      } else {
+        setPullDist(0);
+      }
+      return;
+    }
+
+    if (g.mode === 'tab' && !g.edgeZone && !g.insideHorizontalScroll) {
+      const dx = g.lastX - g.startX;
+      const elapsed = Math.max(1, performance.now() - g.startTime);
+      const velocity = Math.abs(dx) / elapsed;
+      if (Math.abs(dx) >= 72 && (velocity >= 0.28 || Math.abs(dx) >= 120)) {
+        const curIdx = SWIPE_TABS.indexOf(activePage);
+        if (curIdx !== -1) {
+          const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+          if (nextIdx >= 0 && nextIdx < SWIPE_TABS.length) {
+            hapticLight();
+            handleNavigate(SWIPE_TABS[nextIdx]);
+          }
+        }
+      }
+    }
+  };
+
   const openQuickAdd = (tab: 'expense' | 'income' | 'ai' | 'transfer' = 'ai') => {
     setQuickAddTab(tab);
     setQuickAddOpen(true);
@@ -784,8 +936,43 @@ export default function App() {
           </div>
         </header>
 
-        {/* Viewport Content */}
-        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto">
+        {/* Viewport Content (Pull-to-Refresh + Edge-Safe Tab Swipe) */}
+        <main
+          onTouchStart={handleMainTouchStart}
+          onTouchMove={handleMainTouchMove}
+          onTouchEnd={() => { void handleMainTouchEnd(); }}
+          onTouchCancel={() => {
+            mainGestureRef.current.active = false;
+            if (!pullRefreshing) setPullDist(0);
+          }}
+          className="relative flex-1 p-3.5 sm:p-6 lg:p-8 pb-28 lg:pb-8 max-w-7xl w-full mx-auto"
+        >
+          {(pullDist > 0 || pullRefreshing) && (
+            <div
+              className="flex justify-center overflow-hidden transition-all duration-150 pointer-events-none"
+              style={{ height: pullRefreshing ? 46 : pullDist }}
+            >
+              <div className="my-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f8fafc] dark:bg-slate-800 border border-slate-300/80 dark:border-white/10 shadow-sm text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-blue-600 dark:text-blue-400 ${
+                    pullRefreshing ? 'animate-spin' : ''
+                  }`}
+                  style={
+                    !pullRefreshing
+                      ? { transform: `rotate(${Math.min(360, pullDist * 4)}deg)` }
+                      : undefined
+                  }
+                />
+                <span>
+                  {pullRefreshing
+                    ? 'Refreshing...'
+                    : pullDist >= 54
+                    ? 'Release to refresh'
+                    : 'Pull to refresh'}
+                </span>
+              </div>
+            </div>
+          )}
           {activePage === 'dashboard' && (
             <DashboardView
               data={bootstrap}
@@ -846,12 +1033,14 @@ export default function App() {
                 initialCardId={historyInitialCardId}
                 initialBankId={historyInitialBankId}
                 categories={bootstrap.categories}
+                refreshNonce={refreshNonce}
                 onRefreshBootstrap={loadBootstrap}
               />
             )}
             {activePage === 'reports' && (
               <MonthlyReportsView
                 userId={bootstrap.user.id}
+                refreshNonce={refreshNonce}
                 onRefreshBootstrap={loadBootstrap}
               />
             )}
@@ -982,14 +1171,13 @@ export default function App() {
 
       {/* Sync Queue Modal / Bottom Sheet */}
       {syncModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div
-            className="fixed inset-0"
-            onClick={() => setSyncModalOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[85dvh] overflow-y-auto pb-safe z-10">
-            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mt-1 mb-1 sm:hidden" />
+        <BottomSheetModal
+          onClose={() => setSyncModalOpen(false)}
+          maxWidthClass="sm:max-w-md"
+          maxHeightClass="max-h-[85dvh]"
+          panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
+          ariaLabel="Offline Sync Queue"
+        >
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
@@ -1098,8 +1286,7 @@ export default function App() {
                 )}
               </div>
             </div>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* User Profile & Settings Modal */}

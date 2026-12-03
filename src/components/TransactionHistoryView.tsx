@@ -34,6 +34,7 @@ import {
 } from '../lib/cache';
 import { getOfflineTransactions, saveOfflineTransactions } from '../lib/offlineDb';
 import { useBackHandler } from '../lib/backNav';
+import { BottomSheetModal } from './BottomSheetModal';
 import { EditExpenseModal } from './EditExpenseModal';
 import { EditIncomeModal } from './EditIncomeModal';
 
@@ -44,6 +45,7 @@ interface TransactionHistoryViewProps {
   initialCardId?: number;
   initialBankId?: number;
   categories: CategorySummary[];
+  refreshNonce?: number;
   onRefreshBootstrap: () => Promise<void>;
 }
 
@@ -62,6 +64,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   initialCardId,
   initialBankId,
   categories,
+  refreshNonce,
   onRefreshBootstrap,
 }) => {
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
@@ -160,6 +163,12 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   useEffect(() => {
     void loadAllTransactions(false);
   }, [loadAllTransactions]);
+
+  useEffect(() => {
+    if (refreshNonce && refreshNonce > 0) {
+      void loadAllTransactions(true);
+    }
+  }, [refreshNonce, loadAllTransactions]);
 
   // Instant 0ms client-side filtering across tabs, month, dates, account, card, category, and search
   const transactions = useMemo(() => {
@@ -740,8 +749,12 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
       {/* Transaction Detail Drawer / Modal */}
       {selectedTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-end sm:items-center justify-center sm:p-4">
-          <div className="w-full sm:max-w-lg bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 pb-safe shadow-2xl">
+        <BottomSheetModal
+          onClose={() => setSelectedTx(null)}
+          maxWidthClass="sm:max-w-lg"
+          panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
+          ariaLabel="Transaction Details"
+        >
             <div className="flex items-start justify-between">
               <div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
@@ -817,14 +830,17 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 )}
               </div>
             )}
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Delete Confirmation Modal */}
       {confirmDeleteTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-5 space-y-3 shadow-2xl">
+        <BottomSheetModal
+          onClose={() => setConfirmDeleteTx(null)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-3"
+          ariaLabel="Confirm Delete"
+        >
             <h4 className="text-sm font-bold text-slate-900 dark:text-white">Delete {confirmDeleteTx.tx_code}?</h4>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               This will refund or reverse {formatINR(confirmDeleteTx.amount)} and update balances across{' '}
@@ -850,8 +866,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 {deleting ? 'Deleting...' : 'Confirm'}
               </button>
             </div>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
       {/* Edit Expense Modal */}
       {editingTx && editingTx.tx_type === 'expense' && (

@@ -36,6 +36,8 @@ import {
 import { applyOptimisticOfflineUpdate, enqueueSyncItem } from '../lib/offlineDb';
 import { syncManager } from '../lib/syncWorker';
 import { useBackHandler } from '../lib/backNav';
+import { hapticSuccess } from '../lib/haptics';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface CreditCardsViewProps {
   bankAccounts: BankAccount[];
@@ -303,6 +305,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
       });
       setPayCard(null);
       setSuccess(`Paid ${formatINR(amount)} towards ${payCard.card_name}.`);
+      hapticSuccess();
       await onRefresh();
     } catch (err) {
       if (isNetworkError(err)) {
@@ -794,13 +797,13 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
 
       {/* Modal: Overall CC Monthly Cap */}
       {capModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="fixed inset-0" onClick={() => setCapModalOpen(false)} aria-hidden="true" />
-          <form
-            onSubmit={handleSaveCap}
-            className="relative w-full sm:max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 pb-safe"
-          >
-            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+        <BottomSheetModal
+          onClose={() => setCapModalOpen(false)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 pt-1 sm:pt-5"
+          ariaLabel="Overall Credit Card Monthly Cap"
+        >
+          <form onSubmit={handleSaveCap} className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -853,18 +856,19 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Modal: Add / Edit Credit Card */}
       {cardModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="fixed inset-0" onClick={() => setCardModalOpen(false)} aria-hidden="true" />
-          <form
-            onSubmit={handleSaveCard}
-            className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 max-h-[90dvh] overflow-y-auto pb-safe"
-          >
-            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+        <BottomSheetModal
+          onClose={() => setCardModalOpen(false)}
+          maxWidthClass="sm:max-w-md"
+          maxHeightClass="max-h-[90dvh]"
+          panelClassName="p-5 pt-1 sm:pt-5"
+          ariaLabel={editingCard ? 'Edit Credit Card' : 'Add Credit Card'}
+        >
+          <form onSubmit={handleSaveCard} className="space-y-4">
             <div className="flex items-center justify-between">
               <h4 className="text-base font-bold text-slate-900 dark:text-white">
                 {editingCard ? 'Edit Credit Card' : 'Add Credit Card'}
@@ -1029,7 +1033,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Modal: Pay Credit Card Bill */}
@@ -1042,13 +1046,13 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         const cardAfterPay = Math.max(0, roundMoney(payCard.current_outstanding - enteredAmt));
 
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="fixed inset-0" onClick={() => setPayCard(null)} aria-hidden="true" />
-          <form
-            onSubmit={handlePaySubmit}
-            className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl z-10 pb-safe"
-          >
-            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+        <BottomSheetModal
+          onClose={() => setPayCard(null)}
+          maxWidthClass="sm:max-w-md"
+          panelClassName="p-5 pt-1 sm:pt-5"
+          ariaLabel="Pay Card Bill"
+        >
+          <form onSubmit={handlePaySubmit} className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1190,7 +1194,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               </button>
             </div>
           </form>
-        </div>
+        </BottomSheetModal>
         );
       })()}
     </div>

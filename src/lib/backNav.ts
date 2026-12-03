@@ -201,6 +201,10 @@ export function useBackHandler(isOpen: boolean, onBack: () => void): void {
   }, [isOpen]);
 }
 
+export function hasOpenOverlay(): boolean {
+  return overlayStack.length > 0;
+}
+
 /** Testing helper: resets module state between isolated unit tests. */
 export function _resetBackNavForTest(): void {
   overlayStack.length = 0;

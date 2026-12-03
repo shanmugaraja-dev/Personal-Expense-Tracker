@@ -22,6 +22,7 @@ import type {
   BatchExpensePayloadItem,
 } from '../types';
 import { apiFetch, formatINR, roundMoney, todayISO } from '../lib/format';
+import { BottomSheetModal } from './BottomSheetModal';
 import { useBackHandler } from '../lib/backNav';
 
 interface QuickAiExpenseModalProps {
@@ -237,8 +238,13 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="relative w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[90vh]">
+    <BottomSheetModal
+      onClose={onClose}
+      maxWidthClass="sm:max-w-3xl"
+      maxHeightClass="max-h-[90dvh]"
+      scrollableBody={false}
+      ariaLabel="AI Quick Expense Entry"
+    >
         {/* Header */}
         <div className="px-6 py-5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -629,7 +635,6 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 };

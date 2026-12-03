@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
+import { BottomSheetModal } from './BottomSheetModal';
 import type {
   BankAccount,
   BankLedgerItem,
@@ -311,14 +312,15 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-
-      <div className="relative w-full sm:max-w-xl bg-[#f8fafc] dark:bg-[#0f172a] border border-slate-300/80 dark:border-white/[0.1] rounded-t-[28px] sm:rounded-3xl shadow-2xl max-h-[88dvh] flex flex-col z-10 overflow-hidden pb-safe">
-        <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0" />
-
+    <BottomSheetModal
+      onClose={onClose}
+      maxWidthClass="sm:max-w-xl"
+      maxHeightClass="max-h-[88dvh]"
+      scrollableBody={false}
+      ariaLabel={bank.bank_name}
+    >
         {/* Sheet Header */}
-        <div className="px-4 sm:px-5 pt-2.5 sm:pt-4 pb-3 border-b border-slate-200/80 dark:border-white/[0.08] space-y-3 shrink-0">
+        <div className="px-4 sm:px-5 pt-1 sm:pt-4 pb-3 border-b border-slate-200/80 dark:border-white/[0.08] space-y-3 shrink-0">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div
@@ -595,7 +597,6 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
             </>
           )}
         </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 };

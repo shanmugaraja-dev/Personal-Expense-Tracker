@@ -3,6 +3,8 @@ import { X, Calendar, Building2, AlertCircle, CheckCircle2 } from 'lucide-react'
 import { AppSelect } from './AppSelect';
 import type { BankAccount, UnifiedTransaction } from '../types';
 import { apiFetch, formatINR, roundMoney } from '../lib/format';
+import { hapticSuccess } from '../lib/haptics';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface EditIncomeModalProps {
   income: UnifiedTransaction;
@@ -63,6 +65,7 @@ export const EditIncomeModal: React.FC<EditIncomeModalProps> = ({
           // Notice: No category allocations passed, automatically preserves ledger envelopes!
         }),
       });
+      hapticSuccess();
       await onSuccess();
       onClose();
     } catch (err) {
@@ -73,8 +76,13 @@ export const EditIncomeModal: React.FC<EditIncomeModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-      <div className="w-full max-w-lg bg-[#f8fafc] dark:bg-[#0f172a] border border-slate-300/80 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+    <BottomSheetModal
+      onClose={onClose}
+      maxWidthClass="sm:max-w-lg"
+      maxHeightClass="max-h-[92dvh]"
+      panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
+      ariaLabel="Edit Income"
+    >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2">
@@ -200,7 +208,6 @@ export const EditIncomeModal: React.FC<EditIncomeModalProps> = ({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 };

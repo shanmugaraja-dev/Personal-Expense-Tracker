@@ -36,6 +36,8 @@ import {
 } from '../lib/format';
 import { applyOptimisticOfflineUpdate, enqueueSyncItem } from '../lib/offlineDb';
 import { syncManager } from '../lib/syncWorker';
+import { hapticSuccess } from '../lib/haptics';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface QuickAddModalProps {
   isOpen: boolean;
@@ -237,6 +239,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setExpAmount('');
       setExpDescription('');
       setExpNotes('');
+      hapticSuccess();
       await onSuccess();
       setTimeout(() => {
         onClose();
@@ -341,6 +344,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
       setIncAmount('');
       setIncNotes('');
+      hapticSuccess();
       await onSuccess();
       setTimeout(() => {
         onClose();
@@ -440,6 +444,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setSuccess(`Saved ${res.createdCount} item(s) totaling ${formatINR(res.totalAmount)}.`);
       setParsedAiItems([]);
       setAiText('');
+      hapticSuccess();
       await onSuccess();
       setTimeout(() => {
         onClose();
@@ -516,6 +521,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
       setTransferAmount('');
       setTransferNotes('');
+      hapticSuccess();
       await onSuccess();
       setTimeout(() => {
         onClose();
@@ -592,17 +598,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4 transition-all">
-      <div
-        className="fixed inset-0"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      <div className="relative w-full sm:max-w-xl bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85vh] z-10 overflow-hidden pb-safe transition-all animate-in slide-in-from-bottom duration-200">
-        {/* Mobile bottom sheet drag handle */}
-        <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 sm:hidden shrink-0" />
-
+    <BottomSheetModal
+      onClose={onClose}
+      maxWidthClass="sm:max-w-xl"
+      maxHeightClass="max-h-[92dvh] sm:max-h-[85vh]"
+      scrollableBody={false}
+      ariaLabel="Quick Add Transaction"
+    >
         {/* Minimal Header with Segmented Tabs: AI -> Expense -> Income -> Transfer */}
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
           <div className="flex-1 flex items-center p-1 bg-[#dce3ee] dark:bg-slate-800/80 border border-slate-300/60 dark:border-transparent rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
@@ -1238,7 +1240,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 };

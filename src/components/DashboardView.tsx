@@ -20,6 +20,7 @@ import type {
 import { apiFetch, formatDateShort, formatINR, formatMonthLabel } from '../lib/format';
 import { getCachedTransactions } from '../lib/cache';
 import { useBackHandler } from '../lib/backNav';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface DashboardViewProps {
   data: BootstrapData;
@@ -657,14 +658,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Category Spends Detail Bottom Sheet */}
       {categorySheetCat && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div
-            className="fixed inset-0"
-            onClick={() => setCategorySheetCat(null)}
-            aria-hidden="true"
-          />
-          <div className="relative w-full sm:max-w-md bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl max-h-[82dvh] flex flex-col z-10 pb-safe">
-            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden shrink-0" />
+        <BottomSheetModal
+          onClose={() => setCategorySheetCat(null)}
+          maxWidthClass="sm:max-w-md"
+          maxHeightClass="max-h-[82dvh]"
+          scrollableBody={false}
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
+          ariaLabel={categorySheetCat.name}
+        >
             <div className="flex items-start justify-between gap-3 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -741,8 +742,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
     </div>
   );

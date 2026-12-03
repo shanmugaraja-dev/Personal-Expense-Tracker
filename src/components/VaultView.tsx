@@ -32,6 +32,7 @@ import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
 import { useBackHandler } from '../lib/backNav';
 import { CreditCardsView } from './CreditCardsView';
 import { AccountTransactionsSheet } from './AccountTransactionsSheet';
+import { BottomSheetModal } from './BottomSheetModal';
 
 interface VaultViewProps {
   userId: number;
@@ -1149,8 +1150,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
       {/* Target Budget Modal (With Already Spent Clarity - Item 3) */}
       {budgetModalCat && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+        <BottomSheetModal
+          onClose={() => setBudgetModalCat(null)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
+          ariaLabel="Set Budget Cap"
+        >
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1216,14 +1221,17 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Edit Category Modal */}
       {editingCat && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+        <BottomSheetModal
+          onClose={() => setEditingCat(null)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
+          ariaLabel="Edit Expense Category"
+        >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                 Edit Expense Category
@@ -1278,14 +1286,17 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Edit Income Category Modal */}
       {editingIncomeCat && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl">
+        <BottomSheetModal
+          onClose={() => setEditingIncomeCat(null)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
+          ariaLabel="Edit Income Category"
+        >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                 Edit Income Category
@@ -1329,14 +1340,17 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Edit Bank Modal */}
       {editingBank && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 dark:bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+        <BottomSheetModal
+          onClose={() => setEditingBank(null)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
+          ariaLabel="Edit Account"
+        >
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                 Edit Account
@@ -1402,8 +1416,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </BottomSheetModal>
       )}
 
       {/* Bank Account Transactions Statement Sheet */}
