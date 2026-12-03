@@ -38,20 +38,23 @@ import { syncManager } from '../lib/syncWorker';
 import { useBackHandler } from '../lib/backNav';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
+import { CardTransactionsSheet } from './CardTransactionsSheet';
 
 interface CreditCardsViewProps {
+  userId: number;
   bankAccounts: BankAccount[];
   creditCards: CreditCard[];
   summary: CreditCardSummary;
   payments: CreditCardPayment[];
   totalBankBalance: number;
   onRefresh: () => Promise<void>;
-  onViewCardActivity?: (cardId: number) => void;
+  onViewCardActivity?: (cardId: number | 'all', month?: string) => void;
 }
 
 const NETWORKS = ['Visa', 'Mastercard', 'RuPay', 'Amex', 'Diners'];
 
 export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
+  userId,
   bankAccounts,
   creditCards,
   summary,
@@ -91,10 +94,12 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   const [payNotes, setPayNotes] = useState('');
   const [reversingPayId, setReversingPayId] = useState<number | null>(null);
   const [showAllPayments, setShowAllPayments] = useState(false);
+  const [ledgerCard, setLedgerCard] = useState<CreditCard | null>(null);
 
   useBackHandler(capModalOpen, () => setCapModalOpen(false));
   useBackHandler(cardModalOpen, () => setCardModalOpen(false));
   useBackHandler(Boolean(payCard), () => setPayCard(null));
+  useBackHandler(Boolean(ledgerCard), () => setLedgerCard(null));
 
   const activeMonthLabel = useMemo(() => formatMonthLabel(currentMonthISO()), []);
   const cashCoversDebt = totalBankBalance >= summary.totalOutstanding;
@@ -369,7 +374,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
 
       {/* Hero Summary Card OR Focused Onboarding Empty State */}
       {creditCards.length === 0 ? (
-        <div className="p-6 sm:p-8 text-center bg-gradient-to-br from-[#f8fafc] via-[#eff3fb] to-[#e4eaf8] dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-300/80 dark:border-white/[0.08] rounded-3xl space-y-4 shadow-sm shadow-slate-300/30 dark:shadow-none">
+        <div className="p-6 sm:p-8 text-center bg-gradient-to-br from-[#fcfbf8] via-[#f5f2ea] to-[#ebe6dc] dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-[#d9d2c5] dark:border-white/[0.08] rounded-3xl space-y-4 shadow-sm shadow-stone-300/30 dark:shadow-none">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-100/80 dark:bg-indigo-500/15 border border-indigo-200/60 dark:border-indigo-400/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
             <CreditCardIcon className="w-6 h-6" />
           </div>
@@ -411,7 +416,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         </div>
       ) : (
         <>
-          <div className="bg-gradient-to-br from-[#f8fafc] via-[#eff3fb] to-[#e4eaf8] dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-300/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-sm shadow-slate-300/30 dark:shadow-none space-y-3.5">
+          <div className="bg-gradient-to-br from-[#fcfbf8] via-[#f5f2ea] to-[#ebe6dc] dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-[#d9d2c5] dark:border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-sm shadow-stone-300/30 dark:shadow-none space-y-3.5">
             {/* Top Zone: Total Debt + Available + Add Card */}
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -559,7 +564,16 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               return (
                 <div
                   key={c.id}
-                  className="p-4 sm:p-5 rounded-2xl bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] shadow-xs flex flex-col justify-between space-y-4"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setLedgerCard(c)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setLedgerCard(c);
+                    }
+                  }}
+                  className="p-4 sm:p-5 rounded-2xl bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] shadow-xs flex flex-col justify-between space-y-4 hover:border-indigo-400/80 dark:hover:border-indigo-500/40 hover:bg-[#f3efe6] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all cursor-pointer text-left"
                 >
                   <div className="space-y-3">
                     <div className="flex items-start justify-between gap-2">
@@ -592,7 +606,10 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() => openEditCard(c)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditCard(c);
+                          }}
                           className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                           title="Edit Card"
                         >
@@ -600,7 +617,10 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteCard(c)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteCard(c);
+                          }}
                           className="p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/30"
                           title="Delete Card"
                         >
@@ -695,21 +715,18 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 ml-auto">
-                      {onViewCardActivity && (
-                        <button
-                          type="button"
-                          onClick={() => onViewCardActivity(c.id)}
-                          className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl inline-flex items-center gap-1 transition-colors"
-                        >
-                          <span>Spends</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                    <div className="flex items-center gap-3 ml-auto">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-0.5">
+                        <span>Statement</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </span>
                       {c.current_outstanding > 0 ? (
                         <button
                           type="button"
-                          onClick={() => openPayBill(c)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openPayBill(c);
+                          }}
                           className="min-h-[38px] px-4 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl transition-all active:scale-95"
                         >
                           Pay Bill
@@ -756,7 +773,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-[#f4f7fb] dark:bg-[#0d1322] border border-slate-300/80 dark:border-white/[0.06] rounded-2xl px-4 divide-y divide-slate-200/80 dark:divide-white/[0.05]">
+          <div className="bg-[#f6f3ec] dark:bg-[#0d1322] border border-[#d9d2c5] dark:border-white/[0.06] rounded-2xl px-4 divide-y divide-stone-200/80 dark:divide-white/[0.05]">
             {displayedPayments.map((p) => (
               <div key={p.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
@@ -1197,6 +1214,16 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         </BottomSheetModal>
         );
       })()}
+      {/* Individual Credit Card Statement Sheet */}
+      {ledgerCard && (
+        <CardTransactionsSheet
+          key={ledgerCard.id}
+          userId={userId}
+          card={ledgerCard}
+          onClose={() => setLedgerCard(null)}
+          onViewInActivity={onViewCardActivity}
+        />
+      )}
     </div>
   );
 };

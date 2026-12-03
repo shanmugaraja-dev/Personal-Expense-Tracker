@@ -42,8 +42,9 @@ interface TransactionHistoryViewProps {
   userId: number;
   bankAccounts: BankAccount[];
   creditCards?: CreditCard[];
-  initialCardId?: number;
+  initialCardId?: number | 'all';
   initialBankId?: number;
+  initialMonth?: string;
   categories: CategorySummary[];
   refreshNonce?: number;
   onRefreshBootstrap: () => Promise<void>;
@@ -63,23 +64,33 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   creditCards = [],
   initialCardId,
   initialBankId,
+  initialMonth,
   categories,
   refreshNonce,
   onRefreshBootstrap,
 }) => {
   const [typeFilter, setTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
-  const [monthFilter, setMonthFilter] = useState<string>('all');
+  const [monthFilter, setMonthFilter] = useState<string>(() => initialMonth || 'all');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [bankFilter, setBankFilter] = useState<string>(() =>
-    initialCardId ? `card:${initialCardId}` : initialBankId ? `bank:${initialBankId}` : ''
+    initialCardId === 'all'
+      ? 'card:all'
+      : initialCardId
+      ? `card:${initialCardId}`
+      : initialBankId
+      ? `bank:${initialBankId}`
+      : ''
   );
   const [paymentModeFilter, setPaymentModeFilter] = useState<'all' | 'bank' | 'credit_card' | 'cc_payment'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('');
   const [search, setSearch] = useState<string>('');
 
   useEffect(() => {
-    if (initialCardId) {
+    if (initialCardId === 'all') {
+      setBankFilter('card:all');
+      setTypeFilter('all');
+    } else if (initialCardId) {
       setBankFilter(`card:${initialCardId}`);
       setTypeFilter('all');
     } else if (initialBankId) {
@@ -87,6 +98,12 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       setTypeFilter('all');
     }
   }, [initialCardId, initialBankId]);
+
+  useEffect(() => {
+    if (initialMonth !== undefined) {
+      setMonthFilter(initialMonth || 'all');
+    }
+  }, [initialMonth]);
 
   const [allTransactions, setAllTransactions] = useState<UnifiedTransaction[]>(() => {
     return getCachedTransactions(userId)?.transactions || [];
@@ -175,10 +192,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     const catIdNum = categoryFilter ? Number(categoryFilter) : 0;
     const searchLower = search.trim().toLowerCase();
     const isCardFilter = bankFilter.startsWith('card:');
+    const isAllCardsFilter = bankFilter === 'card:all';
     const isBankFilter = bankFilter.startsWith('bank:');
-    const filterTargetId = bankFilter.includes(':')
+    const filterTargetId = bankFilter.includes(':') && !isAllCardsFilter
       ? Number(bankFilter.split(':')[1] || 0)
-      : bankFilter
+      : bankFilter && !isAllCardsFilter
       ? Number(bankFilter)
       : 0;
 
@@ -197,7 +215,9 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       if (startDate && item.date < startDate) return false;
       if (endDate && item.date > endDate) return false;
 
-      if (filterTargetId > 0) {
+      if (isAllCardsFilter) {
+        if (!item.credit_card_id) return false;
+      } else if (filterTargetId > 0) {
         if (isCardFilter) {
           if (item.credit_card_id !== filterTargetId) return false;
         } else if (isBankFilter || bankFilter) {
@@ -342,7 +362,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       });
     }
     if (bankFilter) {
-      if (bankFilter.startsWith('card:')) {
+      if (bankFilter === 'card:all') {
+        chips.push({
+          key: 'account',
+          label: 'All Credit Cards',
+          onClear: () => setBankFilter(''),
+        });
+      } else if (bankFilter.startsWith('card:')) {
         const cId = Number(bankFilter.split(':')[1] || 0);
         const card = creditCards.find((c) => c.id === cId);
         chips.push({
@@ -417,7 +443,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       )}
 
       {/* Search & Filter Bar */}
-      <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
+      <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-3" />
@@ -426,7 +452,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               placeholder="Search code, description, merchant..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#edf2f7] dark:bg-slate-800/80 border border-slate-300/85 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"
+              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#ede9df] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"
             />
             {search && (
               <button
@@ -441,13 +467,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
           <div className="flex items-center gap-2">
             {/* Type Filter Pills */}
-            <div className="flex-1 sm:flex-none flex items-center p-1 bg-[#dce3ee] dark:bg-slate-800 border border-slate-300/60 dark:border-transparent rounded-xl text-xs font-semibold">
+            <div className="flex-1 sm:flex-none flex items-center p-1 bg-[#e4dfd3] dark:bg-slate-800 border border-[#d9d2c5] dark:border-transparent rounded-xl text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setTypeFilter('all')}
                 className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                   typeFilter === 'all'
-                    ? 'bg-[#f8fafc] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
+                    ? 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
@@ -458,7 +484,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 onClick={() => setTypeFilter('expense')}
                 className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                   typeFilter === 'expense'
-                    ? 'bg-[#f8fafc] dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-2xs font-bold'
+                    ? 'bg-[#fcfbf8] dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-2xs font-bold'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
@@ -469,7 +495,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 onClick={() => setTypeFilter('income')}
                 className={`flex-1 sm:flex-none px-3 py-1.5 rounded-lg transition-all active:scale-95 touch-target ${
                   typeFilter === 'income'
-                    ? 'bg-[#f8fafc] dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold'
+                    ? 'bg-[#fcfbf8] dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold'
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
@@ -483,7 +509,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               className={`inline-flex sm:hidden items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all active:scale-95 touch-target ${
                 showMobileFilters || monthFilter !== 'all' || bankFilter || categoryFilter
                   ? 'bg-blue-100/80 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 border-blue-300 dark:border-blue-800 font-bold'
-                  : 'bg-[#edf2f7] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300/80 dark:border-transparent'
+                  : 'bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-[#d9d2c5] dark:border-transparent'
               }`}
             >
               <Filter className="w-3.5 h-3.5" />
@@ -528,11 +554,14 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                     ? [
                         {
                           label: 'Credit Cards',
-                          options: creditCards.map((c) => ({
-                            value: `card:${c.id}`,
-                            label: c.card_name,
-                            hint: 'Card',
-                          })),
+                          options: [
+                            { value: 'card:all', label: 'All Credit Cards', hint: `${creditCards.length} cards` },
+                            ...creditCards.map((c) => ({
+                              value: `card:${c.id}`,
+                              label: c.card_name,
+                              hint: 'Card',
+                            })),
+                          ],
                         },
                       ]
                     : []),
@@ -576,7 +605,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             <button
               type="button"
               onClick={resetFilters}
-              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-[#dce3ee] hover:bg-[#cfd8e6] dark:bg-slate-800 rounded-xl transition active:scale-95"
+              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-[#e4dfd3] hover:bg-[#d8d2c3] dark:bg-slate-800 rounded-xl transition active:scale-95"
             >
               Reset Filters
             </button>
@@ -603,11 +632,11 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
       {/* Date-Grouped Transactions List */}
       {loading ? (
-        <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
+        <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
           Loading transaction records...
         </div>
       ) : groupedTransactions.length === 0 ? (
-        <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
+        <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
           No transactions found matching your criteria.
         </div>
       ) : (
@@ -628,7 +657,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                 </span>
               </div>
 
-              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs divide-y divide-stone-200/80 dark:divide-white/[0.06]">
                 {group.items.map((tx) => {
                   const isIncome = tx.tx_type === 'income';
                   const isBillPay = tx.tx_type === 'cc_payment';
@@ -637,7 +666,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                   <div
                     key={tx.uid}
                     onClick={() => setSelectedTx(tx)}
-                    className="p-3.5 hover:bg-[#eef3f9] dark:hover:bg-white/[0.03] active:bg-[#e2e8f0] dark:active:bg-white/[0.05] cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
+                    className="p-3.5 hover:bg-[#f3efe6] dark:hover:bg-white/[0.03] active:bg-[#e8e3d8] dark:active:bg-white/[0.05] cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div
@@ -738,7 +767,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               <button
                 type="button"
                 onClick={() => setVisibleLimit((prev) => prev + 60)}
-                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/85 dark:border-white/[0.08] rounded-full hover:bg-[#edf2f7] dark:hover:bg-slate-800 active:scale-95 transition-all"
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-full hover:bg-[#ede9df] dark:hover:bg-slate-800 active:scale-95 transition-all"
               >
                 Load more ({transactions.length - visibleLimit} remaining)
               </button>

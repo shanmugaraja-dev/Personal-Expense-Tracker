@@ -110,8 +110,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   }, [googleClientId, isDark]);
 
   return (
-    <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-4 sm:p-6 transition-colors">
-      <div className="w-full max-w-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/80 dark:border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl shadow-slate-300/35 dark:shadow-none text-center">
+    <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-4 sm:p-6 transition-colors">
+      <div className="w-full max-w-sm bg-[#fcfbf8] dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-xl shadow-stone-300/35 dark:shadow-none text-center">
         {/* App Logo & Name */}
         <div className="flex flex-col items-center gap-3">
           <AppLogo size="lg" showText={false} />

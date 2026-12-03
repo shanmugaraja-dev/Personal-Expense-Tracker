@@ -250,7 +250,7 @@ export const BottomSheetModal: React.FC<BottomSheetModalProps> = ({
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchEnd}
         style={{ touchAction: 'pan-y' }}
-        className={`relative w-full ${maxWidthClass} bg-[#f8fafc] dark:bg-[#0f172a] border border-slate-300/80 dark:border-white/[0.1] rounded-t-[28px] sm:rounded-3xl shadow-2xl ${maxHeightClass} ${
+        className={`relative w-full ${maxWidthClass} bg-[#fcfbf8] dark:bg-[#0f172a] border border-[#d9d2c5] dark:border-white/[0.1] rounded-t-[28px] sm:rounded-3xl shadow-2xl ${maxHeightClass} ${
           scrollableBody ? 'overflow-y-auto overscroll-contain' : 'flex flex-col overflow-hidden'
         } z-10 pb-safe will-change-transform animate-in slide-in-from-bottom sm:fade-in duration-200 ${panelClassName}`}
       >

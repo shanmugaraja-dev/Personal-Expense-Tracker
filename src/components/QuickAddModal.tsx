@@ -607,7 +607,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     >
         {/* Minimal Header with Segmented Tabs: AI -> Expense -> Income -> Transfer */}
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex-1 flex items-center p-1 bg-[#dce3ee] dark:bg-slate-800/80 border border-slate-300/60 dark:border-transparent rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
+          <div className="flex-1 flex items-center p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-xl overflow-x-auto scrollbar-none text-xs font-semibold gap-0.5">
             {/* Tab 1: AI Quick */}
             <button
               type="button"

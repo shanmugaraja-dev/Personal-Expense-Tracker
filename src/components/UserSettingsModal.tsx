@@ -193,12 +193,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         )}
 
         {/* Profile Card */}
-        <div className="p-3.5 bg-[#edf2f7] dark:bg-slate-800/60 rounded-2xl border border-slate-300/70 dark:border-slate-800 flex items-center gap-3">
+        <div className="p-3.5 bg-[#ede9df] dark:bg-slate-800/60 rounded-2xl border border-[#d9d2c5] dark:border-slate-800 flex items-center gap-3">
           {currentUser?.avatar_url ? (
             <img
               src={currentUser.avatar_url}
               alt={userDisplay}
-              className="w-11 h-11 rounded-full object-cover border-2 border-[#f8fafc] dark:border-slate-700 shadow-xs shrink-0"
+              className="w-11 h-11 rounded-full object-cover border-2 border-[#fcfbf8] dark:border-slate-700 shadow-xs shrink-0"
               referrerPolicy="no-referrer"
             />
           ) : (
@@ -222,9 +222,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
         {/* Settings Group */}
         <div className="space-y-2">
           {/* Theme Row */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/50 border border-slate-300/70 dark:border-slate-800">
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-800">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-[#f8fafc] dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
+              <div className="p-2 rounded-xl bg-[#fcfbf8] dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
                 {resolvedTheme === 'dark' ? (
                   <Moon className="w-4 h-4 text-indigo-400" />
                 ) : (
@@ -234,13 +234,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
               <span className="text-xs font-semibold text-slate-900 dark:text-white">Theme</span>
             </div>
 
-            <div className="flex items-center p-0.5 bg-[#dce3ee] dark:bg-slate-700/60 rounded-xl text-xs font-semibold">
+            <div className="flex items-center p-0.5 bg-[#e4dfd3] dark:bg-slate-700/60 rounded-xl text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => { if (resolvedTheme === 'dark') toggleTheme(); }}
                 className={`px-3 py-1 rounded-lg transition-all ${
                   resolvedTheme !== 'dark'
-                    ? 'bg-[#f8fafc] text-slate-900 shadow-xs'
+                    ? 'bg-[#fcfbf8] text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
                 }`}
               >
@@ -261,13 +261,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           </div>
 
           {/* 9 PM Daily Reminder Row */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/50 border border-slate-300/70 dark:border-slate-800">
+          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-800">
             <div className="flex items-center gap-2.5 min-w-0 pr-2">
               <div
                 className={`p-2 rounded-xl shrink-0 ${
                   pushActive
                     ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-400'
-                    : 'bg-[#f8fafc] dark:bg-slate-700/80 text-slate-600 dark:text-slate-400'
+                    : 'bg-[#fcfbf8] dark:bg-slate-700/80 text-slate-600 dark:text-slate-400'
                 }`}
               >
                 <Bell className="w-4 h-4" />
@@ -322,9 +322,9 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
           </div>
 
           {/* Home Screen App Row */}
-          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/50 border border-slate-300/70 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-800">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="p-2 rounded-xl bg-[#f8fafc] dark:bg-slate-700/80 text-blue-700 dark:text-blue-400 shadow-xs shrink-0">
+              <div className="p-2 rounded-xl bg-[#fcfbf8] dark:bg-slate-700/80 text-blue-700 dark:text-blue-400 shadow-xs shrink-0">
                 <Smartphone className="w-4 h-4" />
               </div>
               <div className="min-w-0">

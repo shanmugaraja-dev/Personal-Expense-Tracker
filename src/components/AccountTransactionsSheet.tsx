@@ -369,7 +369,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
               <button
                 type="button"
                 onClick={onClose}
-                className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-[#e2e8f0] dark:hover:bg-slate-800 transition-colors"
+                className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-[#e8e3d8] dark:hover:bg-slate-800 transition-colors"
                 aria-label="Close account ledger"
               >
                 <X className="w-4 h-4" />
@@ -379,7 +379,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
 
           {/* Account Balance + Period In/Out Summary */}
           <div className="grid grid-cols-3 gap-2">
-            <div className="p-2.5 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/70 border border-slate-300/70 dark:border-white/[0.06]">
+            <div className="p-2.5 rounded-2xl bg-[#ede9df] dark:bg-slate-800/70 border border-[#d9d2c5] dark:border-white/[0.06]">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Balance
               </div>
@@ -417,7 +417,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
                   placeholder="Search description, code, notes..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full min-h-[38px] pl-8 pr-7 py-1.5 text-xs bg-[#edf2f7] dark:bg-slate-800/90 border border-slate-300/85 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"
+                  className="w-full min-h-[38px] pl-8 pr-7 py-1.5 text-xs bg-[#ede9df] dark:bg-slate-800/90 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"
                 />
                 {search && (
                   <button
@@ -448,7 +448,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-1 p-1 bg-[#dce3ee] dark:bg-slate-800/90 border border-slate-300/60 dark:border-transparent rounded-xl text-[11px] font-semibold">
+            <div className="grid grid-cols-4 gap-1 p-1 bg-[#e4dfd3] dark:bg-slate-800/90 border border-[#d9d2c5] dark:border-transparent rounded-xl text-[11px] font-semibold">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -466,7 +466,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
                   }}
                   className={`py-1.5 px-2 rounded-lg transition-all active:scale-95 truncate ${
                     modeFilter === tab.id
-                      ? 'bg-[#f8fafc] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
+                      ? 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
                 >
@@ -515,7 +515,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
                     </span>
                   </div>
 
-                  <div className="bg-[#edf2f7]/60 dark:bg-[#111827] border border-slate-300/75 dark:border-white/[0.08] rounded-2xl overflow-hidden divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+                  <div className="bg-[#ede9df]/65 dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl overflow-hidden divide-y divide-stone-200/80 dark:divide-white/[0.06]">
                     {grp.rows.map((row) => {
                       const isCredit = row.direction === 'CREDIT';
                       const isTransfer = row.kind === 'transfer_in' || row.kind === 'transfer_out';
@@ -588,7 +588,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
                   <button
                     type="button"
                     onClick={() => setVisibleLimit((prev) => prev + 80)}
-                    className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#edf2f7] dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 rounded-full hover:bg-[#e2e8f0] dark:hover:bg-slate-700 transition-colors"
+                    className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-full hover:bg-[#e5dfd2] dark:hover:bg-slate-700 transition-colors"
                   >
                     Show more ({filteredItems.length - visibleLimit} remaining)
                   </button>

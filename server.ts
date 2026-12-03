@@ -2223,6 +2223,270 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  async function buildCreditCardLedgerPayload(
+    db: AppDb,
+    userId: number,
+    cardId: number | null,
+    monthParam: string
+  ) {
+    const hasMonth = Boolean(monthParam && monthParam !== 'all' && isValidMonthStr(monthParam));
+
+    let singleCard: CreditCardRow | null = null;
+    let allCards: CreditCardRow[] = [];
+
+    if (cardId !== null) {
+      const found = (await db
+        .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+        .get(cardId, userId)) as CreditCardRow | undefined;
+      if (!found) {
+        throw new HttpError(404, 'Credit card not found.');
+      }
+      singleCard = found;
+      allCards = [found];
+    } else {
+      allCards = (await db
+        .prepare(`SELECT * FROM credit_cards WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId)) as CreditCardRow[];
+    }
+
+    const expConds = ['e.user_id = ?'];
+    const expArgs: any[] = [userId];
+    if (cardId !== null) {
+      expConds.push('e.credit_card_id = ?');
+      expArgs.push(cardId);
+    } else {
+      expConds.push('e.credit_card_id IS NOT NULL');
+    }
+    if (hasMonth) {
+      expConds.push('e.month = ?');
+      expArgs.push(monthParam);
+    }
+
+    const payConds = ['p.user_id = ?'];
+    const payArgs: any[] = [userId];
+    if (cardId !== null) {
+      payConds.push('p.card_id = ?');
+      payArgs.push(cardId);
+    }
+    if (hasMonth) {
+      payConds.push('p.month = ?');
+      payArgs.push(monthParam);
+    }
+
+    const stmts: Array<{ sql: string; args?: any[] }> = [
+      {
+        sql: `SELECT e.id, e.tx_code, e.credit_card_id, cc.card_name, COALESCE(cc.last4, '') AS card_last4,
+                     e.description, e.subcategory, e.amount, e.expense_date, e.month,
+                     COALESCE(e.notes, '') AS notes, e.created_at, c.name AS category_name
+              FROM expense_transactions e
+              JOIN categories c ON c.id = e.category_id
+              JOIN credit_cards cc ON cc.id = e.credit_card_id
+              WHERE ${expConds.join(' AND ')}
+              ORDER BY e.expense_date DESC, e.id DESC`,
+        args: expArgs,
+      },
+      {
+        sql: `SELECT p.id, p.tx_code, p.card_id, cc.card_name, COALESCE(cc.last4, '') AS card_last4,
+                     p.from_bank_id, COALESCE(b.bank_name, 'Bank') AS from_bank_name,
+                     p.amount, p.payment_date, p.month, COALESCE(p.notes, '') AS notes, p.created_at
+              FROM credit_card_payments p
+              JOIN credit_cards cc ON cc.id = p.card_id
+              LEFT JOIN bank_accounts b ON b.id = p.from_bank_id
+              WHERE ${payConds.join(' AND ')}
+              ORDER BY p.payment_date DESC, p.id DESC`,
+        args: payArgs,
+      },
+    ];
+
+    if (hasMonth) {
+      const mExpFilter = cardId !== null ? 'credit_card_id = ?' : 'credit_card_id IS NOT NULL';
+      const mPayFilter = cardId !== null ? 'AND card_id = ?' : '';
+      const mArgs = cardId !== null ? [userId, cardId, userId, cardId] : [userId, userId];
+      stmts.push({
+        sql: `SELECT DISTINCT month FROM expense_transactions WHERE user_id = ? AND ${mExpFilter}
+              UNION
+              SELECT DISTINCT month FROM credit_card_payments WHERE user_id = ? ${mPayFilter}
+              ORDER BY month DESC`,
+        args: mArgs,
+      });
+    }
+
+    const results = await db.readBatch(stmts);
+    const expenses = (results[0] || []) as Array<{
+      id: number;
+      tx_code: string;
+      credit_card_id: number;
+      card_name: string;
+      card_last4: string;
+      description: string;
+      subcategory: string;
+      amount: number;
+      expense_date: string;
+      month: string;
+      notes: string;
+      created_at: string;
+      category_name: string;
+    }>;
+    const payments = (results[1] || []) as Array<{
+      id: number;
+      tx_code: string;
+      card_id: number;
+      card_name: string;
+      card_last4: string;
+      from_bank_id: number;
+      from_bank_name: string;
+      amount: number;
+      payment_date: string;
+      month: string;
+      notes: string;
+      created_at: string;
+    }>;
+
+    type CardLedgerEntry = {
+      uid: string;
+      id: number;
+      kind: 'expense' | 'cc_payment';
+      direction: 'CREDIT' | 'DEBIT';
+      credit_card_id: number;
+      card_name: string;
+      card_last4: string;
+      bank_name?: string;
+      tx_code: string;
+      date: string;
+      month: string;
+      amount: number;
+      title: string;
+      subtitle: string;
+      notes: string;
+      created_at: string;
+    };
+
+    const transactions: CardLedgerEntry[] = [];
+    let totalSpent = 0;
+    let totalPayments = 0;
+
+    for (const exp of expenses) {
+      const amt = roundMoney(exp.amount);
+      totalSpent += amt;
+      transactions.push({
+        uid: `expense-${exp.id}`,
+        id: exp.id,
+        kind: 'expense',
+        direction: 'DEBIT',
+        credit_card_id: Number(exp.credit_card_id),
+        card_name: exp.card_name,
+        card_last4: exp.card_last4 || '',
+        tx_code: exp.tx_code,
+        date: exp.expense_date,
+        month: exp.month,
+        amount: amt,
+        title: exp.description || exp.category_name,
+        subtitle: exp.subcategory ? `${exp.category_name} • ${exp.subcategory}` : exp.category_name,
+        notes: exp.notes || '',
+        created_at: exp.created_at,
+      });
+    }
+
+    for (const pay of payments) {
+      const amt = roundMoney(pay.amount);
+      totalPayments += amt;
+      transactions.push({
+        uid: `cc-payment-${pay.id}`,
+        id: pay.id,
+        kind: 'cc_payment',
+        direction: 'CREDIT',
+        credit_card_id: Number(pay.card_id),
+        card_name: pay.card_name,
+        card_last4: pay.card_last4 || '',
+        bank_name: pay.from_bank_name || 'Bank',
+        tx_code: pay.tx_code,
+        date: pay.payment_date,
+        month: pay.month,
+        amount: amt,
+        title: `Bill paid via ${pay.from_bank_name || 'Bank'}`,
+        subtitle: 'Credit Card Bill Payment',
+        notes: pay.notes || '',
+        created_at: pay.created_at,
+      });
+    }
+
+    transactions.sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return b.created_at.localeCompare(a.created_at);
+    });
+
+    let months: string[] = [];
+    if (hasMonth && results[2]) {
+      months = (results[2] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
+    } else {
+      const mSet = new Set<string>();
+      for (const t of transactions) {
+        if (t.month) mSet.add(t.month);
+      }
+      months = Array.from(mSet).sort().reverse();
+    }
+
+    totalSpent = roundMoney(totalSpent);
+    totalPayments = roundMoney(totalPayments);
+    const totalLimit = roundMoney(allCards.reduce((sum, c) => sum + Number(c.credit_limit || 0), 0));
+    const totalOutstanding = roundMoney(
+      allCards.reduce((sum, c) => sum + Number(c.current_outstanding || 0), 0)
+    );
+
+    return {
+      card: singleCard,
+      cardsCount: allCards.length,
+      summary: {
+        totalLimit,
+        totalOutstanding,
+        totalSpent,
+        totalPayments,
+        netChange: roundMoney(totalPayments - totalSpent),
+        count: transactions.length,
+      },
+      months,
+      transactions,
+    };
+  }
+
+  app.get('/api/credit-cards/transactions', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : 'all';
+      const payload = await buildCreditCardLedgerPayload(db, userId, null, monthParam);
+      res.json(payload);
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        console.error('All credit cards transactions fetch error:', err);
+        res.status(500).json({ error: err?.message || 'Failed to fetch credit card transactions.' });
+      }
+    }
+  });
+
+  app.get('/api/credit-cards/:id/transactions', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const cardId = Number(req.params.id);
+      if (!Number.isInteger(cardId) || cardId <= 0) {
+        throw new HttpError(400, 'Invalid credit card ID.');
+      }
+      const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : 'all';
+      const payload = await buildCreditCardLedgerPayload(db, userId, cardId, monthParam);
+      res.json(payload);
+    } catch (err: any) {
+      if (err instanceof HttpError) {
+        res.status(err.status).json({ error: err.message });
+      } else {
+        console.error('Credit card transactions fetch error:', err);
+        res.status(500).json({ error: err?.message || 'Failed to fetch credit card transactions.' });
+      }
+    }
+  });
+
   app.put('/api/credit-cards/overall-budget', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
@@ -4670,6 +4934,33 @@ ${rawText}
         args: isAll ? [userId] : [userId, requestedMonth],
       });
 
+      const bankBillPayIdx = stmts.length;
+      stmts.push({
+        sql: `SELECT from_bank_id AS bank_account_id, COALESCE(SUM(amount), 0) AS bill_paid
+              FROM credit_card_payments
+              WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
+              GROUP BY from_bank_id`,
+        args: isAll ? [userId] : [userId, requestedMonth],
+      });
+
+      const topExpIdx = stmts.length;
+      stmts.push({
+        sql: `SELECT e.id, e.tx_code, e.description, COALESCE(e.subcategory, '') AS subcategory,
+                     e.amount, e.expense_date, c.name AS category_name,
+                     COALESCE(b.bank_name, '') AS bank_name,
+                     COALESCE(cc.card_name, '') AS card_name,
+                     COALESCE(cc.last4, '') AS card_last4,
+                     e.credit_card_id
+              FROM expense_transactions e
+              JOIN categories c ON c.id = e.category_id
+              LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
+              LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
+              WHERE e.user_id = ? ${isAll ? '' : 'AND e.month = ?'}
+              ORDER BY e.amount DESC, e.expense_date DESC, e.id DESC
+              LIMIT 5`,
+        args: isAll ? [userId] : [userId, requestedMonth],
+      });
+
       const results = await db.readBatch(stmts);
 
       const incomeSummary = (results[0]?.[0] || { totalIncome: 0, unallocatedIncome: 0 }) as {
@@ -4699,6 +4990,20 @@ ${rawText}
       const pmRows = (results[pmIdx] || []) as Array<{ is_card: number; total: number; cnt: number }>;
       const cardSpentRows = (results[cardSpentIdx] || []) as Array<{ credit_card_id: number; spent: number }>;
       const cardPaidRows = (results[cardPaidIdx] || []) as Array<{ card_id: number; paid: number }>;
+      const bankBillPayRows = (results[bankBillPayIdx] || []) as Array<{ bank_account_id: number; bill_paid: number }>;
+      const topExpenses = (results[topExpIdx] || []) as Array<{
+        id: number;
+        tx_code: string;
+        description: string;
+        subcategory: string;
+        amount: number;
+        expense_date: string;
+        category_name: string;
+        bank_name: string;
+        card_name: string;
+        card_last4: string;
+        credit_card_id: number | null;
+      }>;
 
       const catSummaries = buildCategorySummaries(
         rawCats,
@@ -4725,15 +5030,22 @@ ${rawText}
 
       const bankInflowMap = new Map<number, number>(bankInflows.map((r) => [r.bank_account_id, r.inflow]));
       const bankOutflowMap = new Map<number, number>(bankOutflows.map((r) => [r.bank_account_id, r.outflow]));
+      const bankBillPayMap = new Map<number, number>(bankBillPayRows.map((r) => [r.bank_account_id, r.bill_paid]));
 
-      const bankBreakdown = bankAccounts.map((b) => ({
-        id: b.id,
-        bank_name: b.bank_name,
-        nickname: b.nickname,
-        current_balance: roundMoney(b.current_balance),
-        inflow_in_period: roundMoney(bankInflowMap.get(b.id) || 0),
-        outflow_in_period: roundMoney(bankOutflowMap.get(b.id) || 0),
-      }));
+      const bankBreakdown = bankAccounts.map((b) => {
+        const directExp = roundMoney(bankOutflowMap.get(b.id) || 0);
+        const billPaid = roundMoney(bankBillPayMap.get(b.id) || 0);
+        return {
+          id: b.id,
+          bank_name: b.bank_name,
+          nickname: b.nickname,
+          current_balance: roundMoney(b.current_balance),
+          inflow_in_period: roundMoney(bankInflowMap.get(b.id) || 0),
+          outflow_in_period: roundMoney(directExp + billPaid),
+          direct_expense_in_period: directExp,
+          card_bill_paid_in_period: billPaid,
+        };
+      });
 
       const categoryBreakdown = catSummaries
         .map((c) => ({
@@ -4742,8 +5054,26 @@ ${rawText}
           allocated_in_period: roundMoney(c.allocated_amount || 0),
           spent_in_period: roundMoney(c.spent_in_period || 0),
           cumulative_remaining: roundMoney(c.remaining_balance || 0),
+          monthly_budget: roundMoney(c.monthly_budget || 0),
         }))
-        .sort((a, b) => b.spent_in_period - a.spent_in_period || b.allocated_in_period - a.allocated_in_period);
+        .sort((a, b) => b.spent_in_period - a.spent_in_period || b.monthly_budget - a.monthly_budget);
+
+      const budgetedCats = categoryBreakdown.filter((c) => (c.monthly_budget || 0) > 0);
+      let onTrackCount = 0;
+      let nearLimitCount = 0;
+      let overBudgetCount = 0;
+      let totalMonthlyBudget = 0;
+      let totalCappedSpent = 0;
+      for (const c of budgetedCats) {
+        totalMonthlyBudget += c.monthly_budget;
+        totalCappedSpent += c.spent_in_period;
+        const pct = c.monthly_budget > 0 ? (c.spent_in_period / c.monthly_budget) * 100 : 0;
+        if (c.spent_in_period > c.monthly_budget) overBudgetCount += 1;
+        else if (pct >= 80) nearLimitCount += 1;
+        else onTrackCount += 1;
+      }
+      totalMonthlyBudget = roundMoney(totalMonthlyBudget);
+      totalCappedSpent = roundMoney(totalCappedSpent);
 
       const totalAllocated = roundMoney(incomeSummary.totalIncome - incomeSummary.unallocatedIncome);
 
@@ -4761,41 +5091,84 @@ ${rawText}
           };
         });
 
-      // Month-over-Month Insights
+      const fmtMonthText = (ym: string, short = false): string => {
+        if (!/^\d{4}-\d{2}$/.test(ym)) return ym;
+        const [yy, mm] = ym.split('-').map(Number);
+        const d = new Date(Date.UTC(yy, mm - 1, 1));
+        return d.toLocaleDateString('en-IN', {
+          month: short ? 'short' : 'long',
+          year: 'numeric',
+          timeZone: 'UTC',
+        });
+      };
+
+      const todayIst = getIstTodayIso();
+      const currentMonthKey = todayIst.slice(0, 7);
+      let avgDailySpend = 0;
+      let projectedMonthSpend = 0;
+      let elapsedDays = 0;
+      let daysInMonth = 0;
+      let isCurrentMonth = false;
+      const monthsTracked = Math.max(1, availableMonths.length);
+      const avgMonthlySpend = roundMoney(
+        Array.from(expMap.values()).reduce((s, v) => s + v, 0) / monthsTracked
+      );
+
+      if (hasPeriod) {
+        const [ry, rm] = requestedMonth.split('-').map(Number);
+        daysInMonth = new Date(Date.UTC(ry, rm, 0)).getUTCDate();
+        isCurrentMonth = requestedMonth === currentMonthKey;
+        if (isCurrentMonth) {
+          elapsedDays = Math.max(1, Math.min(daysInMonth, Number(todayIst.slice(8, 10))));
+        } else if (requestedMonth < currentMonthKey) {
+          elapsedDays = daysInMonth;
+        } else {
+          elapsedDays = 1;
+        }
+        avgDailySpend = roundMoney(expenseSummary.totalExpenses / elapsedDays);
+        projectedMonthSpend = isCurrentMonth
+          ? roundMoney(avgDailySpend * daysInMonth)
+          : roundMoney(expenseSummary.totalExpenses);
+      }
+
+      // Month-over-Month OR All-Time Insights
       let insights: any = null;
+      const topCat = categoryBreakdown.find((c) => c.spent_in_period > 0);
+      const topCatName = topCat ? topCat.name : 'None';
+      const topCatAmount = topCat ? roundMoney(topCat.spent_in_period) : 0;
+      const currentExpenses = roundMoney(expenseSummary.totalExpenses);
+      const currentIncome = roundMoney(incomeSummary.totalIncome);
+      const topCatPct =
+        currentExpenses > 0 ? Math.round((topCatAmount / currentExpenses) * 100) : 0;
+      const savingsRate =
+        currentIncome > 0
+          ? Math.round(((currentIncome - currentExpenses) / currentIncome) * 100)
+          : 0;
+
       if (!isAll && isValidMonthStr(requestedMonth)) {
-        const currentExpenses = roundMoney(expenseSummary.totalExpenses);
         const expenseDiff = roundMoney(currentExpenses - prevExp);
         const expenseDiffPct =
           prevExp > 0 ? Math.round(((currentExpenses - prevExp) / prevExp) * 100) : 0;
-
-        const topCat = categoryBreakdown.find((c) => c.spent_in_period > 0);
-        const topCatName = topCat ? topCat.name : 'None';
-        const topCatAmount = topCat ? roundMoney(topCat.spent_in_period) : 0;
-        const topCatPct =
-          currentExpenses > 0 ? Math.round((topCatAmount / currentExpenses) * 100) : 0;
-
-        const currentIncome = roundMoney(incomeSummary.totalIncome);
-        const savingsRate =
-          currentIncome > 0
-            ? Math.round(((currentIncome - currentExpenses) / currentIncome) * 100)
-            : 0;
+        const reqLabel = fmtMonthText(requestedMonth, false);
+        const prevLabel = fmtMonthText(prevMonth, true);
 
         let summaryText = '';
         if (currentExpenses === 0) {
-          summaryText = `No expenses recorded for ${requestedMonth}.`;
+          summaryText = `No expenses recorded for ${reqLabel}.`;
         } else if (prevExp === 0) {
-          summaryText = `You spent ${formatINR(currentExpenses)} in ${requestedMonth}. Your highest spending was in "${topCatName}" (${topCatPct}% of total).`;
+          summaryText = `You spent ${formatINR(currentExpenses)} in ${reqLabel}. Top category: "${topCatName}" (${topCatPct}% of spend).`;
         } else if (expenseDiff < 0) {
-          summaryText = `Great job! You spent ${formatINR(Math.abs(expenseDiff))} less (${Math.abs(expenseDiffPct)}% reduction) compared to ${prevMonth}.`;
+          summaryText = `Great job! You spent ${formatINR(Math.abs(expenseDiff))} less (${Math.abs(expenseDiffPct)}% lower) than ${prevLabel}.`;
         } else if (expenseDiff > 0) {
-          summaryText = `Spending increased by ${formatINR(expenseDiff)} (+${expenseDiffPct}%) compared to ${prevMonth}. Top category: "${topCatName}" (${formatINR(topCatAmount)}).`;
+          summaryText = `Spending increased by ${formatINR(expenseDiff)} (+${expenseDiffPct}%) vs ${prevLabel}. Top category: "${topCatName}" (${formatINR(topCatAmount)}).`;
         } else {
-          summaryText = `Spending was steady compared to ${prevMonth} (${formatINR(currentExpenses)}).`;
+          summaryText = `Spending matched ${prevLabel} at ${formatINR(currentExpenses)}.`;
         }
 
         insights = {
+          isAllTime: false,
           prevMonth,
+          prevMonthLabel: prevLabel,
           prevExpenses: roundMoney(prevExp),
           expenseDiff,
           expenseDiffPct,
@@ -4804,6 +5177,50 @@ ${rawText}
           topCategoryPct: topCatPct,
           savingsRate,
           summaryText,
+        };
+      } else if (isAll) {
+        const highestSpendRow =
+          monthlyTrend.length > 0
+            ? monthlyTrend.reduce((best, cur) => (cur.expenses > best.expenses ? cur : best), monthlyTrend[0])
+            : null;
+        const bestSavingsRow =
+          monthlyTrend.length > 0
+            ? monthlyTrend.reduce((best, cur) => (cur.net > best.net ? cur : best), monthlyTrend[0])
+            : null;
+
+        insights = {
+          isAllTime: true,
+          prevMonth: '',
+          prevMonthLabel: '',
+          prevExpenses: 0,
+          expenseDiff: 0,
+          expenseDiffPct: 0,
+          topCategoryName: topCatName,
+          topCategoryAmount: topCatAmount,
+          topCategoryPct: topCatPct,
+          savingsRate,
+          monthsTracked: availableMonths.length,
+          avgMonthlySpend,
+          highestSpendMonth:
+            highestSpendRow && highestSpendRow.expenses > 0
+              ? {
+                  month: highestSpendRow.month,
+                  label: fmtMonthText(highestSpendRow.month, true),
+                  amount: highestSpendRow.expenses,
+                }
+              : null,
+          bestSavingsMonth:
+            bestSavingsRow
+              ? {
+                  month: bestSavingsRow.month,
+                  label: fmtMonthText(bestSavingsRow.month, true),
+                  net: bestSavingsRow.net,
+                }
+              : null,
+          summaryText:
+            availableMonths.length === 0
+              ? 'No transactions recorded yet.'
+              : `Across ${availableMonths.length} active month${availableMonths.length === 1 ? '' : 's'}, your average monthly spend is ${formatINR(avgMonthlySpend)} with a ${savingsRate}% overall savings rate.`,
         };
       }
 
@@ -4822,11 +5239,30 @@ ${rawText}
           unallocatedIncome: roundMoney(incomeSummary.unallocatedIncome),
           totalExpenses: roundMoney(expenseSummary.totalExpenses),
           netSavings: roundMoney(incomeSummary.totalIncome - expenseSummary.totalExpenses),
+          totalMonthlyBudget,
+          avgDailySpend,
+          projectedMonthSpend,
+          elapsedDays,
+          daysInMonth,
+          isCurrentMonth,
+          avgMonthlySpend,
+        },
+        budgetSummary: {
+          cappedCount: budgetedCats.length,
+          onTrackCount,
+          nearLimitCount,
+          overBudgetCount,
+          totalMonthlyBudget,
+          totalCappedSpent,
         },
         insights,
         categoryBreakdown,
         bankBreakdown,
         monthlyTrend,
+        topExpenses: topExpenses.map((e) => ({
+          ...e,
+          amount: roundMoney(e.amount),
+        })),
         paymentModeBreakdown: {
           bankAndCash: roundMoney(Number(bankPm?.total || 0)),
           creditCard: roundMoney(Number(cardPm?.total || 0)),

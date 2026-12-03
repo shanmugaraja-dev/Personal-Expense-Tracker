@@ -9,21 +9,32 @@ import {
   Sparkles,
   TrendingUp,
   TrendingDown,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  Loader2,
+  X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
-import type { MonthlyReportResponse } from '../types';
+import { BottomSheetModal } from './BottomSheetModal';
+import type { MonthlyReportResponse, UnifiedTransaction } from '../types';
 import {
   apiFetch,
   downloadAuthorizedFile,
+  formatDateShort,
   formatINR,
   formatMonthLabel,
   getAuthToken,
 } from '../lib/format';
 import {
   getCachedReport,
+  getCachedTransactions,
   invalidateDataCaches,
   setCachedReport,
 } from '../lib/cache';
+import { useBackHandler } from '../lib/backNav';
 import { ReportCharts } from './ReportCharts';
 
 interface MonthlyReportsViewProps {
@@ -89,7 +100,50 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
   const [restoring, setRestoring] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [showBackups, setShowBackups] = useState<boolean>(false);
   const skipNextFetchRef = useRef<string | null>(null);
+
+  // Interactive Category Drill-Down Sheet
+  const [catSheet, setCatSheet] = useState<{ id: number; name: string } | null>(null);
+  const [catSheetItems, setCatSheetItems] = useState<UnifiedTransaction[]>([]);
+  const [catSheetLoading, setCatSheetLoading] = useState<boolean>(false);
+
+  useBackHandler(Boolean(catSheet), () => setCatSheet(null));
+
+  const openCategorySheet = async (catId: number, catName: string) => {
+    setCatSheet({ id: catId, name: catName });
+    const periodKey = selectedMonth || report?.selectedMonth || 'all';
+    const cached = getCachedTransactions(userId);
+    if (cached) {
+      const prefiltered = cached.transactions.filter(
+        (t) =>
+          t.tx_type === 'expense' &&
+          t.category_id === catId &&
+          (periodKey === 'all' || t.month === periodKey)
+      );
+      setCatSheetItems(prefiltered);
+      setCatSheetLoading(false);
+    } else {
+      setCatSheetItems([]);
+      setCatSheetLoading(true);
+    }
+
+    try {
+      const qs = new URLSearchParams({
+        type: 'expense',
+        month: periodKey,
+        categoryId: String(catId),
+      });
+      const res = await apiFetch<{ transactions: UnifiedTransaction[] }>(
+        `/api/transactions?${qs.toString()}`
+      );
+      setCatSheetItems(res.transactions || []);
+    } catch {
+      // keep cached fallback if offline
+    } finally {
+      setCatSheetLoading(false);
+    }
+  };
 
   const loadReport = useCallback(
     async (monthParam: string) => {
@@ -184,37 +238,78 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
     }
   };
 
+  const availMonths = report?.availableMonths || [];
+  const activeMonthKey = selectedMonth || report?.selectedMonth || '';
+  const activeMonthIdx = availMonths.indexOf(activeMonthKey);
+
+  const handlePrevMonth = () => {
+    if (activeMonthKey === 'all' && availMonths.length > 0) {
+      setSelectedMonth(availMonths[0]);
+    } else if (activeMonthIdx >= 0 && activeMonthIdx < availMonths.length - 1) {
+      setSelectedMonth(availMonths[activeMonthIdx + 1]);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (activeMonthIdx > 0) {
+      setSelectedMonth(availMonths[activeMonthIdx - 1]);
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-            Monthly Reports & Analytics
+            Reports &amp; Analytics
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Insights, spending breakdowns, and database backup tools
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Cashflow trends, category budgets, and top expenses
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="report-month-select" className="text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
-            Period:
-          </label>
-          <AppSelect
-            id="report-month-select"
-            title="Report Period"
-            value={selectedMonth}
-            onChange={(val) => setSelectedMonth(val)}
-            className="min-w-[165px]"
-            options={[
-              { value: 'all', label: 'All Time (Cumulative)' },
-              ...(report?.availableMonths.map((m) => ({
-                value: m,
-                label: formatMonthLabel(m),
-              })) || []),
-            ]}
-          />
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handlePrevMonth}
+            disabled={
+              activeMonthKey !== 'all' &&
+              (activeMonthIdx < 0 || activeMonthIdx >= availMonths.length - 1)
+            }
+            className="w-9 h-9 flex items-center justify-center bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-white/10 hover:bg-[#e8e3d8] dark:hover:bg-slate-700 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95 shrink-0"
+            title="Previous Month"
+            aria-label="Previous Month"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <div className="flex-1 sm:flex-none min-w-[165px]">
+            <AppSelect
+              id="report-month-select"
+              title="Report Period"
+              value={activeMonthKey}
+              onChange={(val) => setSelectedMonth(val)}
+              options={[
+                { value: 'all', label: 'All Time (Cumulative)' },
+                ...(availMonths.map((m) => ({
+                  value: m,
+                  label: formatMonthLabel(m),
+                })) || []),
+              ]}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleNextMonth}
+            disabled={activeMonthIdx <= 0}
+            className="w-9 h-9 flex items-center justify-center bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-white/10 hover:bg-[#e8e3d8] dark:hover:bg-slate-700 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95 shrink-0"
+            title="Next Month"
+            aria-label="Next Month"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -237,15 +332,15 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
       ) : (
         report && (
           <>
-            {/* Insights Banner */}
+            {/* Insights Banner (Monthly OR All-Time Highlights) */}
             {report.insights && (
-              <div className="bg-gradient-to-r from-blue-50/80 via-indigo-50/80 to-slate-50/80 dark:from-slate-900 dark:via-indigo-950/40 dark:to-slate-900 border border-blue-200/80 dark:border-indigo-800/60 rounded-2xl p-5 shadow-xs space-y-3">
+              <div className="bg-gradient-to-r from-[#f7f3e9] via-[#f2ede0] to-[#ebe4d4] dark:from-slate-900 dark:via-indigo-950/40 dark:to-slate-900 border border-[#d9d2c5] dark:border-indigo-800/60 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
                     <Sparkles className="w-4 h-4 text-amber-300" />
                   </div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Financial Health & Insights
+                    {report.insights.isAllTime ? 'All-Time Financial Highlights' : 'Financial Health & Insights'}
                   </h3>
                 </div>
 
@@ -253,94 +348,190 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
                   {report.insights.summaryText}
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                  <div className="bg-[#f8fafc] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">
-                        Vs Prev Month ({report.insights.prevMonth})
-                      </span>
-                      <span className="text-xs font-bold font-mono-num text-slate-900 dark:text-white">
-                        {report.insights.prevExpenses > 0
-                          ? `${report.insights.expenseDiff >= 0 ? '+' : ''}${formatINR(report.insights.expenseDiff)}`
-                          : 'No prev data'}
+                {report.insights.isAllTime ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <div className="bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+                          Avg Monthly Spend
+                        </span>
+                        <span className="text-xs font-bold font-mono-num text-slate-900 dark:text-white">
+                          {formatINR(report.insights.avgMonthlySpend || 0)}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold font-mono-num text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-950/60 px-2 py-0.5 rounded-full">
+                        {report.insights.monthsTracked || 0} mo
                       </span>
                     </div>
-                    {report.insights.prevExpenses > 0 && (
+
+                    <div className="bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+                          Highest Spend Month
+                        </span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
+                          {report.insights.highestSpendMonth?.label || '—'}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold font-mono-num text-rose-700 dark:text-rose-300 shrink-0">
+                        {report.insights.highestSpendMonth
+                          ? formatINR(report.insights.highestSpendMonth.amount)
+                          : '—'}
+                      </span>
+                    </div>
+
+                    <div className="bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+                          Best Net Month
+                        </span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
+                          {report.insights.bestSavingsMonth?.label || '—'}
+                        </span>
+                      </div>
                       <span
-                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-0.5 ${
-                          report.insights.expenseDiff <= 0
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                        className={`text-[11px] font-bold font-mono-num shrink-0 ${
+                          (report.insights.bestSavingsMonth?.net || 0) >= 0
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-rose-700 dark:text-rose-300'
                         }`}
                       >
-                        {report.insights.expenseDiff <= 0 ? (
-                          <TrendingDown className="w-3 h-3" />
-                        ) : (
-                          <TrendingUp className="w-3 h-3" />
-                        )}
-                        <span>{Math.abs(report.insights.expenseDiffPct)}%</span>
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="bg-[#f8fafc] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
-                    <div className="min-w-0 pr-2">
-                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
-                        Top Spend Category
-                      </span>
-                      <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
-                        {report.insights.topCategoryName}
+                        {report.insights.bestSavingsMonth
+                          ? `${report.insights.bestSavingsMonth.net >= 0 ? '+' : ''}${formatINR(
+                              report.insights.bestSavingsMonth.net
+                            )}`
+                          : '—'}
                       </span>
                     </div>
-                    <span className="text-[11px] font-bold font-mono-num text-indigo-800 dark:text-indigo-300 bg-indigo-100/80 dark:bg-indigo-950/60 px-2 py-0.5 rounded-full shrink-0">
-                      {report.insights.topCategoryPct}%
-                    </span>
                   </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <div className="bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+                          Vs {report.insights.prevMonthLabel || report.insights.prevMonth}
+                        </span>
+                        <span className="text-xs font-bold font-mono-num text-slate-900 dark:text-white">
+                          {report.insights.prevExpenses > 0
+                            ? `${report.insights.expenseDiff >= 0 ? '+' : ''}${formatINR(report.insights.expenseDiff)}`
+                            : 'No prev data'}
+                        </span>
+                      </div>
+                      {report.insights.prevExpenses > 0 && (
+                        <span
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-0.5 ${
+                            report.insights.expenseDiff <= 0
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                          }`}
+                        >
+                          {report.insights.expenseDiff <= 0 ? (
+                            <TrendingDown className="w-3 h-3" />
+                          ) : (
+                            <TrendingUp className="w-3 h-3" />
+                          )}
+                          <span>{Math.abs(report.insights.expenseDiffPct)}%</span>
+                        </span>
+                      )}
+                    </div>
 
-                  <div className="bg-[#f8fafc] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">
-                        Savings Rate
-                      </span>
-                      <span className="text-xs font-bold font-mono-num text-slate-900 dark:text-white">
-                        {report.insights.savingsRate}% of income
+                    <div className="bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
+                      <div className="min-w-0 pr-2">
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+                          Top Spend Category
+                        </span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
+                          {report.insights.topCategoryName}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-bold font-mono-num text-indigo-800 dark:text-indigo-300 bg-indigo-100/80 dark:bg-indigo-950/60 px-2 py-0.5 rounded-full shrink-0">
+                        {report.insights.topCategoryPct}%
                       </span>
                     </div>
-                    <span
-                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                        report.insights.savingsRate >= 20
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                      }`}
-                    >
-                      {report.insights.savingsRate >= 20 ? 'Healthy' : 'Low'}
-                    </span>
+
+                    <div className="bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl p-3 flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-400 uppercase tracking-wider block">
+                          Savings Rate
+                        </span>
+                        <span className="text-xs font-bold font-mono-num text-slate-900 dark:text-white">
+                          {report.insights.savingsRate}% of income
+                        </span>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                          report.insights.savingsRate >= 20
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {report.insights.savingsRate >= 20 ? 'Healthy' : 'Low'}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
             {/* Summary KPIs */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4">
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">Total Income</div>
                 <div className="mt-1 text-lg font-extrabold text-emerald-700 dark:text-emerald-400 font-mono-num">
                   {formatINR(report.summary.totalIncome)}
                 </div>
               </div>
-              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4">
+
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">Total Expenses</div>
                 <div className="mt-1 text-lg font-extrabold text-rose-700 dark:text-rose-400 font-mono-num">
                   {formatINR(report.summary.totalExpenses)}
                 </div>
+                {report.selectedMonth !== 'all' && (report.summary.avgDailySpend || 0) > 0 && (
+                  <div className="mt-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-400">
+                    Avg {formatINR(report.summary.avgDailySpend || 0)}/day
+                  </div>
+                )}
               </div>
-              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4">
-                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">Allocated to Envelopes</div>
-                <div className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white font-mono-num">
-                  {formatINR(report.summary.totalAllocated)}
-                </div>
+
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4">
+                {report.selectedMonth !== 'all' && report.summary.isCurrentMonth ? (
+                  <>
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Projected Month-End
+                    </div>
+                    <div className="mt-1 text-lg font-extrabold text-amber-700 dark:text-amber-400 font-mono-num">
+                      {formatINR(report.summary.projectedMonthSpend || report.summary.totalExpenses)}
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-400">
+                      Day {report.summary.elapsedDays || 1} of {report.summary.daysInMonth || 30}
+                    </div>
+                  </>
+                ) : report.budgetSummary && report.budgetSummary.totalMonthlyBudget > 0 ? (
+                  <>
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Monthly Budget Cap
+                    </div>
+                    <div className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white font-mono-num">
+                      {formatINR(report.budgetSummary.totalMonthlyBudget)}
+                    </div>
+                    <div className="mt-0.5 text-[10px] font-mono-num text-slate-600 dark:text-slate-400">
+                      {report.budgetSummary.cappedCount} capped categories
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                      Savings Rate
+                    </div>
+                    <div className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white font-mono-num">
+                      {report.insights?.savingsRate ?? 0}%
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4">
+
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4">
                 <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">Net Cash Flow</div>
                 <div
                   className={`mt-1 text-lg font-extrabold font-mono-num ${
@@ -353,50 +544,206 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
               </div>
             </div>
 
-            {/* Visual Charts */}
-            <ReportCharts report={report} />
+            {/* Visual Charts (with Interactive Category Drill-Down) */}
+            <ReportCharts report={report} onInspectCategory={openCategorySheet} />
 
-            {/* Backup & Export Actions */}
-            <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-5 space-y-3">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Data Backups & Export
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Safeguard your financial records by downloading backups or restoring existing archives.
-              </p>
+            {/* Top 5 Highest Expenses in Period */}
+            {report.topExpenses && report.topExpenses.length > 0 && (
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-rose-500" />
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Top Expenses
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        Largest single spends in {report.selectedMonth === 'all' ? 'All Time' : formatMonthLabel(report.selectedMonth)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void downloadAuthorizedFile('/api/reports/transactions-csv', 'transactions.csv')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-300 bg-[#edf2f7] dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 rounded-xl hover:bg-[#e2e8f0]"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-500" />
-                  <span>Download Transactions CSV</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void downloadAuthorizedFile('/api/backup/json', 'rupeeledger-backup.json')}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-300 bg-[#edf2f7] dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 rounded-xl hover:bg-[#e2e8f0]"
-                >
-                  <Download className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
-                  <span>Download JSON Backup</span>
-                </button>
-                <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-300 bg-[#edf2f7] dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 rounded-xl hover:bg-[#e2e8f0] cursor-pointer">
-                  <Upload className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>{restoring ? 'Restoring...' : 'Restore Backup File'}</span>
-                  <input
-                    type="file"
-                    accept=".json,.sqlite,.db"
-                    onChange={handleRestoreUpload}
-                    disabled={restoring}
-                    className="hidden"
-                  />
-                </label>
+                <div className="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+                  {report.topExpenses.map((exp, i) => {
+                    const isCard = Boolean(exp.credit_card_id);
+                    const accountLabel = isCard
+                      ? `${exp.card_name || 'Card'}${exp.card_last4 ? ` ••${exp.card_last4}` : ''}`
+                      : exp.bank_name || 'Bank';
+                    return (
+                      <div key={exp.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-[#e8e3d8] dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono-num text-[11px] font-bold flex items-center justify-center shrink-0">
+                            {i + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
+                              <span className="truncate">{exp.description || exp.category_name}</span>
+                              {isCard && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                                  Card
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                              {formatDateShort(exp.expense_date)} • {exp.category_name} • {accountLabel}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-extrabold font-mono-num text-rose-700 dark:text-rose-400 text-sm">
+                            -{formatINR(exp.amount)}
+                          </div>
+                          <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+                            {exp.tx_code}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
+            )}
+
+            {/* Collapsible Backup & Export Tools */}
+            <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
+              <button
+                type="button"
+                onClick={() => setShowBackups((prev) => !prev)}
+                className="w-full p-4 sm:px-5 flex items-center justify-between gap-3 text-left hover:bg-[#ede9df]/60 dark:hover:bg-white/[0.02] transition-colors"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Database className="w-4 h-4 text-slate-600 dark:text-slate-400 shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Data Backups &amp; Export
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      CSV export, JSON backup, or database restore
+                    </p>
+                  </div>
+                </div>
+                {showBackups ? (
+                  <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+                )}
+              </button>
+
+              {showBackups && (
+                <div className="px-4 sm:px-5 pb-4 pt-1 border-t border-slate-200/80 dark:border-white/[0.06] grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void downloadAuthorizedFile('/api/reports/transactions-csv', 'transactions.csv')}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl hover:bg-[#e8e3d8] dark:hover:bg-slate-700 transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
+                    <span>Transactions CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadAuthorizedFile('/api/backup/json', 'rupeeledger-backup.json')}
+                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl hover:bg-[#e8e3d8] dark:hover:bg-slate-700 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+                    <span>JSON Backup</span>
+                  </button>
+                  <label className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl hover:bg-[#e8e3d8] dark:hover:bg-slate-700 transition-colors cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-400" />
+                    <span>{restoring ? 'Restoring...' : 'Restore Backup'}</span>
+                    <input
+                      type="file"
+                      accept=".json,.sqlite,.db"
+                      onChange={handleRestoreUpload}
+                      disabled={restoring}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              )}
             </div>
           </>
         )
+      )}
+
+      {/* Category Spends Drill-Down Sheet */}
+      {catSheet && (
+        <BottomSheetModal
+          onClose={() => setCatSheet(null)}
+          maxWidthClass="sm:max-w-md"
+          maxHeightClass="max-h-[82dvh]"
+          scrollableBody={false}
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
+          ariaLabel={catSheet.name}
+        >
+          <div className="flex items-start justify-between gap-3 shrink-0">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {catSheet.name}
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {report?.selectedMonth === 'all' ? 'All Time' : formatMonthLabel(report?.selectedMonth || '')} •{' '}
+                {catSheetItems.length} {catSheetItems.length === 1 ? 'expense' : 'expenses'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCatSheet(null)}
+              className="p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-lg"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto -mx-1 px-1 overscroll-contain">
+            {catSheetLoading && catSheetItems.length === 0 ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Loading expenses...</span>
+              </div>
+            ) : catSheetItems.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                No expenses recorded in {catSheet.name} for this period.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+                {catSheetItems.map((item) => {
+                  const isCard = Boolean(item.credit_card_id);
+                  const accountText = isCard
+                    ? `${item.card_name || 'Card'}${item.card_last4 ? ` ••${item.card_last4}` : ''}`
+                    : item.bank_name || 'Bank';
+                  return (
+                    <div key={item.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
+                          <span className="truncate">{item.description || catSheet.name}</span>
+                          {isCard && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                              Card
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                          {formatDateShort(item.date)} • {accountText}
+                          {item.subcategory ? ` • ${item.subcategory}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold font-mono-num text-rose-700 dark:text-rose-400 text-sm">
+                          -{formatINR(item.amount)}
+                        </div>
+                        <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                          {item.tx_code}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </BottomSheetModal>
       )}
     </div>
   );

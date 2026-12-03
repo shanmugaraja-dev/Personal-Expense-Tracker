@@ -215,7 +215,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
         onClick={handleOpen}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-[#edf2f7] hover:bg-[#e2e8f0]/80 dark:bg-slate-800/90 dark:hover:bg-slate-800 border border-slate-300/85 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white transition-colors flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${className}`}
+        className={`w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold bg-[#ede9df] hover:bg-[#e5dfd2] dark:bg-slate-800/90 dark:hover:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white transition-colors flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-blue-500/40 ${className}`}
       >
         <span className="truncate flex-1 min-w-0">
           {selectedOption ? selectedOption.label : placeholder}
@@ -262,7 +262,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
                       placeholder="Filter options..."
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 text-xs bg-[#e9eef5] dark:bg-slate-800/80 border border-slate-300/70 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                      className="w-full pl-8 pr-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                     />
                   </div>
                 </div>
@@ -282,10 +282,10 @@ export const AppSelect: React.FC<AppSelectProps> = ({
                 left: menuPos.left,
                 width: menuPos.width,
               }}
-              className="fixed z-[100] bg-[#f8fafc] dark:bg-[#0f172a] border border-slate-300/80 dark:border-white/[0.12] rounded-2xl shadow-2xl max-h-64 flex flex-col overflow-hidden"
+              className="fixed z-[100] bg-[#fcfbf8] dark:bg-[#0f172a] border border-[#d9d2c5] dark:border-white/[0.12] rounded-2xl shadow-2xl max-h-64 flex flex-col overflow-hidden"
             >
               {enableSearch && (
-                <div className="p-2 border-b border-slate-200/70 dark:border-white/[0.06] shrink-0">
+                <div className="p-2 border-b border-stone-200/80 dark:border-white/[0.06] shrink-0">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                     <input
@@ -294,7 +294,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       autoFocus
-                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#e9eef5] dark:bg-slate-800 border border-slate-300/70 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white outline-none"
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-lg text-slate-900 dark:text-white outline-none"
                     />
                   </div>
                 </div>

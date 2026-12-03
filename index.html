@@ -17,12 +17,12 @@
           root.classList.toggle('dark', isDark);
           root.style.colorScheme = isDark ? 'dark' : 'light';
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isDark ? '#090d16' : '#e9eef5');
+          if (meta) meta.setAttribute('content', isDark ? '#090d16' : '#f3f0e8');
         } catch (e) {}
       })();
     </script>
     <style>
-      html { background-color: #e9eef5; }
+      html { background-color: #f3f0e8; }
       html.dark { background-color: #090d16; }
     </style>
     <meta name="mobile-web-app-capable" content="yes" />
@@ -45,7 +45,7 @@
     />
     <script src="https://accounts.google.com/gsi/client" async defer></script>
   </head>
-  <body class="bg-[#e9eef5] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 antialiased">
+  <body class="bg-[#f3f0e8] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

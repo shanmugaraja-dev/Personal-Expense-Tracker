@@ -15,7 +15,7 @@
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    background-color: #e9eef5;
+    background-color: #f3f0e8;
     color: #0f172a;
     overflow-x: hidden;
     overscroll-behavior-x: none;
@@ -39,12 +39,12 @@
   }
 
   select option {
-    background-color: #f8fafc;
+    background-color: #fcfbf8;
     color: #0f172a;
   }
 
   select optgroup {
-    background-color: #e9eef5;
+    background-color: #f3f0e8;
     color: #475569;
     font-weight: 700;
   }

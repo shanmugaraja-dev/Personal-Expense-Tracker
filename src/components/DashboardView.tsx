@@ -21,12 +21,14 @@ import { apiFetch, formatDateShort, formatINR, formatMonthLabel } from '../lib/f
 import { getCachedTransactions } from '../lib/cache';
 import { useBackHandler } from '../lib/backNav';
 import { BottomSheetModal } from './BottomSheetModal';
+import { CardTransactionsSheet } from './CardTransactionsSheet';
 
 interface DashboardViewProps {
   data: BootstrapData;
   onNavigate: (page: NavPage, preselectedCategoryId?: number) => void;
   onOpenAiQuickExpense?: () => void;
   onOpenCards?: () => void;
+  onViewCardActivity?: (cardId: number | 'all', month?: string) => void;
   onMonthChange?: (month: string) => void;
   onRefresh?: () => Promise<void>;
 }
@@ -35,6 +37,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
   onNavigate,
   onOpenCards,
+  onViewCardActivity,
   onMonthChange,
 }) => {
   // Recent Transactions Filter & Search State
@@ -45,6 +48,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Category Spends Sheet State
   const [categorySheetCat, setCategorySheetCat] = useState<CategorySummary | null>(null);
   useBackHandler(Boolean(categorySheetCat), () => setCategorySheetCat(null));
+  const [allCardsSheetOpen, setAllCardsSheetOpen] = useState(false);
+  useBackHandler(allCardsSheetOpen, () => setAllCardsSheetOpen(false));
   const [categorySheetItems, setCategorySheetItems] = useState<
     Array<{
       id: number;
@@ -170,7 +175,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-5 sm:space-y-6">
       {/* ----------------- Modern Cash Flow Hero Card ----------------- */}
-      <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-sm shadow-slate-300/30 dark:shadow-none">
+      <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-sm shadow-stone-300/30 dark:shadow-none">
         {/* Top Header Row: Period & Month Switcher */}
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-white/[0.06]">
           <div className="flex items-center gap-2 min-w-0">
@@ -187,7 +192,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={handlePrevMonth}
                 disabled={currentMonthIndex >= availableMonths.length - 1}
-                className="w-8 h-8 flex items-center justify-center bg-[#edf2f7] dark:bg-transparent border border-slate-300/85 dark:border-white/10 hover:bg-[#e2e8f0] dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95"
+                className="w-8 h-8 flex items-center justify-center bg-[#ede9df] dark:bg-transparent border border-[#d9d2c5] dark:border-white/10 hover:bg-[#e4dfd3] dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95"
                 title="Previous Month"
                 aria-label="Previous Month"
               >
@@ -212,7 +217,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={handleNextMonth}
                 disabled={currentMonthIndex <= 0}
-                className="w-8 h-8 flex items-center justify-center bg-[#edf2f7] dark:bg-transparent border border-slate-300/85 dark:border-white/10 hover:bg-[#e2e8f0] dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95"
+                className="w-8 h-8 flex items-center justify-center bg-[#ede9df] dark:bg-transparent border border-[#d9d2c5] dark:border-white/10 hover:bg-[#e4dfd3] dark:hover:bg-slate-800 disabled:opacity-30 rounded-xl text-slate-700 dark:text-slate-300 transition-all active:scale-95"
                 title="Next Month"
                 aria-label="Next Month"
               >
@@ -297,7 +302,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const isOver = cap > 0 && ccSum.overallMonthSpent > cap;
         const nextDue = ccSum.nextDueCard;
         return (
-          <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-slate-300/25 dark:shadow-none space-y-3">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setAllCardsSheetOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setAllCardsSheetOpen(true);
+              }
+            }}
+            className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-stone-300/25 dark:shadow-none space-y-3 hover:border-indigo-400/80 dark:hover:border-indigo-500/40 hover:bg-[#f3efe6] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all cursor-pointer text-left"
+          >
             {/* Row 1: Title + Cards Link */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -309,7 +325,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {onOpenCards && (
                 <button
                   type="button"
-                  onClick={onOpenCards}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenCards();
+                  }}
                   className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline py-0.5 px-1"
                 >
                   {nextDue ? 'Pay / Cards →' : 'Cards →'}
@@ -368,7 +387,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             {cap > 0 && (
               <div className="space-y-1">
-                <div className="w-full h-1.5 bg-[#e2e8f0] dark:bg-slate-800 rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-[#e8e3d8] dark:bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
                       isOver
@@ -390,6 +409,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
             )}
+
+            <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between text-[11px]">
+              <span className="text-slate-500 dark:text-slate-400">
+                {monthLabel} card activity
+              </span>
+              <span className="font-semibold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-0.5">
+                <span>Statement</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </span>
+            </div>
           </div>
         );
       })()}
@@ -433,7 +462,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     void openCategorySpends(cat);
                   }
                 }}
-                className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between hover:border-slate-400 dark:hover:border-white/20 hover:bg-[#f1f5f9] dark:hover:bg-[#161f33] hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between hover:border-stone-400 dark:hover:border-white/20 hover:bg-[#f3efe6] dark:hover:bg-[#161f33] hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer"
               >
                 <div className="space-y-1">
                   <div className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
@@ -447,7 +476,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="mt-2.5 pt-2 border-t border-slate-200/80 dark:border-white/[0.06]">
                   {hasMonthlyBudget ? (
                     <div className="space-y-1.5">
-                      <div className="h-1.5 w-full bg-[#e2e8f0] dark:bg-slate-800 rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full bg-[#e8e3d8] dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
                             isOverMonthlyBudget
@@ -485,7 +514,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => setShowAllCategories((prev) => !prev)}
-              className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/85 dark:border-white/[0.08] rounded-full hover:bg-[#edf2f7] dark:hover:bg-slate-800 transition-all active:scale-95"
+              className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-full hover:bg-[#ede9df] dark:hover:bg-slate-800 transition-all active:scale-95"
             >
               {showAllCategories ? 'Show fewer categories' : `Show all ${orderedCategories.length} categories`}
             </button>
@@ -520,7 +549,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               placeholder="Search description, category..."
               value={txSearchQuery}
               onChange={(e) => setTxSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#f8fafc] dark:bg-slate-900 border border-slate-300/85 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40 shadow-2xs"
+              className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#fcfbf8] dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40 shadow-2xs"
             />
             {txSearchQuery && (
               <button
@@ -534,13 +563,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-[#dce3ee] dark:bg-slate-800/90 border border-slate-300/60 dark:border-transparent p-1 rounded-xl text-xs font-semibold shrink-0">
+          <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-[#e4dfd3] dark:bg-slate-800/90 border border-[#d9d2c5] dark:border-transparent p-1 rounded-xl text-xs font-semibold shrink-0">
             <button
               type="button"
               onClick={() => setTxTypeFilter('all')}
               className={`px-3 py-1.5 rounded-lg transition active:scale-95 ${
                 txTypeFilter === 'all'
-                  ? 'bg-[#f8fafc] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
+                  ? 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-900 dark:text-white shadow-2xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -551,7 +580,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => setTxTypeFilter('expense')}
               className={`px-3 py-1.5 rounded-lg transition active:scale-95 ${
                 txTypeFilter === 'expense'
-                  ? 'bg-[#f8fafc] dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-2xs font-bold'
+                  ? 'bg-[#fcfbf8] dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-2xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -562,7 +591,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               onClick={() => setTxTypeFilter('income')}
               className={`px-3 py-1.5 rounded-lg transition active:scale-95 ${
                 txTypeFilter === 'income'
-                  ? 'bg-[#f8fafc] dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold'
+                  ? 'bg-[#fcfbf8] dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-2xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
@@ -572,11 +601,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {filteredTransactions.length === 0 ? (
-          <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
+          <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-8 text-center text-xs text-slate-600 dark:text-slate-400">
             No transactions found matching your filters.
           </div>
         ) : (
-          <div className="bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
+          <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs">
             {/* Responsive List */}
             <div className="divide-y divide-slate-200/80 dark:divide-white/[0.06]">
               {filteredTransactions.map((tx) => {
@@ -743,6 +772,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </div>
         </BottomSheetModal>
+      )}
+
+      {/* All Credit Cards Statement Sheet (Home Period Scoped) */}
+      {allCardsSheetOpen && (
+        <CardTransactionsSheet
+          key={`all-cards-${selectedMonth}`}
+          userId={data.user.id}
+          cards={data.creditCards ?? []}
+          initialMonth={selectedMonth}
+          onClose={() => setAllCardsSheetOpen(false)}
+          onViewInActivity={onViewCardActivity}
+        />
       )}
     </div>
   );

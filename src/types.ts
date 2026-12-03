@@ -70,6 +70,40 @@ export interface BankTransactionsResponse {
   transactions: BankLedgerItem[];
 }
 
+export interface CardLedgerItem {
+  uid: string;
+  id: number;
+  kind: 'expense' | 'cc_payment';
+  direction: 'CREDIT' | 'DEBIT';
+  credit_card_id: number;
+  card_name: string;
+  card_last4: string;
+  bank_name?: string;
+  tx_code: string;
+  date: string;
+  month: string;
+  amount: number;
+  title: string;
+  subtitle: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface CardTransactionsResponse {
+  card: CreditCard | null;
+  cardsCount: number;
+  summary: {
+    totalLimit: number;
+    totalOutstanding: number;
+    totalSpent: number;
+    totalPayments: number;
+    netChange: number;
+    count: number;
+  };
+  months: string[];
+  transactions: CardLedgerItem[];
+}
+
 export interface CreditCardPayment {
   id: number;
   card_id: number;
@@ -216,6 +250,40 @@ export interface BankTransactionsResponse {
   transactions: BankLedgerItem[];
 }
 
+export interface CardLedgerItem {
+  uid: string;
+  id: number;
+  kind: 'expense' | 'cc_payment';
+  direction: 'CREDIT' | 'DEBIT';
+  credit_card_id: number;
+  card_name: string;
+  card_last4: string;
+  bank_name?: string;
+  tx_code: string;
+  date: string;
+  month: string;
+  amount: number;
+  title: string;
+  subtitle: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface CardTransactionsResponse {
+  card: CreditCard | null;
+  cardsCount: number;
+  summary: {
+    totalLimit: number;
+    totalOutstanding: number;
+    totalSpent: number;
+    totalPayments: number;
+    netChange: number;
+    count: number;
+  };
+  months: string[];
+  transactions: CardLedgerItem[];
+}
+
 export interface AuthUser {
   id: number;
   username: string;
@@ -266,7 +334,9 @@ export interface AuditLogEntry {
 }
 
 export interface MonthlyReportInsights {
+  isAllTime?: boolean;
   prevMonth: string;
+  prevMonthLabel?: string;
   prevExpenses: number;
   expenseDiff: number;
   expenseDiffPct: number;
@@ -275,6 +345,24 @@ export interface MonthlyReportInsights {
   topCategoryPct: number;
   savingsRate: number;
   summaryText: string;
+  monthsTracked?: number;
+  avgMonthlySpend?: number;
+  highestSpendMonth?: { month: string; label: string; amount: number } | null;
+  bestSavingsMonth?: { month: string; label: string; net: number } | null;
+}
+
+export interface ReportTopExpense {
+  id: number;
+  tx_code: string;
+  description: string;
+  subcategory: string;
+  amount: number;
+  expense_date: string;
+  category_name: string;
+  bank_name: string;
+  card_name: string;
+  card_last4: string;
+  credit_card_id: number | null;
 }
 
 export interface MonthlyReportResponse {
@@ -286,6 +374,21 @@ export interface MonthlyReportResponse {
     unallocatedIncome: number;
     totalExpenses: number;
     netSavings: number;
+    totalMonthlyBudget?: number;
+    avgDailySpend?: number;
+    projectedMonthSpend?: number;
+    elapsedDays?: number;
+    daysInMonth?: number;
+    isCurrentMonth?: boolean;
+    avgMonthlySpend?: number;
+  };
+  budgetSummary?: {
+    cappedCount: number;
+    onTrackCount: number;
+    nearLimitCount: number;
+    overBudgetCount: number;
+    totalMonthlyBudget: number;
+    totalCappedSpent: number;
   };
   insights?: MonthlyReportInsights;
   categoryBreakdown: Array<{
@@ -294,6 +397,7 @@ export interface MonthlyReportResponse {
     allocated_in_period: number;
     spent_in_period: number;
     cumulative_remaining: number;
+    monthly_budget?: number;
   }>;
   bankBreakdown: Array<{
     id: number;
@@ -302,6 +406,8 @@ export interface MonthlyReportResponse {
     current_balance: number;
     inflow_in_period: number;
     outflow_in_period: number;
+    direct_expense_in_period?: number;
+    card_bill_paid_in_period?: number;
   }>;
   monthlyTrend: Array<{
     month: string;
@@ -309,6 +415,7 @@ export interface MonthlyReportResponse {
     expenses: number;
     net: number;
   }>;
+  topExpenses?: ReportTopExpense[];
   paymentModeBreakdown?: {
     bankAndCash: number;
     creditCard: number;

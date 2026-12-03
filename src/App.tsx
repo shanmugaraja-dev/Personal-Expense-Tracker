@@ -135,8 +135,9 @@ export default function App() {
   const [vaultInitialTab, setVaultInitialTab] = useState<
     'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'
   >('accounts');
-  const [historyInitialCardId, setHistoryInitialCardId] = useState<number | undefined>(undefined);
+  const [historyInitialCardId, setHistoryInitialCardId] = useState<number | 'all' | undefined>(undefined);
   const [historyInitialBankId, setHistoryInitialBankId] = useState<number | undefined>(undefined);
+  const [historyInitialMonth, setHistoryInitialMonth] = useState<string | undefined>(undefined);
 
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -473,6 +474,7 @@ export default function App() {
     if (page === 'history') {
       setHistoryInitialCardId(undefined);
       setHistoryInitialBankId(undefined);
+      setHistoryInitialMonth(undefined);
     }
     setPreselectedCategoryId(categoryId);
     setActivePage(page);
@@ -492,6 +494,7 @@ export default function App() {
         setVaultInitialTab('accounts');
         setHistoryInitialCardId(undefined);
         setHistoryInitialBankId(undefined);
+        setHistoryInitialMonth(undefined);
         setPreselectedCategoryId(undefined);
         return;
       }
@@ -499,6 +502,7 @@ export default function App() {
       setVaultInitialTab(route.vaultTab ?? 'accounts');
       setHistoryInitialCardId(route.cardId);
       setHistoryInitialBankId(route.bankId);
+      setHistoryInitialMonth(route.monthFilter);
       setPreselectedCategoryId(route.categoryId);
     });
   }, [widgetMode]);
@@ -633,7 +637,7 @@ export default function App() {
 
   if (!authStatus.checked || validatingSession) {
     return (
-      <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
+      <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
         <div className="text-sm">Connecting to Money Manager...</div>
       </div>
     );
@@ -643,7 +647,7 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
+          <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
             <div className="text-sm">Loading Sign In...</div>
           </div>
         }
@@ -659,7 +663,7 @@ export default function App() {
 
   if (loading && !bootstrap) {
     return (
-      <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
+      <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
         <div className="text-sm">Loading Money Manager...</div>
       </div>
     );
@@ -667,7 +671,7 @@ export default function App() {
 
   if (loadError || !bootstrap) {
     return (
-      <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6">
         <div className="max-w-md w-full border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 rounded-2xl p-6 text-center space-y-3">
           <div className="text-base font-bold text-red-800 dark:text-red-300">
             Database Connection Error
@@ -684,7 +688,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 bg-[#f8fafc] dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl"
             >
               Sign Out
             </button>
@@ -698,7 +702,7 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
+          <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
             <div className="text-sm">Loading Setup...</div>
           </div>
         }
@@ -716,7 +720,7 @@ export default function App() {
     return (
       <Suspense
         fallback={
-          <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
+          <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
             <div className="text-sm">Loading AI Widget...</div>
           </div>
         }
@@ -759,16 +763,16 @@ export default function App() {
   const userDisplay = currentUser?.display_name?.trim() || currentUser?.username || 'User';
 
   return (
-    <div className="min-h-screen bg-[#e9eef5] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-slate-300/80 dark:border-slate-800/80 bg-[#f4f7fb] dark:bg-slate-900/60 backdrop-blur-md">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-[#d9d2c5] dark:border-slate-800/80 bg-[#f6f3ec] dark:bg-slate-900/60 backdrop-blur-md">
         {/* Brand header */}
-        <div className="h-16 px-5 border-b border-slate-300/75 dark:border-slate-800/80 flex items-center justify-between">
+        <div className="h-16 px-5 border-b border-[#d9d2c5] dark:border-slate-800/80 flex items-center justify-between">
           <AppLogo size="sm" />
           <button
             type="button"
             onClick={toggleTheme}
-            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-xl hover:bg-[#e2e8f0]/80 dark:hover:bg-slate-800 transition-colors"
+            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded-xl hover:bg-[#e8e3d8]/80 dark:hover:bg-slate-800 transition-colors"
             title="Toggle Theme"
           >
             {resolvedTheme === 'dark' ? (
@@ -792,7 +796,7 @@ export default function App() {
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-xs font-semibold rounded-xl transition-all whitespace-nowrap ${
                   isActive
                     ? 'bg-blue-100/80 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400 shadow-xs font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-[#e9eef5] dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-[#f3f0e8] dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 <Icon
@@ -807,8 +811,8 @@ export default function App() {
         </nav>
 
         {/* Sidebar Footer */}
-        <div className="p-4 border-t border-slate-300/75 dark:border-slate-800/80 space-y-3">
-          <div className="p-3 bg-[#e9eef5] dark:bg-slate-800/60 rounded-xl border border-slate-300/75 dark:border-slate-800">
+        <div className="p-4 border-t border-[#d9d2c5] dark:border-slate-800/80 space-y-3">
+          <div className="p-3 bg-[#f3f0e8] dark:bg-slate-800/60 rounded-xl border border-[#d9d2c5] dark:border-slate-800">
             <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Total Bank Balance</div>
             <div className="mt-0.5 text-base font-extrabold text-blue-700 dark:text-blue-400 font-mono-num">
               {formatINR(bootstrap.totals.totalBankBalance)}
@@ -859,7 +863,7 @@ export default function App() {
       {/* Main View Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Clean, Minimal Top Header Bar */}
-        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-300/75 dark:border-white/[0.06] bg-[#e9eef5]/90 dark:bg-[#090d16]/85 backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
+        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-[#d9d2c5] dark:border-white/[0.06] bg-[#f3f0e8]/92 dark:bg-[#090d16]/85 backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
           <div className="flex items-center gap-2.5 min-w-0">
             {activePage === 'dashboard' && (
               <div className="lg:hidden shrink-0">
@@ -952,7 +956,7 @@ export default function App() {
               className="flex justify-center overflow-hidden transition-all duration-150 pointer-events-none"
               style={{ height: pullRefreshing ? 46 : pullDist }}
             >
-              <div className="my-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#f8fafc] dark:bg-slate-800 border border-slate-300/80 dark:border-white/10 shadow-sm text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+              <div className="my-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-white/10 shadow-sm text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                 <RefreshCw
                   className={`w-3.5 h-3.5 text-blue-600 dark:text-blue-400 ${
                     pullRefreshing ? 'animate-spin' : ''
@@ -983,6 +987,13 @@ export default function App() {
                 setActivePage('vault');
                 pushRouteState({ page: 'vault', vaultTab: 'cards' });
               }}
+              onViewCardActivity={(cardId, month) => {
+                setHistoryInitialBankId(undefined);
+                setHistoryInitialCardId(cardId);
+                setHistoryInitialMonth(month);
+                setActivePage('history');
+                pushRouteState({ page: 'history', cardId, monthFilter: month });
+              }}
               onMonthChange={(m) => { void loadBootstrap(m); }}
               onRefresh={loadBootstrap}
             />
@@ -1011,14 +1022,16 @@ export default function App() {
                 }}
                 onRefresh={loadBootstrap}
                 onOpenTransfer={() => openQuickAdd('transfer')}
-                onViewCardActivity={(cardId) => {
+                onViewCardActivity={(cardId, month) => {
                   setHistoryInitialBankId(undefined);
                   setHistoryInitialCardId(cardId);
+                  setHistoryInitialMonth(month);
                   setActivePage('history');
-                  pushRouteState({ page: 'history', cardId });
+                  pushRouteState({ page: 'history', cardId, monthFilter: month });
                 }}
                 onViewBankActivity={(bankId) => {
                   setHistoryInitialCardId(undefined);
+                  setHistoryInitialMonth(undefined);
                   setHistoryInitialBankId(bankId);
                   setActivePage('history');
                   pushRouteState({ page: 'history', bankId });
@@ -1032,6 +1045,7 @@ export default function App() {
                 creditCards={bootstrap.creditCards ?? []}
                 initialCardId={historyInitialCardId}
                 initialBankId={historyInitialBankId}
+                initialMonth={historyInitialMonth}
                 categories={bootstrap.categories}
                 refreshNonce={refreshNonce}
                 onRefreshBootstrap={loadBootstrap}
@@ -1083,7 +1097,7 @@ export default function App() {
       {/* Minimal Mobile-First Bottom Navigation Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#f8fafc]/95 dark:bg-[#0b101b]/95 backdrop-blur-xl border-t border-slate-300/80 dark:border-white/[0.06] pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#fcfbf8]/95 dark:bg-[#0b101b]/95 backdrop-blur-xl border-t border-[#d9d2c5] dark:border-white/[0.06] pb-safe"
       >
         <div className="grid grid-cols-5 h-[62px] items-center px-1.5">
           {/* Tab 1: Home */}
@@ -1215,7 +1229,7 @@ export default function App() {
                 {pendingItems.map((item) => (
                   <div
                     key={item.id}
-                    className="p-3 rounded-2xl bg-[#edf2f7] dark:bg-slate-800/60 border border-slate-300/70 dark:border-slate-700/80 flex items-start justify-between gap-2.5 text-xs"
+                    className="p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/60 border border-[#d9d2c5] dark:border-slate-700/80 flex items-start justify-between gap-2.5 text-xs"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="font-bold text-slate-900 dark:text-white truncate">

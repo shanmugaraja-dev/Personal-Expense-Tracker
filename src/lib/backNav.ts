@@ -13,9 +13,10 @@ export type VaultSubTab = 'accounts' | 'cards' | 'categories' | 'budgets' | 'tra
 export interface AppRouteState {
   page: AppNavPage;
   vaultTab?: VaultSubTab;
-  cardId?: number;
+  cardId?: number | 'all';
   bankId?: number;
   categoryId?: number;
+  monthFilter?: string;
   isRoot?: boolean;
 }
 
@@ -82,6 +83,7 @@ function handleWindowPopState(event: PopStateEvent) {
           cardId: raw.cardId,
           bankId: raw.bankId,
           categoryId: raw.categoryId,
+          monthFilter: raw.monthFilter,
           isRoot: raw.isRoot,
         }
       : null;
@@ -97,7 +99,8 @@ function routesEqual(a: AppRouteState | null, b: AppRouteState): boolean {
     a.page === b.page &&
     (a.vaultTab || 'accounts') === (b.vaultTab || 'accounts') &&
     (a.cardId ?? undefined) === (b.cardId ?? undefined) &&
-    (a.bankId ?? undefined) === (b.bankId ?? undefined)
+    (a.bankId ?? undefined) === (b.bankId ?? undefined) &&
+    (a.monthFilter ?? undefined) === (b.monthFilter ?? undefined)
   );
 }
 

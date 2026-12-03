@@ -44,7 +44,7 @@ function applyThemeToDom(isDark: boolean): void {
       metaTheme.setAttribute('name', 'theme-color');
       document.head.appendChild(metaTheme);
     }
-    metaTheme.setAttribute('content', isDark ? '#090d16' : '#e9eef5');
+    metaTheme.setAttribute('content', isDark ? '#090d16' : '#f3f0e8');
   } catch {
     // ignore
   }

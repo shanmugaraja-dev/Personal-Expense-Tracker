@@ -47,7 +47,7 @@ interface VaultViewProps {
   onSubTabChange?: (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers') => void;
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
-  onViewCardActivity?: (cardId: number) => void;
+  onViewCardActivity?: (cardId: number | 'all', month?: string) => void;
   onViewBankActivity?: (bankId: number) => void;
 }
 
@@ -431,13 +431,13 @@ export const VaultView: React.FC<VaultViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Sub Tabs Segmented Control: Accounts | Cards | Categories | Budgets | Transfers */}
-      <div className="p-1 bg-[#dce3ee] dark:bg-slate-800/80 border border-slate-300/60 dark:border-transparent rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1">
+      <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1">
         <button
           type="button"
           onClick={() => handleSelectSubTab('accounts')}
           className={`min-h-[44px] shrink-0 min-w-[74px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'accounts'
-              ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -450,7 +450,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           onClick={() => handleSelectSubTab('cards')}
           className={`min-h-[44px] shrink-0 min-w-[70px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'cards'
-              ? 'bg-[#f8fafc] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -463,7 +463,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           onClick={() => handleSelectSubTab('categories')}
           className={`min-h-[44px] shrink-0 min-w-[78px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'categories'
-              ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -476,7 +476,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           onClick={() => handleSelectSubTab('budgets')}
           className={`min-h-[44px] shrink-0 min-w-[72px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'budgets'
-              ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -489,7 +489,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           onClick={() => handleSelectSubTab('transfers')}
           className={`min-h-[44px] shrink-0 min-w-[76px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
             subTab === 'transfers'
-              ? 'bg-[#f8fafc] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
@@ -516,7 +516,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       {subTab === 'accounts' && (
         <div className="space-y-4">
           {/* Mobile-First Total Available Balance Hero Card */}
-          <div className="bg-gradient-to-br from-[#f8fafc] via-[#eff4fb] to-[#e4ecf8] dark:from-[#111827] dark:via-[#111827] dark:to-blue-950/30 border border-slate-300/80 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-sm shadow-slate-300/30 dark:shadow-none space-y-4">
+          <div className="bg-gradient-to-br from-[#fcfbf8] via-[#f6f2e8] to-[#ede7d9] dark:from-[#111827] dark:via-[#111827] dark:to-blue-950/30 border border-[#d9d2c5] dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-sm shadow-stone-300/30 dark:shadow-none space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
@@ -538,7 +538,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenTransfer}
-                className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-[#e9eef5] dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 hover:bg-[#dfe6f0] dark:hover:bg-slate-700 rounded-xl shadow-2xs transition-all active:scale-95"
+                className="flex-1 sm:flex-none min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 hover:bg-[#e4dfd3] dark:hover:bg-slate-700 rounded-xl shadow-2xs transition-all active:scale-95"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                 <span>Transfer Funds</span>
@@ -632,7 +632,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       setLedgerBank(b);
                     }
                   }}
-                  className="p-4 rounded-2xl bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] shadow-xs flex flex-col justify-between hover:border-blue-400/80 dark:hover:border-blue-500/40 hover:bg-[#f1f5f9] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all cursor-pointer text-left"
+                  className="p-4 rounded-2xl bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] shadow-xs flex flex-col justify-between hover:border-blue-400/80 dark:hover:border-blue-500/40 hover:bg-[#f3efe6] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all cursor-pointer text-left"
                 >
                   <div>
                     <div className="flex items-center justify-between">
@@ -694,7 +694,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         {formatINR(b.current_balance)}
                       </div>
                       {positiveTotal > 0 && (
-                        <div className="mt-2.5 w-full h-1.5 bg-[#e2e8f0] dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div className="mt-2.5 w-full h-1.5 bg-[#e8e3d8] dark:bg-slate-800 rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full ${isCash ? 'bg-amber-500' : 'bg-blue-600 dark:bg-blue-500'}`}
                             style={{ width: `${Math.min(100, sharePct)}%` }}
@@ -733,6 +733,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       {/* ================= SUBTAB: CARDS ================= */}
       {subTab === 'cards' && (
         <CreditCardsView
+          userId={userId}
           bankAccounts={bankAccounts}
           creditCards={creditCards}
           summary={
@@ -760,7 +761,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <div className="space-y-4">
           {/* Sub-toggle: Full-width segmented control on mobile, compact on desktop */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="p-1 bg-[#dce3ee] dark:bg-slate-800/80 border border-slate-300/60 dark:border-transparent rounded-2xl flex items-center w-full sm:w-auto">
+            <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex items-center w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setCatSection('expense')}
@@ -890,7 +891,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               {categories.map((c) => (
                 <div
                   key={c.id}
-                  className="p-3.5 rounded-2xl bg-[#f8fafc] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700/80 shadow-xs flex items-center justify-between gap-3 hover:border-slate-400 dark:hover:border-slate-600 transition-all"
+                  className="p-3.5 rounded-2xl bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700/80 shadow-xs flex items-center justify-between gap-3 hover:border-stone-400 dark:hover:border-slate-600 transition-all"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{c.name}</div>
@@ -935,7 +936,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               {incomeCategories.map((inc) => (
                 <div
                   key={inc.id}
-                  className="p-3.5 rounded-2xl bg-[#f8fafc] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700/80 shadow-xs flex items-center justify-between gap-3 hover:border-slate-400 dark:hover:border-slate-600 transition-all"
+                  className="p-3.5 rounded-2xl bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700/80 shadow-xs flex items-center justify-between gap-3 hover:border-stone-400 dark:hover:border-slate-600 transition-all"
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <div className="w-8 h-8 rounded-xl bg-emerald-100/80 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center font-bold text-xs shrink-0">
@@ -993,7 +994,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
         return (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-[#f8fafc] dark:bg-[#111827] border border-slate-300/80 dark:border-white/[0.08] rounded-2xl p-4 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Monthly Category Budgets
@@ -1024,10 +1025,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
               return (
                 <div
                   key={c.id}
-                  className={`p-4 rounded-2xl bg-[#f8fafc] dark:bg-[#111827] border shadow-xs space-y-3 ${
+                  className={`p-4 rounded-2xl bg-[#fcfbf8] dark:bg-[#111827] border shadow-xs space-y-3 ${
                     isOver
                       ? 'border-rose-400 dark:border-rose-500/40'
-                      : 'border-slate-300/80 dark:border-white/[0.08]'
+                      : 'border-[#d9d2c5] dark:border-white/[0.08]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -1063,7 +1064,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         Rem: {formatINR(remaining)}
                       </span>
                     </div>
-                    <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div className="w-full h-2 bg-[#e8e3d8] dark:bg-slate-800 rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all ${
                           isOver
@@ -1104,7 +1105,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           {loadingTransfers ? (
             <div className="p-8 text-center text-xs text-slate-500">Loading transfers...</div>
           ) : transfers.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-400 bg-[#f8fafc] dark:bg-slate-800/40 rounded-2xl border border-slate-300/80 dark:border-slate-800">
+            <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-400 bg-[#fcfbf8] dark:bg-slate-800/40 rounded-2xl border border-[#d9d2c5] dark:border-slate-800">
               No transfers recorded yet.
             </div>
           ) : (
@@ -1112,7 +1113,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
               {transfers.map((t) => (
                 <div
                   key={t.id}
-                  className="p-3.5 bg-[#f8fafc] dark:bg-slate-800/80 border border-slate-300/80 dark:border-slate-700/80 rounded-2xl flex items-center justify-between gap-3 text-xs"
+                  className="p-3.5 bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700/80 rounded-2xl flex items-center justify-between gap-3 text-xs"
                 >
                   <div>
                     <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
@@ -1197,7 +1198,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   placeholder="e.g. 5000 (0 for no cap)"
                   value={budgetInput}
                   onChange={(e) => setBudgetInput(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-[#edf2f7] dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num"
+                  className="w-full px-3 py-2 text-sm bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num"
                   autoFocus
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
