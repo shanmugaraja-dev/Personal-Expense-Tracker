@@ -96,6 +96,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
+  const [visibleLimit, setVisibleLimit] = useState<number>(60);
 
   const loadAllTransactions = useCallback(
     async (forceRefresh = false) => {
@@ -278,6 +279,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   }, []);
 
   const groupedTransactions = useMemo(() => {
+    const dailyTotals = new Map<string, number>();
+    for (const tx of transactions) {
+      const delta = tx.tx_type === 'income' ? tx.amount : tx.tx_type === 'expense' ? -tx.amount : 0;
+      dailyTotals.set(tx.date, (dailyTotals.get(tx.date) || 0) + delta);
+    }
+
+    const sliced = transactions.slice(0, visibleLimit);
     const groups: Array<{
       date: string;
       label: string;
@@ -286,7 +294,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
     }> = [];
     const byDate = new Map<string, typeof groups[number]>();
 
-    for (const tx of transactions) {
+    for (const tx of sliced) {
       let grp = byDate.get(tx.date);
       if (!grp) {
         const label =
@@ -295,15 +303,14 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             : tx.date === yesterdayStr
             ? 'Yesterday'
             : formatDateShort(tx.date);
-        grp = { date: tx.date, label, netTotal: 0, items: [] };
+        grp = { date: tx.date, label, netTotal: dailyTotals.get(tx.date) || 0, items: [] };
         byDate.set(tx.date, grp);
         groups.push(grp);
       }
       grp.items.push(tx);
-      grp.netTotal += tx.tx_type === 'income' ? tx.amount : tx.tx_type === 'expense' ? -tx.amount : 0;
     }
     return groups;
-  }, [transactions, todayStr, yesterdayStr]);
+  }, [transactions, visibleLimit, todayStr, yesterdayStr]);
 
   const activeFilterChips = useMemo(() => {
     const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
@@ -465,14 +472,14 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           </div>
         </div>
 
-        {/* Filter Dropdowns (Desktop & expandable mobile) */}
-        <div className={`grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-white/[0.06] ${showMobileFilters ? 'grid' : 'hidden sm:grid'}`}>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Month</label>
+        {/* Filter Dropdowns (Desktop & expandable mobile — full column per select to avoid text overlap) */}
+        <div className={`grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-white/[0.06] ${showMobileFilters ? 'grid' : 'hidden sm:grid'}`}>
+          <div className="min-w-0">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Month</label>
             <select
               value={monthFilter}
               onChange={(e) => setMonthFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+              className="w-full min-h-[40px] px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white truncate"
             >
               <option value="all">All Months</option>
               {months.map((m) => (
@@ -483,12 +490,12 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             </select>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Account / Card</label>
+          <div className="min-w-0">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Account / Card</label>
             <select
               value={bankFilter}
               onChange={(e) => setBankFilter(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+              className="w-full min-h-[40px] px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white truncate"
             >
               <option value="">All Accounts & Cards</option>
               <optgroup label="Bank & Cash">
@@ -510,41 +517,41 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             </select>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Mode / Category</label>
-            <div className="flex gap-1.5">
-              <select
-                value={paymentModeFilter}
-                onChange={(e) => setPaymentModeFilter(e.target.value as any)}
-                className="w-1/2 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                title="Payment Mode"
-              >
-                <option value="all">All Modes</option>
-                <option value="bank">Bank / Cash</option>
-                <option value="credit_card">Credit Cards</option>
-                <option value="cc_payment">Card Bills</option>
-              </select>
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-1/2 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                title="Category"
-              >
-                <option value="">All Cats</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div className="min-w-0">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Payment Mode</label>
+            <select
+              value={paymentModeFilter}
+              onChange={(e) => setPaymentModeFilter(e.target.value as any)}
+              className="w-full min-h-[40px] px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white truncate"
+            >
+              <option value="all">All Modes</option>
+              <option value="bank">Bank / Cash</option>
+              <option value="credit_card">Credit Cards</option>
+              <option value="cc_payment">Card Bills</option>
+            </select>
           </div>
 
-          <div className="flex items-end">
+          <div className="min-w-0">
+            <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Category</label>
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="w-full min-h-[40px] px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white truncate"
+            >
+              <option value="">All Categories</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="col-span-2 sm:col-span-1 flex items-end">
             <button
               type="button"
               onClick={resetFilters}
-              className="w-full px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 rounded-lg transition active:scale-95"
+              className="w-full min-h-[40px] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 rounded-xl transition active:scale-95"
             >
               Reset Filters
             </button>
@@ -700,6 +707,18 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
               </div>
             </div>
           ))}
+
+          {transactions.length > visibleLimit && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((prev) => prev + 60)}
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-full hover:bg-slate-50 dark:hover:bg-slate-800 active:scale-95 transition-all"
+              >
+                Load more ({transactions.length - visibleLimit} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
 

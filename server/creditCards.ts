@@ -41,16 +41,15 @@ export function getIstTodayIso(): string {
   return ist.toISOString().slice(0, 10);
 }
 
-export async function getCreditCardBootstrapData(
-  db: AppDb,
+export function buildCreditCardBatchStatements(
   userId: number,
   activeMonth: string,
   refDateIso = getIstTodayIso()
-): Promise<{
-  creditCards: CreditCard[];
-  creditCardSummary: CreditCardSummary;
-  creditCardPayments: CreditCardPayment[];
-}> {
+): {
+  targetMonth: string;
+  refDateIso: string;
+  stmts: Array<{ sql: string; args?: any[] }>;
+} {
   const targetMonth = /^\d{4}-\d{2}$/.test(activeMonth) ? activeMonth : refDateIso.slice(0, 7);
 
   // Earliest possible lastStatementDate is ~32 days prior to refDateIso
@@ -58,60 +57,73 @@ export async function getCreditCardBootstrapData(
   const cutoffDate = new Date(Date.UTC(refParts[0], (refParts[1] || 1) - 1, (refParts[2] || 1) - 35));
   const unbilledScanCutoff = cutoffDate.toISOString().slice(0, 10);
 
-  const results = await db.readBatch([
-    // 0: cards
-    {
-      sql: `SELECT id, user_id, card_name, COALESCE(last4, '') AS last4, COALESCE(network, 'Visa') AS network,
-                   credit_limit, opening_outstanding, current_outstanding, billing_day, due_day,
-                   COALESCE(monthly_soft_cap, 0) AS monthly_soft_cap, COALESCE(notes, '') AS notes,
-                   created_at, updated_at
-            FROM credit_cards WHERE user_id = ? ORDER BY id ASC`,
-      args: [userId],
-    },
-    // 1: month spent per card
-    {
-      sql: `SELECT credit_card_id, COALESCE(SUM(amount), 0) AS total
-            FROM expense_transactions
-            WHERE user_id = ? AND credit_card_id IS NOT NULL AND month = ?
-            GROUP BY credit_card_id`,
-      args: [userId, targetMonth],
-    },
-    // 2: recent CC expenses for unbilled cycle matching
-    {
-      sql: `SELECT credit_card_id, expense_date, amount
-            FROM expense_transactions
-            WHERE user_id = ? AND credit_card_id IS NOT NULL AND expense_date >= ?`,
-      args: [userId, unbilledScanCutoff],
-    },
-    // 3: overall monthly budget from app_settings
-    {
-      sql: `SELECT value FROM app_settings WHERE user_id = ? AND key = 'cc_overall_monthly_budget'`,
-      args: [userId],
-    },
-    // 4: recent payments
-    {
-      sql: `SELECT p.id, p.user_id, p.card_id, c.card_name, COALESCE(c.last4, '') AS last4,
-                   p.from_bank_id, b.bank_name AS from_bank_name,
-                   p.amount, p.payment_date, p.month, p.tx_code, COALESCE(p.notes, '') AS notes, p.created_at
-            FROM credit_card_payments p
-            JOIN credit_cards c ON c.id = p.card_id
-            JOIN bank_accounts b ON b.id = p.from_bank_id
-            WHERE p.user_id = ?
-            ORDER BY p.payment_date DESC, p.id DESC
-            LIMIT 50`,
-      args: [userId],
-    },
-  ]);
+  return {
+    targetMonth,
+    refDateIso,
+    stmts: [
+      // 0: cards
+      {
+        sql: `SELECT id, user_id, card_name, COALESCE(last4, '') AS last4, COALESCE(network, 'Visa') AS network,
+                     credit_limit, opening_outstanding, current_outstanding, billing_day, due_day,
+                     COALESCE(monthly_soft_cap, 0) AS monthly_soft_cap, COALESCE(notes, '') AS notes,
+                     created_at, updated_at
+              FROM credit_cards WHERE user_id = ? ORDER BY id ASC`,
+        args: [userId],
+      },
+      // 1: month spent per card
+      {
+        sql: `SELECT credit_card_id, COALESCE(SUM(amount), 0) AS total
+              FROM expense_transactions
+              WHERE user_id = ? AND credit_card_id IS NOT NULL AND month = ?
+              GROUP BY credit_card_id`,
+        args: [userId, targetMonth],
+      },
+      // 2: recent CC expenses for unbilled cycle matching
+      {
+        sql: `SELECT credit_card_id, expense_date, amount
+              FROM expense_transactions
+              WHERE user_id = ? AND credit_card_id IS NOT NULL AND expense_date >= ?`,
+        args: [userId, unbilledScanCutoff],
+      },
+      // 3: overall monthly budget from app_settings
+      {
+        sql: `SELECT value FROM app_settings WHERE user_id = ? AND key = 'cc_overall_monthly_budget'`,
+        args: [userId],
+      },
+      // 4: recent payments
+      {
+        sql: `SELECT p.id, p.user_id, p.card_id, c.card_name, COALESCE(c.last4, '') AS last4,
+                     p.from_bank_id, b.bank_name AS from_bank_name,
+                     p.amount, p.payment_date, p.month, p.tx_code, COALESCE(p.notes, '') AS notes, p.created_at
+              FROM credit_card_payments p
+              JOIN credit_cards c ON c.id = p.card_id
+              JOIN bank_accounts b ON b.id = p.from_bank_id
+              WHERE p.user_id = ?
+              ORDER BY p.payment_date DESC, p.id DESC
+              LIMIT 50`,
+        args: [userId],
+      },
+    ],
+  };
+}
 
-  const rawCards = (results[0] || []) as CreditCardRow[];
-  const monthRows = (results[1] || []) as Array<{ credit_card_id: number; total: number }>;
-  const recentCcExpenses = (results[2] || []) as Array<{
+export function hydrateCreditCardData(
+  batchResults: any[][],
+  refDateIso: string
+): {
+  creditCards: CreditCard[];
+  creditCardSummary: CreditCardSummary;
+  creditCardPayments: CreditCardPayment[];
+} {
+  const rawCards = (batchResults[0] || []) as CreditCardRow[];
+  const monthRows = (batchResults[1] || []) as Array<{ credit_card_id: number; total: number }>;
+  const recentCcExpenses = (batchResults[2] || []) as Array<{
     credit_card_id: number;
     expense_date: string;
     amount: number;
   }>;
-  const settingRow = results[3]?.[0] as { value?: string } | undefined;
-  const rawPayments = (results[4] || []) as CreditCardPaymentRow[];
+  const settingRow = batchResults[3]?.[0] as { value?: string } | undefined;
+  const rawPayments = (batchResults[4] || []) as CreditCardPaymentRow[];
 
   const monthMap = new Map<number, number>(
     monthRows.map((r) => [Number(r.credit_card_id), roundMoney(Number(r.total || 0))])
@@ -224,4 +236,19 @@ export async function getCreditCardBootstrapData(
     creditCardSummary,
     creditCardPayments,
   };
+}
+
+export async function getCreditCardBootstrapData(
+  db: AppDb,
+  userId: number,
+  activeMonth: string,
+  refDateIso = getIstTodayIso()
+): Promise<{
+  creditCards: CreditCard[];
+  creditCardSummary: CreditCardSummary;
+  creditCardPayments: CreditCardPayment[];
+}> {
+  const prep = buildCreditCardBatchStatements(userId, activeMonth, refDateIso);
+  const results = await db.readBatch(prep.stmts);
+  return hydrateCreditCardData(results, prep.refDateIso);
 }

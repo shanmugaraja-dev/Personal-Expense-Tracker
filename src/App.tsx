@@ -26,16 +26,35 @@ import {
 } from './lib/format';
 import { useTheme } from './lib/theme';
 import { AppLogo } from './components/AppLogo';
-import { AuthScreen } from './components/AuthScreen';
 import { DashboardView } from './components/DashboardView';
-import { VaultView } from './components/VaultView';
-import { TransactionHistoryView } from './components/TransactionHistoryView';
-import { MonthlyReportsView } from './components/MonthlyReportsView';
-import { QuickAddModal } from './components/QuickAddModal';
-import { UserSettingsModal } from './components/UserSettingsModal';
-import { InitialBankSetup } from './components/InitialBankSetup';
-import { BankAccountsView } from './components/BankAccountsView';
-import { CategoriesView } from './components/CategoriesView';
+
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen }))
+);
+const VaultView = lazy(() =>
+  import('./components/VaultView').then((m) => ({ default: m.VaultView }))
+);
+const TransactionHistoryView = lazy(() =>
+  import('./components/TransactionHistoryView').then((m) => ({ default: m.TransactionHistoryView }))
+);
+const MonthlyReportsView = lazy(() =>
+  import('./components/MonthlyReportsView').then((m) => ({ default: m.MonthlyReportsView }))
+);
+const QuickAddModal = lazy(() =>
+  import('./components/QuickAddModal').then((m) => ({ default: m.QuickAddModal }))
+);
+const UserSettingsModal = lazy(() =>
+  import('./components/UserSettingsModal').then((m) => ({ default: m.UserSettingsModal }))
+);
+const InitialBankSetup = lazy(() =>
+  import('./components/InitialBankSetup').then((m) => ({ default: m.InitialBankSetup }))
+);
+const BankAccountsView = lazy(() =>
+  import('./components/BankAccountsView').then((m) => ({ default: m.BankAccountsView }))
+);
+const CategoriesView = lazy(() =>
+  import('./components/CategoriesView').then((m) => ({ default: m.CategoriesView }))
+);
 import {
   clearAllOfflineData,
   saveOfflineBootstrap,
@@ -350,7 +369,14 @@ export default function App() {
       setInFlightTransactionsFetch(userId, p);
     };
 
-    const timer = window.setTimeout(prefetch, 50);
+    const timer = window.setTimeout(() => {
+      prefetch();
+      // Warm lazy route & modal chunks during idle
+      void import('./components/VaultView');
+      void import('./components/TransactionHistoryView');
+      void import('./components/MonthlyReportsView');
+      void import('./components/QuickAddModal');
+    }, 50);
     return () => window.clearTimeout(timer);
   }, [token, bootstrap?.user?.id, bootstrap?.needsSetup, widgetMode, isOnline]);
 
@@ -423,11 +449,19 @@ export default function App() {
 
   if (!token) {
     return (
-      <AuthScreen
-        hasUsers={authStatus.hasUsers}
-        hasLegacyData={authStatus.hasLegacyData}
-        onAuthenticated={handleAuthenticated}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
+            <div className="text-sm">Loading Sign In...</div>
+          </div>
+        }
+      >
+        <AuthScreen
+          hasUsers={authStatus.hasUsers}
+          hasLegacyData={authStatus.hasLegacyData}
+          onAuthenticated={handleAuthenticated}
+        />
+      </Suspense>
     );
   }
 
@@ -470,11 +504,19 @@ export default function App() {
 
   if (bootstrap.needsSetup) {
     return (
-      <InitialBankSetup
-        username={currentUser?.username}
-        onSignOut={handleSignOut}
-        onComplete={loadBootstrap}
-      />
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
+            <div className="text-sm">Loading Setup...</div>
+          </div>
+        }
+      >
+        <InitialBankSetup
+          username={currentUser?.username}
+          onSignOut={handleSignOut}
+          onComplete={loadBootstrap}
+        />
+      </Suspense>
     );
   }
 
@@ -606,17 +648,22 @@ export default function App() {
 
       {/* Main View Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean, De-cluttered Top Header Bar */}
-        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/85 dark:bg-[#090d16]/85 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="lg:hidden">
-              <AppLogo size="sm" showText={false} />
-            </div>
-            <div className="flex items-center gap-2 text-sm truncate">
-              <span className="font-extrabold text-slate-900 dark:text-white truncate">
+        {/* Clean, Minimal Top Header Bar */}
+        <header className="min-h-14 lg:min-h-16 pt-safe px-4 sm:px-6 lg:px-8 border-b border-slate-200/60 dark:border-white/[0.06] bg-slate-50/85 dark:bg-[#090d16]/85 backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {activePage === 'dashboard' && (
+              <div className="lg:hidden shrink-0">
+                <AppLogo size="sm" showText={false} />
+              </div>
+            )}
+            <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
+              {activePage === 'dashboard' ? (
+                <span className="lg:hidden">Money Manager</span>
+              ) : null}
+              <span className={activePage === 'dashboard' ? 'hidden lg:inline' : ''}>
                 {activeNavLabel}
               </span>
-            </div>
+            </h1>
           </div>
 
           {/* Minimal Header Actions: Offline Status & Profile */}
@@ -694,93 +741,104 @@ export default function App() {
               onRefresh={loadBootstrap}
             />
           )}
-          {activePage === 'vault' && (
-            <VaultView
-              userId={bootstrap.user.id}
-              bankAccounts={bootstrap.bankAccounts}
-              creditCards={bootstrap.creditCards ?? []}
-              creditCardSummary={bootstrap.creditCardSummary}
-              creditCardPayments={bootstrap.creditCardPayments ?? []}
-              categories={bootstrap.categories}
-              incomeCategories={bootstrap.incomeCategories}
-              totalBankBalance={bootstrap.totals.totalBankBalance}
-              initialSubTab={vaultInitialTab}
-              onRefresh={loadBootstrap}
-              onOpenTransfer={() => openQuickAdd('transfer')}
-              onViewCardActivity={(cardId) => {
-                setHistoryInitialCardId(cardId);
-                setActivePage('history');
-              }}
-            />
-          )}
-          {activePage === 'history' && (
-            <TransactionHistoryView
-              userId={bootstrap.user.id}
-              bankAccounts={bootstrap.bankAccounts}
-              creditCards={bootstrap.creditCards ?? []}
-              initialCardId={historyInitialCardId}
-              categories={bootstrap.categories}
-              onRefreshBootstrap={loadBootstrap}
-            />
-          )}
-          {activePage === 'reports' && (
-            <MonthlyReportsView
-              userId={bootstrap.user.id}
-              onRefreshBootstrap={loadBootstrap}
-            />
-          )}
-          {/* Backward compatibility */}
-          {activePage === 'banks' && (
-            <BankAccountsView
-              bankAccounts={bootstrap.bankAccounts}
-              totalBankBalance={bootstrap.totals.totalBankBalance}
-              onRefresh={loadBootstrap}
-            />
-          )}
-          {activePage === 'categories' && (
-            <CategoriesView
-              categories={bootstrap.categories}
-              onRefresh={loadBootstrap}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                Loading view...
+              </div>
+            }
+          >
+            {activePage === 'vault' && (
+              <VaultView
+                userId={bootstrap.user.id}
+                bankAccounts={bootstrap.bankAccounts}
+                creditCards={bootstrap.creditCards ?? []}
+                creditCardSummary={bootstrap.creditCardSummary}
+                creditCardPayments={bootstrap.creditCardPayments ?? []}
+                categories={bootstrap.categories}
+                incomeCategories={bootstrap.incomeCategories}
+                totalBankBalance={bootstrap.totals.totalBankBalance}
+                initialSubTab={vaultInitialTab}
+                onRefresh={loadBootstrap}
+                onOpenTransfer={() => openQuickAdd('transfer')}
+                onViewCardActivity={(cardId) => {
+                  setHistoryInitialCardId(cardId);
+                  setActivePage('history');
+                }}
+              />
+            )}
+            {activePage === 'history' && (
+              <TransactionHistoryView
+                userId={bootstrap.user.id}
+                bankAccounts={bootstrap.bankAccounts}
+                creditCards={bootstrap.creditCards ?? []}
+                initialCardId={historyInitialCardId}
+                categories={bootstrap.categories}
+                onRefreshBootstrap={loadBootstrap}
+              />
+            )}
+            {activePage === 'reports' && (
+              <MonthlyReportsView
+                userId={bootstrap.user.id}
+                onRefreshBootstrap={loadBootstrap}
+              />
+            )}
+            {/* Backward compatibility */}
+            {activePage === 'banks' && (
+              <BankAccountsView
+                bankAccounts={bootstrap.bankAccounts}
+                totalBankBalance={bootstrap.totals.totalBankBalance}
+                onRefresh={loadBootstrap}
+              />
+            )}
+            {activePage === 'categories' && (
+              <CategoriesView
+                categories={bootstrap.categories}
+                onRefresh={loadBootstrap}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
       {/* Quick Add Bottom Sheet / Modal */}
       {bootstrap && quickAddOpen && (
-        <QuickAddModal
-          isOpen={quickAddOpen}
-          onClose={() => setQuickAddOpen(false)}
-          bankAccounts={bootstrap.bankAccounts}
-          creditCards={bootstrap.creditCards ?? []}
-          creditCardSummary={bootstrap.creditCardSummary}
-          categories={bootstrap.categories}
-          incomeCategories={bootstrap.incomeCategories}
-          preselectedCategoryId={preselectedCategoryId}
-          initialTab={quickAddTab}
-          onSuccess={loadBootstrap}
-        />
+        <Suspense fallback={null}>
+          <QuickAddModal
+            isOpen={quickAddOpen}
+            onClose={() => setQuickAddOpen(false)}
+            bankAccounts={bootstrap.bankAccounts}
+            creditCards={bootstrap.creditCards ?? []}
+            creditCardSummary={bootstrap.creditCardSummary}
+            categories={bootstrap.categories}
+            incomeCategories={bootstrap.incomeCategories}
+            preselectedCategoryId={preselectedCategoryId}
+            initialTab={quickAddTab}
+            onSuccess={loadBootstrap}
+          />
+        </Suspense>
       )}
 
-      {/* Mobile-First Bottom Navigation Bar with Prominent Floating (+) Quick Add Button */}
+      {/* Minimal Mobile-First Bottom Navigation Bar */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0d1322]/95 backdrop-blur-xl border-t border-slate-200/80 dark:border-white/[0.08] pb-safe shadow-lg shadow-slate-900/5"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0b101b]/95 backdrop-blur-xl border-t border-slate-200/70 dark:border-white/[0.06] pb-safe"
       >
-        <div className="grid grid-cols-5 h-16 items-center px-1">
+        <div className="grid grid-cols-5 h-[62px] items-center px-1.5">
           {/* Tab 1: Home */}
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
+            className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'dashboard'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'dashboard' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-              <LayoutDashboard className="w-5 h-5 stroke-[2.2]" />
-            </div>
+            {activePage === 'dashboard' && (
+              <span className="absolute top-0.5 w-5 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <LayoutDashboard className="w-[19px] h-[19px] stroke-[2.2]" />
             <span className="text-[11px] tracking-tight leading-none">Home</span>
           </button>
 
@@ -788,28 +846,29 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('history')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
+            className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'history'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'history' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-              <History className="w-5 h-5 stroke-[2.2]" />
-            </div>
+            {activePage === 'history' && (
+              <span className="absolute top-0.5 w-5 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <History className="w-[19px] h-[19px] stroke-[2.2]" />
             <span className="text-[11px] tracking-tight leading-none">Activity</span>
           </button>
 
-          {/* Center Action: Floating Tactile (+) Quick Add Button */}
+          {/* Center Action: Inline Tactile (+) Quick Add Button */}
           <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={() => openQuickAdd('ai')}
-              className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-blue-700 to-blue-500 hover:from-blue-600 hover:to-blue-400 text-white flex items-center justify-center shadow-lg shadow-blue-600/35 active:scale-90 transition-all -mt-5 border-[3px] border-slate-50 dark:border-[#090d16] touch-target"
+              className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 hover:from-blue-500 hover:to-indigo-400 text-white flex items-center justify-center shadow-md shadow-blue-600/30 active:scale-90 transition-transform touch-target"
               aria-label="Add Transaction"
               title="Add Transaction"
             >
-              <Plus className="w-6 h-6 stroke-[2.8]" />
+              <Plus className="w-5 h-5 stroke-[2.7]" />
             </button>
           </div>
 
@@ -817,15 +876,16 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('vault')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
+            className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'vault'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'vault' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-              <Building2 className="w-5 h-5 stroke-[2.2]" />
-            </div>
+            {activePage === 'vault' && (
+              <span className="absolute top-0.5 w-5 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <Building2 className="w-[19px] h-[19px] stroke-[2.2]" />
             <span className="text-[11px] tracking-tight leading-none">Vault</span>
           </button>
 
@@ -833,15 +893,16 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('reports')}
-            className={`flex flex-col items-center justify-center min-h-[48px] py-1 gap-0.5 transition-all active:scale-95 touch-target ${
+            className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 gap-1 transition-all active:scale-95 touch-target ${
               activePage === 'reports'
                 ? 'text-blue-600 dark:text-blue-400 font-bold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            <div className={`px-3 py-1 rounded-full transition-colors ${activePage === 'reports' ? 'bg-blue-50 dark:bg-blue-500/15' : ''}`}>
-              <BarChart3 className="w-5 h-5 stroke-[2.2]" />
-            </div>
+            {activePage === 'reports' && (
+              <span className="absolute top-0.5 w-5 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <BarChart3 className="w-[19px] h-[19px] stroke-[2.2]" />
             <span className="text-[11px] tracking-tight leading-none">Reports</span>
           </button>
         </div>
@@ -971,16 +1032,18 @@ export default function App() {
 
       {/* User Profile & Settings Modal */}
       {settingsOpen && (
-        <UserSettingsModal
-          isOpen={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
-          currentUser={currentUser}
-          onSignOut={handleSignOut}
-          onLaunchWidget={() => {
-            setSettingsOpen(false);
-            setWidgetMode(true);
-          }}
-        />
+        <Suspense fallback={null}>
+          <UserSettingsModal
+            isOpen={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            currentUser={currentUser}
+            onSignOut={handleSignOut}
+            onLaunchWidget={() => {
+              setSettingsOpen(false);
+              setWidgetMode(true);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

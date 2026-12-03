@@ -14,6 +14,7 @@ import {
   Loader2,
   RotateCcw,
   ArrowUpRight,
+  History,
 } from 'lucide-react';
 import type {
   BankAccount,
@@ -85,6 +86,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   const [payDate, setPayDate] = useState(todayISO());
   const [payNotes, setPayNotes] = useState('');
   const [reversingPayId, setReversingPayId] = useState<number | null>(null);
+  const [showAllPayments, setShowAllPayments] = useState(false);
 
   const activeMonthLabel = useMemo(() => formatMonthLabel(currentMonthISO()), []);
   const cashCoversDebt = totalBankBalance >= summary.totalOutstanding;
@@ -400,7 +402,8 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         </div>
       ) : (
         <>
-          <div className="bg-gradient-to-br from-white via-slate-50/70 to-indigo-50/40 dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-xs space-y-4">
+          <div className="bg-gradient-to-br from-white via-slate-50/70 to-indigo-50/40 dark:from-[#111827] dark:via-[#111827] dark:to-indigo-950/30 border border-slate-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-5 shadow-xs space-y-3.5">
+            {/* Top Zone: Total Debt + Available + Add Card */}
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
@@ -409,13 +412,21 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                 <div className="mt-1 text-3xl sm:text-4xl font-black text-slate-900 dark:text-white font-mono-num tracking-tight tabular-nums">
                   {formatINR(summary.totalOutstanding)}
                 </div>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 font-mono-num">
-                  Available limit:{' '}
-                  <strong className="text-slate-900 dark:text-white">
-                    {formatINR(summary.totalAvailable)}
-                  </strong>{' '}
-                  of {formatINR(summary.totalLimit)}
-                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300 font-mono-num">
+                  <span>
+                    Avail <strong className="text-slate-900 dark:text-white">{formatINR(summary.totalAvailable)}</strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span>{creditCards.length} {creditCards.length === 1 ? 'card' : 'cards'}</span>
+                  {summary.totalStatementDue > 0 && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-600">•</span>
+                      <span className="text-rose-600 dark:text-rose-400 font-bold">
+                        {formatINR(summary.totalStatementDue)} billed due
+                      </span>
+                    </>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
@@ -427,23 +438,15 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               </button>
             </div>
 
-            {/* Overall Credit Card Monthly Cap */}
-            <div className="p-3.5 rounded-2xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-white/[0.07] space-y-2.5">
+            {/* Bottom Zone: Borderless Monthly CC Cap Strip */}
+            <div className="pt-3.5 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                      Overall CC Budget • {activeMonthLabel}
-                    </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono-num">
-                      {summary.overallMonthlyBudget > 0
-                        ? `${formatINR(summary.overallMonthSpent)} of ${formatINR(summary.overallMonthlyBudget)} used (${summary.overallBudgetPct}%)`
-                        : `${formatINR(summary.overallMonthSpent)} spent this month • Cap unset`}
-                    </div>
-                  </div>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Target className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                    Monthly CC Cap • {activeMonthLabel}
+                  </span>
                 </div>
-
                 <button
                   type="button"
                   onClick={() => {
@@ -452,15 +455,15 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                     );
                     setCapModalOpen(true);
                   }}
-                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 shrink-0 transition-colors"
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 shrink-0 transition-colors"
                 >
                   {summary.overallMonthlyBudget > 0 ? 'Edit Cap' : 'Set Cap'}
                 </button>
               </div>
 
-              {summary.overallMonthlyBudget > 0 && (
+              {summary.overallMonthlyBudget > 0 ? (
                 <>
-                  <div className="w-full h-2.5 bg-slate-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-slate-200/80 dark:bg-slate-800 rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
                         isOverallOver
@@ -472,58 +475,51 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                       style={{ width: `${overallCapPctClamped}%` }}
                     />
                   </div>
-                  <div className="flex items-center justify-between text-[11px] font-mono-num">
-                    <span
-                      className={
-                        isOverallOver
-                          ? 'text-rose-600 dark:text-rose-400 font-bold'
-                          : summary.overallBudgetPct >= 80
-                          ? 'text-amber-600 dark:text-amber-400 font-semibold'
-                          : 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                      }
-                    >
-                      {isOverallOver
-                        ? `Over budget by ${formatINR(Math.abs(summary.overallBudgetRemaining))}`
-                        : `${formatINR(summary.overallBudgetRemaining)} safe limit left`}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {formatINR(summary.overallMonthSpent)} / {formatINR(summary.overallMonthlyBudget)} ({summary.overallBudgetPct}%)
                     </span>
-                    <span
-                      className={`inline-flex items-center gap-1 font-sans font-semibold ${
-                        cashCoversDebt
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-rose-600 dark:text-rose-400'
-                      }`}
-                    >
-                      {cashCoversDebt ? (
-                        <>
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Covered by cash</span>
-                        </>
-                      ) : (
-                        <>
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Exceeds bank cash</span>
-                        </>
-                      )}
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={
+                          isOverallOver
+                            ? 'text-rose-600 dark:text-rose-400 font-bold'
+                            : summary.overallBudgetPct >= 80
+                            ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                            : 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                        }
+                      >
+                        {isOverallOver
+                          ? `Over ${formatINR(Math.abs(summary.overallBudgetRemaining))}`
+                          : `${formatINR(summary.overallBudgetRemaining)} left`}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 font-sans font-semibold ${
+                          cashCoversDebt
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {cashCoversDebt ? (
+                          <>
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            <span>Covered</span>
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            <span>Exceeds cash</span>
+                          </>
+                        )}
+                      </span>
+                    </div>
                   </div>
                 </>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300 pt-0.5">
-              {summary.totalStatementDue > 0 ? (
-                <span>
-                  Billed due across cards:{' '}
-                  <strong className="text-rose-600 dark:text-rose-400 font-mono-num">
-                    {formatINR(summary.totalStatementDue)}
-                  </strong>
-                </span>
               ) : (
-                <span>All current statements are clear</span>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono-num">
+                  {formatINR(summary.overallMonthSpent)} spent on cards this month • No monthly cap set
+                </div>
               )}
-              <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-                {creditCards.length} {creditCards.length === 1 ? 'card' : 'cards'}
-              </span>
             </div>
           </div>
 
@@ -723,32 +719,53 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         </>
       )}
 
-      {/* Recent Card Bill Payments */}
-      {payments.length > 0 && (
-        <div className="bg-white dark:bg-[#111827] border border-slate-200/90 dark:border-white/[0.08] rounded-2xl p-4 space-y-3 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Recent Card Bill Payments
-            </h4>
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
-              {payments.length} recorded
-            </span>
+      {/* Separated Bill Payment History Section */}
+      {payments.length > 0 && (() => {
+        const displayedPayments = showAllPayments ? payments.slice(0, 20) : payments.slice(0, 4);
+        return (
+        <section className="pt-3 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <h4 className="text-[13px] font-bold text-slate-900 dark:text-white tracking-tight">
+                Bill Payment History
+              </h4>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                {payments.length} total
+              </span>
+              {payments.length > 4 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllPayments((prev) => !prev)}
+                  className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  {showAllPayments ? 'Show less' : 'View all'}
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-            {payments.slice(0, 10).map((p) => (
-              <div key={p.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+          <div className="bg-slate-50/80 dark:bg-[#0d1322] border border-slate-200/80 dark:border-white/[0.06] rounded-2xl px-4 divide-y divide-slate-200/70 dark:divide-white/[0.05]">
+            {displayedPayments.map((p) => (
+              <div key={p.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
-                  <div className="font-semibold text-slate-900 dark:text-white truncate">
-                    {p.from_bank_name} → {p.card_name}
-                    {p.last4 ? ` ••${p.last4}` : ''}
+                  <div className="font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                      Bill Pay
+                    </span>
+                    <span className="truncate">
+                      {p.from_bank_name} → {p.card_name}
+                      {p.last4 ? ` ••${p.last4}` : ''}
+                    </span>
                   </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
                     {formatDateShort(p.payment_date)} • {p.tx_code}
                     {p.notes ? ` • ${p.notes}` : ''}
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   <span className="font-bold font-mono-num text-emerald-600 dark:text-emerald-400">
                     {formatINR(p.amount)}
                   </span>
@@ -765,8 +782,9 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
               </div>
             ))}
           </div>
-        </div>
-      )}
+        </section>
+        );
+      })()}
 
       {/* Modal: Overall CC Monthly Cap */}
       {capModalOpen && (

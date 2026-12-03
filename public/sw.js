@@ -1,5 +1,5 @@
 // Money Manager PWA Service Worker
-const CACHE_NAME = 'moneymanager-v5';
+const CACHE_NAME = 'moneymanager-v6';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -50,6 +50,28 @@ function fetchWithTimeout(request, timeoutMs) {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+
+  // Cache Google Fonts stylesheets and woff2 files cache-first for fast offline typography
+  if (
+    url.origin === 'https://fonts.googleapis.com' ||
+    url.origin === 'https://fonts.gstatic.com'
+  ) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request)
+          .then((response) => {
+            if (response && response.status === 200) {
+              const clone = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+            }
+            return response;
+          })
+          .catch(() => cached || new Response('', { status: 408 }));
+      })
+    );
+    return;
+  }
 
   // Only handle same-origin non-API requests
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {

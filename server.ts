@@ -30,8 +30,10 @@ import {
   verifyPassword,
 } from './server/db.ts';
 import {
+  buildCreditCardBatchStatements,
   getCreditCardBootstrapData,
   getIstTodayIso,
+  hydrateCreditCardData,
   type CreditCardPaymentRow,
   type CreditCardRow,
 } from './server/creditCards.ts';
@@ -819,18 +821,25 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     },
   ];
 
+  const ccPrep = buildCreditCardBatchStatements(
+    userId,
+    selectedMonth === 'all' ? currentMonth : selectedMonth
+  );
+  const ccStartIdx = stmts.length;
+  stmts.push(...ccPrep.stmts);
+
+  let recentAllocIdx = -1;
   if (hasPeriod) {
-    // 12: pInc
+    recentAllocIdx = stmts.length;
+    // pInc, pExp, periodSpentRows
     stmts.push({
       sql: `SELECT COALESCE(SUM(total_amount), 0) as s FROM income_transactions WHERE user_id = ? AND month = ?`,
       args: [userId, selectedMonth],
     });
-    // 13: pExp
     stmts.push({
       sql: `SELECT COALESCE(SUM(amount), 0) as s FROM expense_transactions WHERE user_id = ? AND month = ?`,
       args: [userId, selectedMonth],
     });
-    // 14: periodSpentRows by category
     stmts.push({
       sql: `SELECT category_id, SUM(amount) AS total
             FROM expense_transactions
@@ -865,16 +874,15 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
   >;
   const transfers = (results[11] || []) as any[];
 
-  const ccBootstrap = await getCreditCardBootstrapData(
-    db,
-    userId,
-    selectedMonth === 'all' ? currentMonth : selectedMonth
+  const ccBootstrap = hydrateCreditCardData(
+    results.slice(ccStartIdx, ccStartIdx + ccPrep.stmts.length),
+    ccPrep.refDateIso
   );
 
-  const pInc = hasPeriod ? ((results[12]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
-  const pExp = hasPeriod ? ((results[13]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
-  const periodSpentRows = hasPeriod
-    ? ((results[14] || []) as Array<{ category_id: number; total: number }>)
+  const pInc = hasPeriod && recentAllocIdx >= 0 ? ((results[recentAllocIdx]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
+  const pExp = hasPeriod && recentAllocIdx >= 0 ? ((results[recentAllocIdx + 1]?.[0] || { s: 0 }) as { s: number }) : { s: 0 };
+  const periodSpentRows = hasPeriod && recentAllocIdx >= 0
+    ? ((results[recentAllocIdx + 2] || []) as Array<{ category_id: number; total: number }>)
     : [];
 
   let recentAllocRows: Array<{
@@ -2318,6 +2326,9 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       return;
     }
 
+    const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    const hasMonth = isValidMonthStr(monthParam);
+
     const summary = await getCategoryBalance(db, userId, categoryId);
     if (!summary) {
       res.status(404).json({ error: 'Category not found.' });
@@ -2340,14 +2351,18 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     const expenses = await db
       .prepare(
         `
-        SELECT e.*, b.bank_name
+        SELECT e.*,
+               COALESCE(b.bank_name, '') AS bank_name,
+               COALESCE(cc.card_name, '') AS card_name,
+               COALESCE(cc.last4, '') AS card_last4
         FROM expense_transactions e
-        JOIN bank_accounts b ON b.id = e.bank_account_id
-        WHERE e.category_id = ? AND e.user_id = ?
+        LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
+        LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
+        WHERE e.category_id = ? AND e.user_id = ? ${hasMonth ? 'AND e.month = ?' : ''}
         ORDER BY e.expense_date DESC, e.id DESC
       `
       )
-      .all(categoryId, userId);
+      .all(...(hasMonth ? [categoryId, userId, monthParam] : [categoryId, userId]));
 
     res.json({ category: summary, allocations, expenses });
   });
@@ -4322,13 +4337,50 @@ ${rawText}
         },
       ];
 
+      let periodSpentIdx = -1;
       if (hasPeriod) {
-        // 9: periodSpentRows
+        periodSpentIdx = stmts.length;
         stmts.push({
           sql: `SELECT category_id, SUM(amount) AS total FROM expense_transactions WHERE user_id = ? AND month = ? GROUP BY category_id`,
           args: [userId, requestedMonth],
         });
       }
+
+      const ccPrep = buildCreditCardBatchStatements(
+        userId,
+        isAll ? getIstTodayIso().slice(0, 7) : requestedMonth
+      );
+      const ccStartIdx = stmts.length;
+      stmts.push(...ccPrep.stmts);
+
+      const pmIdx = stmts.length;
+      stmts.push({
+        sql: `SELECT CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END AS is_card,
+                     COALESCE(SUM(amount), 0) AS total,
+                     COUNT(*) AS cnt
+              FROM expense_transactions
+              WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
+              GROUP BY CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END`,
+        args: isAll ? [userId] : [userId, requestedMonth],
+      });
+
+      const cardSpentIdx = stmts.length;
+      stmts.push({
+        sql: `SELECT credit_card_id, COALESCE(SUM(amount), 0) AS spent
+              FROM expense_transactions
+              WHERE user_id = ? AND credit_card_id IS NOT NULL ${isAll ? '' : 'AND month = ?'}
+              GROUP BY credit_card_id`,
+        args: isAll ? [userId] : [userId, requestedMonth],
+      });
+
+      const cardPaidIdx = stmts.length;
+      stmts.push({
+        sql: `SELECT card_id, COALESCE(SUM(amount), 0) AS paid
+              FROM credit_card_payments
+              WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
+              GROUP BY card_id`,
+        args: isAll ? [userId] : [userId, requestedMonth],
+      });
 
       const results = await db.readBatch(stmts);
 
@@ -4349,9 +4401,16 @@ ${rawText}
       const bankOutflows = (results[6] || []) as Array<{ bank_account_id: number; outflow: number }>;
       const incByMonthRows = (results[7] || []) as Array<{ month: string; val: number }>;
       const expByMonthRows = (results[8] || []) as Array<{ month: string; val: number }>;
-      const periodSpentRows = hasPeriod
-        ? ((results[9] || []) as Array<{ category_id: number; total: number }>)
+      const periodSpentRows = hasPeriod && periodSpentIdx >= 0
+        ? ((results[periodSpentIdx] || []) as Array<{ category_id: number; total: number }>)
         : [];
+      const cardData = hydrateCreditCardData(
+        results.slice(ccStartIdx, ccStartIdx + ccPrep.stmts.length),
+        ccPrep.refDateIso
+      );
+      const pmRows = (results[pmIdx] || []) as Array<{ is_card: number; total: number; cnt: number }>;
+      const cardSpentRows = (results[cardSpentIdx] || []) as Array<{ credit_card_id: number; spent: number }>;
+      const cardPaidRows = (results[cardPaidIdx] || []) as Array<{ card_id: number; paid: number }>;
 
       const catSummaries = buildCategorySummaries(
         rawCats,
@@ -4460,38 +4519,9 @@ ${rawText}
         };
       }
 
-      // Credit Cards & Payment Mode Breakdown for Reports
-      const cardData = await getCreditCardBootstrapData(
-        db,
-        userId,
-        isAll ? getIstTodayIso().slice(0, 7) : requestedMonth
-      );
-      const pmRows = (await db.all<{ is_card: number; total: number; cnt: number }>(
-        `SELECT CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END AS is_card,
-                COALESCE(SUM(amount), 0) AS total,
-                COUNT(*) AS cnt
-         FROM expense_transactions
-         WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
-         GROUP BY CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END`,
-        ...(isAll ? [userId] : [userId, requestedMonth])
-      )) || [];
+      // Credit Cards & Payment Mode Breakdown hydrated from unified readBatch above
       const bankPm = pmRows.find((r) => Number(r.is_card) === 0);
       const cardPm = pmRows.find((r) => Number(r.is_card) === 1);
-
-      const cardSpentRows = (await db.all<{ credit_card_id: number; spent: number }>(
-        `SELECT credit_card_id, COALESCE(SUM(amount), 0) AS spent
-         FROM expense_transactions
-         WHERE user_id = ? AND credit_card_id IS NOT NULL ${isAll ? '' : 'AND month = ?'}
-         GROUP BY credit_card_id`,
-        ...(isAll ? [userId] : [userId, requestedMonth])
-      )) || [];
-      const cardPaidRows = (await db.all<{ card_id: number; paid: number }>(
-        `SELECT card_id, COALESCE(SUM(amount), 0) AS paid
-         FROM credit_card_payments
-         WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
-         GROUP BY card_id`,
-        ...(isAll ? [userId] : [userId, requestedMonth])
-      )) || [];
       const cardSpentMap = new Map(cardSpentRows.map((r) => [Number(r.credit_card_id), roundMoney(Number(r.spent || 0))]));
       const cardPaidMap = new Map(cardPaidRows.map((r) => [Number(r.card_id), roundMoney(Number(r.paid || 0))]));
 

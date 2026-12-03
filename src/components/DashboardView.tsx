@@ -10,12 +10,15 @@ import {
   X,
   PiggyBank,
   CreditCard as CreditCardIcon,
+  Loader2,
 } from 'lucide-react';
 import type {
   BootstrapData,
+  CategorySummary,
   NavPage,
 } from '../types';
-import { formatDateShort, formatINR, formatMonthLabel } from '../lib/format';
+import { apiFetch, formatDateShort, formatINR, formatMonthLabel } from '../lib/format';
+import { getCachedTransactions } from '../lib/cache';
 
 interface DashboardViewProps {
   data: BootstrapData;
@@ -36,6 +39,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'ai'>('all');
   const [txSearchQuery, setTxSearchQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
+
+  // Category Spends Sheet State
+  const [categorySheetCat, setCategorySheetCat] = useState<CategorySummary | null>(null);
+  const [categorySheetItems, setCategorySheetItems] = useState<
+    Array<{
+      id: number;
+      tx_code: string;
+      expense_date: string;
+      amount: number;
+      description: string;
+      bank_name?: string;
+      card_name?: string;
+      card_last4?: string;
+      credit_card_id?: number | null;
+      subcategory?: string;
+    }>
+  >([]);
+  const [loadingCategorySheet, setLoadingCategorySheet] = useState(false);
 
   const { categories, totals, periodSummary, recentTransactions } = data;
 
@@ -102,6 +123,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [categories, selectedMonth]);
 
   const visibleCategories = showAllCategories ? orderedCategories : orderedCategories.slice(0, 6);
+
+  const openCategorySpends = async (cat: CategorySummary) => {
+    setCategorySheetCat(cat);
+
+    // Pre-populate instantly from cached transactions or recentTransactions if available
+    const cachedTxs = getCachedTransactions(data.user.id)?.transactions ?? recentTransactions;
+    const localMatches = cachedTxs
+      .filter(
+        (t) =>
+          t.tx_type === 'expense' &&
+          t.category_id === cat.id &&
+          (selectedMonth === 'all' || t.month === selectedMonth)
+      )
+      .map((t) => ({
+        id: t.id,
+        tx_code: t.tx_code,
+        expense_date: t.date,
+        amount: t.amount,
+        description: t.description || cat.name,
+        bank_name: t.bank_name,
+        card_name: t.card_name,
+        card_last4: t.card_last4,
+        credit_card_id: t.credit_card_id,
+        subcategory: t.subcategory,
+      }));
+    setCategorySheetItems(localMatches);
+    setLoadingCategorySheet(true);
+
+    try {
+      const qs = selectedMonth !== 'all' ? `?month=${encodeURIComponent(selectedMonth)}` : '';
+      const res = await apiFetch<{ expenses: any[] }>(`/api/categories/${cat.id}/history${qs}`);
+      if (Array.isArray(res.expenses)) {
+        setCategorySheetItems(res.expenses);
+      }
+    } catch {
+      // Keep local matches cleanly when offline
+    } finally {
+      setLoadingCategorySheet(false);
+    }
+  };
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -230,7 +291,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* ----------------- Compact Credit Card Watch ----------------- */}
+      {/* ----------------- Minimal Credit Card Watch ----------------- */}
       {data.creditCardSummary && ((data.creditCards && data.creditCards.length > 0) || data.creditCardSummary.overallMonthlyBudget > 0) && (() => {
         const ccSum = data.creditCardSummary;
         const cap = ccSum.overallMonthlyBudget;
@@ -238,77 +299,77 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const isOver = cap > 0 && ccSum.overallMonthSpent > cap;
         const nextDue = ccSum.nextDueCard;
         return (
-          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3.5 sm:p-4 shadow-xs space-y-2.5">
+          <div className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-4 shadow-xs space-y-3">
+            {/* Row 1: Title + Cards Link */}
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                  <CreditCardIcon className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white">
-                      Credit Cards
-                    </span>
-                    <span
-                      className={`text-xs font-extrabold font-mono-num ${
-                        ccSum.totalStatementDue > 0
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-indigo-600 dark:text-indigo-400'
-                      }`}
-                    >
-                      {ccSum.totalStatementDue > 0
-                        ? `${formatINR(ccSum.totalStatementDue)} due`
-                        : ccSum.totalOutstanding > 0
-                        ? `${formatINR(ccSum.totalOutstanding)} unbilled`
-                        : 'All clear'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                    {nextDue
-                      ? `${nextDue.card_name}: ${formatINR(nextDue.statement_due)} ${
-                          nextDue.days_until_due < 0
-                            ? `overdue ${Math.abs(nextDue.days_until_due)}d`
-                            : nextDue.days_until_due === 0
-                            ? 'due today'
-                            : `due in ${nextDue.days_until_due}d`
-                        }`
-                      : `Available limit: ${formatINR(ccSum.totalAvailable)}`}
-                  </div>
-                </div>
+              <div className="flex items-center gap-2 min-w-0">
+                <CreditCardIcon className="w-4 h-4 text-indigo-500 shrink-0" />
+                <span className="text-[13px] font-bold text-slate-900 dark:text-white">
+                  Credit Cards
+                </span>
               </div>
-
               {onOpenCards && (
                 <button
                   type="button"
                   onClick={onOpenCards}
-                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 shrink-0 transition-colors"
+                  className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline py-0.5 px-1"
                 >
                   {nextDue ? 'Pay / Cards →' : 'Cards →'}
                 </button>
               )}
             </div>
 
+            {/* Row 2: Status + Optional Monthly Cap */}
+            <div className="flex items-end justify-between gap-3">
+              <div className="min-w-0">
+                <div
+                  className={`text-lg font-extrabold font-mono-num leading-tight ${
+                    ccSum.totalStatementDue > 0
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-900 dark:text-white'
+                  }`}
+                >
+                  {ccSum.totalStatementDue > 0
+                    ? `${formatINR(ccSum.totalStatementDue)} due`
+                    : ccSum.totalOutstanding > 0
+                    ? `${formatINR(ccSum.totalOutstanding)} unbilled`
+                    : 'All clear'}
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate mt-0.5">
+                  {nextDue
+                    ? `${nextDue.card_name} ${
+                        nextDue.days_until_due < 0
+                          ? `overdue ${Math.abs(nextDue.days_until_due)}d`
+                          : nextDue.days_until_due === 0
+                          ? 'due today'
+                          : `due in ${nextDue.days_until_due}d`
+                      }`
+                    : 'No statement due'}
+                </div>
+              </div>
+
+              {cap > 0 && (
+                <div className="text-right shrink-0">
+                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Monthly Cap
+                  </div>
+                  <div
+                    className={`text-xs font-bold font-mono-num mt-0.5 ${
+                      isOver
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : ccSum.overallBudgetPct >= 80
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-800 dark:text-slate-200'
+                    }`}
+                  >
+                    {formatINR(ccSum.overallMonthSpent)} / {formatINR(cap)}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {cap > 0 && (
               <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-mono-num">
-                  <span className="text-slate-600 dark:text-slate-300 font-sans font-medium">
-                    Monthly CC Cap
-                  </span>
-                  <span
-                    className={
-                      isOver
-                        ? 'text-rose-600 dark:text-rose-400 font-bold'
-                        : ccSum.overallBudgetPct >= 80
-                        ? 'text-amber-600 dark:text-amber-400 font-semibold'
-                        : 'text-slate-700 dark:text-slate-200 font-semibold'
-                    }
-                  >
-                    {formatINR(ccSum.overallMonthSpent)} / {formatINR(cap)} •{' '}
-                    {isOver
-                      ? `Over ${formatINR(Math.abs(ccSum.overallBudgetRemaining))}`
-                      : `${formatINR(ccSum.overallBudgetRemaining)} left`}
-                  </span>
-                </div>
                 <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all ${
@@ -320,6 +381,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     }`}
                     style={{ width: `${pct}%` }}
                   />
+                </div>
+                <div className="flex justify-between text-[11px] font-mono-num text-slate-600 dark:text-slate-400">
+                  <span>{ccSum.overallBudgetPct}% used</span>
+                  <span>
+                    {isOver
+                      ? `Over by ${formatINR(Math.abs(ccSum.overallBudgetRemaining))}`
+                      : `${formatINR(ccSum.overallBudgetRemaining)} left`}
+                  </span>
                 </div>
               </div>
             )}
@@ -357,9 +426,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             return (
               <div
                 key={cat.id}
-                onClick={() => onNavigate('add-expense', cat.id)}
+                onClick={() => void openCategorySpends(cat)}
                 role="button"
                 tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void openCategorySpends(cat);
+                  }
+                }}
                 className="bg-white dark:bg-[#111827] border border-slate-200/80 dark:border-white/[0.08] rounded-2xl p-3 sm:p-3.5 flex flex-col justify-between hover:border-slate-300 dark:hover:border-white/20 hover:shadow-xs transition-all active:scale-[0.98] cursor-pointer"
               >
                 <div className="space-y-1">
@@ -513,8 +588,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 return (
                 <div
                   key={tx.uid}
-                  onClick={() => onNavigate('history')}
-                  className="p-3.5 hover:bg-slate-50 dark:hover:bg-white/[0.03] active:bg-slate-100 dark:active:bg-white/[0.05] cursor-pointer transition-colors flex items-center justify-between gap-3 text-xs"
+                  className="p-3.5 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
@@ -583,6 +657,96 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
       </section>
+
+      {/* Category Spends Detail Bottom Sheet */}
+      {categorySheetCat && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className="fixed inset-0"
+            onClick={() => setCategorySheetCat(null)}
+            aria-hidden="true"
+          />
+          <div className="relative w-full sm:max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-[28px] sm:rounded-2xl p-5 pt-3 sm:pt-5 space-y-4 shadow-2xl max-h-[82dvh] flex flex-col z-10 pb-safe">
+            <div className="w-12 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden shrink-0" />
+            <div className="flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {categorySheetCat.name}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {monthLabel} • Spent{' '}
+                  <strong className="font-mono-num text-slate-900 dark:text-white">
+                    {formatINR(
+                      selectedMonth === 'all'
+                        ? categorySheetCat.spent_amount
+                        : categorySheetCat.spent_in_period || 0
+                    )}
+                  </strong>
+                  {categorySheetCat.monthly_budget > 0
+                    ? ` of ${formatINR(categorySheetCat.monthly_budget)} cap`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCategorySheetCat(null)}
+                className="p-2 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto -mx-1 px-1">
+              {loadingCategorySheet && categorySheetItems.length === 0 ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Loading expenses...</span>
+                </div>
+              ) : categorySheetItems.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No expenses recorded in {categorySheetCat.name} for {monthLabel}.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                  {categorySheetItems.map((item) => {
+                    const isCard = Boolean(item.credit_card_id);
+                    const accountText = isCard
+                      ? `${item.card_name || 'Card'}${item.card_last4 ? ` ••${item.card_last4}` : ''}`
+                      : item.bank_name || 'Bank';
+                    return (
+                      <div key={item.id} className="py-3 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
+                            <span className="truncate">{item.description || categorySheetCat.name}</span>
+                            {isCard && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
+                                Card
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                            {formatDateShort(item.expense_date)} • {accountText}
+                            {item.subcategory ? ` • ${item.subcategory}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-bold font-mono-num text-rose-600 dark:text-rose-400 text-sm">
+                            -{formatINR(item.amount)}
+                          </div>
+                          <div className="text-[11px] font-mono-num text-slate-400">
+                            {item.tx_code}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
