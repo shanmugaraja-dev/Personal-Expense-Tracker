@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
   X,
@@ -59,6 +59,7 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
   const [parsedItems, setParsedItems] = useState<AiParsedExpenseItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const lastParseRef = useRef<{ sig: string; items: AiParsedExpenseItem[] } | null>(null);
 
   useEffect(() => {
     if (apiKey) {
@@ -71,7 +72,16 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
   if (!isOpen) return null;
 
   const handleParse = async () => {
-    if (!inputText.trim()) return;
+    const trimmed = inputText.trim();
+    if (!trimmed) return;
+    const todayStr = todayISO();
+    const sig = `${trimmed}|${todayStr}`;
+    if (lastParseRef.current && lastParseRef.current.sig === sig && lastParseRef.current.items.length > 0) {
+      setParseError(null);
+      setSaveSuccess(null);
+      setParsedItems(lastParseRef.current.items);
+      return;
+    }
 
     setParsing(true);
     setParseError(null);
@@ -87,15 +97,17 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
         {
           method: 'POST',
           body: JSON.stringify({
-            text: inputText.trim(),
-            clientDate: todayISO(),
+            text: trimmed,
+            clientDate: todayStr,
             clientDay,
+            includeBalances: true,
             apiKey: apiKey.trim() || undefined,
           }),
         }
       );
 
       if (res.items && res.items.length > 0) {
+        lastParseRef.current = { sig, items: res.items };
         setParsedItems(res.items);
       } else {
         setParseError('No expenses could be detected in the text. Try writing like "tea 20" or "groceries 500".');
@@ -222,14 +234,15 @@ export const QuickAiExpenseModal: React.FC<QuickAiExpenseModalProps> = ({
       });
 
       setSaveSuccess(`Successfully recorded ${parsedItems.length} expenses totaling ${formatINR(totalParsedAmount)}!`);
-      await onSuccess();
+      lastParseRef.current = null;
+      void onSuccess();
 
       setTimeout(() => {
         setParsedItems([]);
         setInputText('');
         setSaveSuccess(null);
         onClose();
-      }, 1200);
+      }, 450);
     } catch (err: any) {
       setParseError(err?.message || 'Failed to save batch expenses.');
     } finally {

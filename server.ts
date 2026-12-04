@@ -3918,14 +3918,106 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       }
 
       const createdTransactions = await db.transaction(async () => {
-        const results: Array<{ id: number; tx_code: string; description: string; amount: number; type: string }> = [];
         const now = new Date().toISOString();
 
-        // Track running balances in memory for the transaction
-        const bankBalances = new Map<number, { current_balance: number; bank_name: string }>();
-        const cardBalances = new Map<number, { current_outstanding: number; credit_limit: number; card_name: string }>();
-        const catBalances = new Map<number, { remaining: number; name: string }>();
+        // Single upfront readBatch loads all validation context and existing tx codes
+        const hasIncomeItems = items.some((it: any) => it?.type === 'income');
+        const hasExpenseItems = items.some((it: any) => it?.type !== 'income');
 
+        const preloadStmts: Array<{ sql: string; args?: any[] }> = [
+          {
+            sql: `SELECT id, bank_name, current_balance FROM bank_accounts WHERE user_id = ?`,
+            args: [userId],
+          },
+          {
+            sql: `SELECT id, card_name, credit_limit, current_outstanding FROM credit_cards WHERE user_id = ?`,
+            args: [userId],
+          },
+          {
+            sql: `SELECT id, name FROM categories WHERE user_id = ?`,
+            args: [userId],
+          },
+          ...(hasIncomeItems
+            ? [{ sql: `SELECT tx_code FROM income_transactions WHERE user_id = ?`, args: [userId] }]
+            : []),
+          ...(hasExpenseItems
+            ? [{ sql: `SELECT tx_code FROM expense_transactions WHERE user_id = ?`, args: [userId] }]
+            : []),
+        ];
+
+        const preloaded = await db.readBatch(preloadStmts);
+        let idxOffset = 3;
+        const incCodes = hasIncomeItems
+          ? ((preloaded[idxOffset++] || []) as Array<{ tx_code: string }>).map((r) => r.tx_code)
+          : [];
+        const expCodes = hasExpenseItems
+          ? ((preloaded[idxOffset++] || []) as Array<{ tx_code: string }>).map((r) => r.tx_code)
+          : [];
+
+        const makeCodeAllocator = (prefix: 'INC' | 'EXP', existingCodes: string[]) => {
+          const used = new Set(existingCodes);
+          let nextNum = existingCodes.length + 1;
+          return () => {
+            while (true) {
+              const candidate = `${prefix}-${String(nextNum).padStart(4, '0')}`;
+              nextNum += 1;
+              if (!used.has(candidate)) {
+                used.add(candidate);
+                return candidate;
+              }
+            }
+          };
+        };
+
+        const allocIncCode = makeCodeAllocator('INC', incCodes);
+        const allocExpCode = makeCodeAllocator('EXP', expCodes);
+
+        const bankBalances = new Map<number, { current_balance: number; bank_name: string }>(
+          ((preloaded[0] || []) as Array<{ id: number; bank_name: string; current_balance: number }>).map(
+            (b) => [Number(b.id), { current_balance: roundMoney(b.current_balance), bank_name: b.bank_name }]
+          )
+        );
+        const cardBalances = new Map<
+          number,
+          { current_outstanding: number; credit_limit: number; card_name: string }
+        >(
+          (
+            (preloaded[1] || []) as Array<{
+              id: number;
+              card_name: string;
+              credit_limit: number;
+              current_outstanding: number;
+            }>
+          ).map((c) => [
+            Number(c.id),
+            {
+              current_outstanding: roundMoney(c.current_outstanding),
+              credit_limit: roundMoney(c.credit_limit),
+              card_name: c.card_name,
+            },
+          ])
+        );
+        const categoryNames = new Map<number, string>(
+          ((preloaded[2] || []) as Array<{ id: number; name: string }>).map((c) => [Number(c.id), c.name])
+        );
+
+        const touchedBankIds = new Set<number>();
+        const touchedCardIds = new Set<number>();
+
+        const insertStmts: Array<{ sql: string; args?: any[] }> = [];
+        const planned: Array<{
+          type: 'income' | 'expense';
+          txCode: string;
+          txDate: string;
+          month: string;
+          bankAccountId: number | null;
+          categoryId: number | null;
+          amount: number;
+          description: string;
+          ledgerSummary: string;
+        }> = [];
+
+        // Pure in-memory validation & statement planning (0 DB roundtrips)
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
           const isIncome = item.type === 'income';
@@ -3955,76 +4047,35 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
           let bankState: { current_balance: number; bank_name: string } | null = null;
           if (!useCard) {
-            if (!bankBalances.has(bankAccountId)) {
-              const bankRow = (await db
-                .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-                .get(bankAccountId, userId)) as BankAccountRow | undefined;
-              if (!bankRow) {
-                throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
-              }
-              bankBalances.set(bankAccountId, {
-                current_balance: bankRow.current_balance,
-                bank_name: bankRow.bank_name,
-              });
+            bankState = bankBalances.get(bankAccountId) || null;
+            if (!bankState) {
+              throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
             }
-            bankState = bankBalances.get(bankAccountId)!;
           }
 
           if (isIncome) {
             const source = (typeof item.source === 'string' && item.source.trim()) || description || 'Salary';
-            const txCode = await generateTxCode(db, userId, 'INC');
+            const txCode = allocIncCode();
+            bankState!.current_balance = roundMoney(bankState!.current_balance + amount);
+            touchedBankIds.add(bankAccountId);
 
-            const incRes = await db
-              .prepare(
-                `INSERT INTO income_transactions (user_id, tx_code, income_date, month, source, total_amount, unallocated_amount, bank_account_id, notes, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-              )
-              .run(
-                userId,
-                txCode,
-                txDate,
-                month,
-                source,
-                amount,
-                amount, // unallocated initially
-                bankAccountId,
-                notes,
-                now,
-                now
-              );
-
-            const incomeId = Number(incRes.lastInsertRowid);
-            const nextBankBal = roundMoney(bankState!.current_balance + amount);
-            bankState!.current_balance = nextBankBal;
-
-            await db.prepare(
-              `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-            ).run(nextBankBal, now, bankAccountId, userId);
-
-            await db.prepare(
-              `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-               VALUES (?, 'INCOME', 'income_transactions', ?, ?, ?, ?, ?, NULL, ?, 'CREDIT', ?, ?)`
-            ).run(
-              userId,
-              incomeId,
+            insertStmts.push({
+              sql: `INSERT INTO income_transactions (user_id, tx_code, income_date, month, source, total_amount, unallocated_amount, bank_account_id, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              args: [userId, txCode, txDate, month, source, amount, amount, bankAccountId, notes, now, now],
+            });
+            planned.push({
+              type: 'income',
               txCode,
               txDate,
               month,
               bankAccountId,
+              categoryId: null,
               amount,
-              `Income (${source}) credited to ${bankState!.bank_name}`,
-              now
-            );
-
-            results.push({
-              id: incomeId,
-              tx_code: txCode,
               description: source,
-              amount,
-              type: 'income',
+              ledgerSummary: `Income (${source}) credited to ${bankState!.bank_name}`,
             });
           } else {
-            // Expense item
             const categoryId = Number(item.category_id);
             const subcategory = typeof item.subcategory === 'string' ? item.subcategory.trim() : '';
             if (!Number.isInteger(categoryId) || categoryId <= 0) {
@@ -4033,35 +4084,16 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
             if (!description) {
               throw new HttpError(400, `Item #${i + 1}: Expense description is required.`);
             }
-
-            // Category balance check
-            if (!catBalances.has(categoryId)) {
-              const catRow = await getCategoryBalance(db, userId, categoryId);
-              if (!catRow) {
-                throw new HttpError(404, `Item #${i + 1}: Category not found.`);
-              }
-              catBalances.set(categoryId, {
-                remaining: catRow.remaining,
-                name: catRow.name,
-              });
+            const catName = categoryNames.get(categoryId);
+            if (!catName) {
+              throw new HttpError(404, `Item #${i + 1}: Category not found.`);
             }
-            const catState = catBalances.get(categoryId)!;
 
             if (useCard) {
-              if (!cardBalances.has(rawCardId)) {
-                const cardRow = (await db
-                  .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
-                  .get(rawCardId, userId)) as CreditCardRow | undefined;
-                if (!cardRow) {
-                  throw new HttpError(404, `Item #${i + 1}: Credit card not found.`);
-                }
-                cardBalances.set(rawCardId, {
-                  current_outstanding: cardRow.current_outstanding,
-                  credit_limit: cardRow.credit_limit,
-                  card_name: cardRow.card_name,
-                });
+              const cardState = cardBalances.get(rawCardId);
+              if (!cardState) {
+                throw new HttpError(404, `Item #${i + 1}: Credit card not found.`);
               }
-              const cardState = cardBalances.get(rawCardId)!;
               const avail = roundMoney(cardState.credit_limit - cardState.current_outstanding);
               if (cardState.credit_limit > 0 && avail < amount) {
                 throw new HttpError(
@@ -4069,59 +4101,25 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
                   `Exceeds available credit limit on "${cardState.card_name}" for "${description}". Available: ${formatINR(Math.max(0, avail))}, Expense: ${formatINR(amount)}.`
                 );
               }
-
-              const txCode = await generateTxCode(db, userId, 'EXP');
-              const expRes = await db
-                .prepare(
-                  `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`
-                )
-                .run(
-                  userId,
-                  txCode,
-                  txDate,
-                  month,
-                  categoryId,
-                  subcategory,
-                  amount,
-                  rawCardId,
-                  description,
-                  notes,
-                  now,
-                  now
-                );
-
-              const expenseId = Number(expRes.lastInsertRowid);
+              const txCode = allocExpCode();
               cardState.current_outstanding = roundMoney(cardState.current_outstanding + amount);
-              catState.remaining = roundMoney(catState.remaining - amount);
+              touchedCardIds.add(rawCardId);
 
-              await db
-                .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
-                .run(cardState.current_outstanding, now, rawCardId, userId);
-
-              await db
-                .prepare(
-                  `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-                   VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, NULL, ?, ?, 'DEBIT', ?, ?)`
-                )
-                .run(
-                  userId,
-                  expenseId,
-                  txCode,
-                  txDate,
-                  month,
-                  categoryId,
-                  amount,
-                  `${catState.name}: ${description} (${cardState.card_name})`,
-                  now
-                );
-
-              results.push({
-                id: expenseId,
-                tx_code: txCode,
-                description,
-                amount,
+              insertStmts.push({
+                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`,
+                args: [userId, txCode, txDate, month, categoryId, subcategory, amount, rawCardId, description, notes, now, now],
+              });
+              planned.push({
                 type: 'expense',
+                txCode,
+                txDate,
+                month,
+                bankAccountId: null,
+                categoryId,
+                amount,
+                description,
+                ledgerSummary: `${catName}: ${description} (${cardState.card_name})`,
               });
             } else {
               if (bankState!.current_balance < amount) {
@@ -4130,64 +4128,86 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
                   `Insufficient bank balance in "${bankState!.bank_name}" for "${description}". Available: ${formatINR(bankState!.current_balance)}, Expense: ${formatINR(amount)}.`
                 );
               }
+              const txCode = allocExpCode();
+              bankState!.current_balance = roundMoney(bankState!.current_balance - amount);
+              touchedBankIds.add(bankAccountId);
 
-              const txCode = await generateTxCode(db, userId, 'EXP');
-              const expRes = await db
-                .prepare(
-                  `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`
-                )
-                .run(
-                  userId,
-                  txCode,
-                  txDate,
-                  month,
-                  categoryId,
-                  subcategory,
-                  amount,
-                  bankAccountId,
-                  description,
-                  notes,
-                  now,
-                  now
-                );
-
-              const expenseId = Number(expRes.lastInsertRowid);
-              const nextBankBal = roundMoney(bankState!.current_balance - amount);
-              bankState!.current_balance = nextBankBal;
-              catState.remaining = roundMoney(catState.remaining - amount);
-
-              await db.prepare(
-                `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-              ).run(nextBankBal, now, bankAccountId, userId);
-
-              await db.prepare(
-                `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-                 VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
-              ).run(
-                userId,
-                expenseId,
+              insertStmts.push({
+                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`,
+                args: [userId, txCode, txDate, month, categoryId, subcategory, amount, bankAccountId, description, notes, now, now],
+              });
+              planned.push({
+                type: 'expense',
                 txCode,
                 txDate,
                 month,
                 bankAccountId,
                 categoryId,
                 amount,
-                `${catState.name}: ${description} (${bankState!.bank_name})`,
-                now
-              );
-
-              results.push({
-                id: expenseId,
-                tx_code: txCode,
                 description,
-                amount,
-                type: 'expense',
+                ledgerSummary: `${catName}: ${description} (${bankState!.bank_name})`,
               });
             }
           }
         }
 
+        // Batch 1: Insert all income & expense rows in 1 roundtrip
+        const insertResults = await db.writeBatch(insertStmts);
+
+        // Batch 2: Insert all ledger rows + 1 final balance update per touched bank/card in 1 roundtrip
+        const finalizeStmts: Array<{ sql: string; args?: any[] }> = [];
+        const results: Array<{ id: number; tx_code: string; description: string; amount: number; type: string }> = [];
+
+        for (let i = 0; i < planned.length; i++) {
+          const p = planned[i];
+          const rowId = Number(insertResults[i]?.lastInsertRowid || 0);
+          const isInc = p.type === 'income';
+          finalizeStmts.push({
+            sql: `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            args: [
+              userId,
+              isInc ? 'INCOME' : 'EXPENSE',
+              isInc ? 'income_transactions' : 'expense_transactions',
+              rowId,
+              p.txCode,
+              p.txDate,
+              p.month,
+              p.bankAccountId,
+              p.categoryId,
+              p.amount,
+              isInc ? 'CREDIT' : 'DEBIT',
+              p.ledgerSummary,
+              now,
+            ],
+          });
+          results.push({
+            id: rowId,
+            tx_code: p.txCode,
+            description: p.description,
+            amount: p.amount,
+            type: p.type,
+          });
+        }
+
+        for (const bankId of touchedBankIds) {
+          const bState = bankBalances.get(bankId)!;
+          finalizeStmts.push({
+            sql: `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+            args: [bState.current_balance, now, bankId, userId],
+          });
+        }
+
+        for (const cardId of touchedCardIds) {
+          const cState = cardBalances.get(cardId)!;
+          finalizeStmts.push({
+            sql: `UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
+            args: [cState.current_outstanding, now, cardId, userId],
+          });
+        }
+
+        await db.batch(finalizeStmts);
         return results;
       });
 
@@ -4212,11 +4232,26 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
   // AI Parse Expenses Endpoint
   let preferredFastGeminiModel: string | null = null;
+  const aiClientCache = new Map<string, GoogleGenAI>();
+  function getGenAiClient(key: string): GoogleGenAI {
+    let client = aiClientCache.get(key);
+    if (!client) {
+      if (aiClientCache.size >= 50) {
+        const oldest = aiClientCache.keys().next().value;
+        if (oldest) aiClientCache.delete(oldest);
+      }
+      client = new GoogleGenAI({ apiKey: key });
+      aiClientCache.set(key, client);
+    }
+    return client;
+  }
+
   app.post('/api/ai/parse-expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       const userId = req.user!.id;
       const rawText = typeof req.body.text === 'string' ? req.body.text.trim() : '';
+      const includeBalances = req.body.includeBalances === true;
 
       if (!rawText) {
         throw new HttpError(400, 'Please provide expense text to parse.');
@@ -4243,26 +4278,11 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         : new Date().toISOString().slice(0, 10);
       const clientDay = typeof req.body.clientDay === 'string' ? req.body.clientDay : 'Today';
 
-      // Single-roundtrip DB batch for all categories, balances, income sources, banks & credit cards
-      const aiBatch = await db.readBatch([
+      // Single-roundtrip DB batch (skip full-table balance SUM scans unless includeBalances is requested)
+      const aiStmts: Array<{ sql: string; args?: any[] }> = [
         {
           sql: `SELECT id, name, is_default, COALESCE(notes, '') AS notes, COALESCE(monthly_budget, 0) AS monthly_budget, created_at
                 FROM categories WHERE user_id = ? ORDER BY is_default DESC, id ASC`,
-          args: [userId],
-        },
-        {
-          sql: `SELECT ia.category_id, SUM(ia.amount) AS total
-                FROM income_allocations ia
-                JOIN categories c ON c.id = ia.category_id
-                WHERE c.user_id = ?
-                GROUP BY ia.category_id`,
-          args: [userId],
-        },
-        {
-          sql: `SELECT category_id, SUM(amount) AS total
-                FROM expense_transactions
-                WHERE user_id = ?
-                GROUP BY category_id`,
           args: [userId],
         },
         {
@@ -4277,18 +4297,46 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           sql: `SELECT id, card_name, COALESCE(last4, '') AS last4, credit_limit, current_outstanding FROM credit_cards WHERE user_id = ? ORDER BY id ASC`,
           args: [userId],
         },
-      ]);
+      ];
+      if (includeBalances) {
+        aiStmts.push(
+          {
+            sql: `SELECT ia.category_id, SUM(ia.amount) AS total
+                  FROM income_allocations ia
+                  JOIN categories c ON c.id = ia.category_id
+                  WHERE c.user_id = ?
+                  GROUP BY ia.category_id`,
+            args: [userId],
+          },
+          {
+            sql: `SELECT category_id, SUM(amount) AS total
+                  FROM expense_transactions
+                  WHERE user_id = ?
+                  GROUP BY category_id`,
+            args: [userId],
+          }
+        );
+      }
 
-      const catSummaries = buildCategorySummaries(
-        aiBatch[0] || [],
-        (aiBatch[1] || []) as Array<{ category_id: number; total: number }>,
-        (aiBatch[2] || []) as Array<{ category_id: number; total: number }>,
-        [],
-        false
-      );
-      const incCategories = (aiBatch[3] || []) as Array<{ id: number; name: string }>;
+      const aiBatch = await db.readBatch(aiStmts);
+      const catSummaries = includeBalances
+        ? buildCategorySummaries(
+            aiBatch[0] || [],
+            (aiBatch[4] || []) as Array<{ category_id: number; total: number }>,
+            (aiBatch[5] || []) as Array<{ category_id: number; total: number }>,
+            [],
+            false
+          )
+        : ((aiBatch[0] || []) as Array<any>).map((c) => ({
+            ...c,
+            allocated_amount: 0,
+            spent_amount: 0,
+            spent_in_period: 0,
+            remaining_balance: 0,
+          }));
+      const incCategories = (aiBatch[1] || []) as Array<{ id: number; name: string }>;
       const incomeSourcesList = incCategories.map((c) => c.name);
-      const bankAccounts = (aiBatch[4] || []) as Array<{
+      const bankAccounts = (aiBatch[2] || []) as Array<{
         id: number;
         bank_name: string;
         nickname: string;
@@ -4299,7 +4347,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         throw new HttpError(400, 'Please create at least one bank account before recording transactions.');
       }
 
-      const creditCards = (aiBatch[5] || []) as Array<{
+      const creditCards = (aiBatch[3] || []) as Array<{
         id: number;
         card_name: string;
         last4: string;
@@ -4328,26 +4376,27 @@ Input:
 ${rawText}
 """`;
 
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = getGenAiClient(apiKey);
       const schemaConfig = {
         responseMimeType: 'application/json',
+        temperature: 0,
+        maxOutputTokens: 1024,
         responseSchema: {
           type: Type.ARRAY,
-          description: 'List of parsed transactions (expenses and income)',
           items: {
             type: Type.OBJECT,
             properties: {
-              type: { type: Type.STRING, description: "'expense' or 'income'" },
-              description: { type: Type.STRING, description: 'Brief description' },
-              amount: { type: Type.NUMBER, description: 'Positive transaction amount in INR' },
-              source: { type: Type.STRING, description: 'Income source/category if income' },
-              categoryId: { type: Type.INTEGER, description: 'ID of matched category if expense' },
-              categoryName: { type: Type.STRING, description: 'Name of matched category if expense' },
-              subcategory: { type: Type.STRING, description: 'Optional subcategory tag if expense' },
-              paymentMethod: { type: Type.STRING, description: "'BANK' or 'CREDIT_CARD'" },
-              bankAccountId: { type: Type.INTEGER, description: 'Target bank account ID' },
-              creditCardId: { type: Type.INTEGER, description: 'Credit card ID if paid by credit card' },
-              date: { type: Type.STRING, description: 'Date in YYYY-MM-DD format' },
+              type: { type: Type.STRING },
+              description: { type: Type.STRING },
+              amount: { type: Type.NUMBER },
+              source: { type: Type.STRING },
+              categoryId: { type: Type.INTEGER },
+              categoryName: { type: Type.STRING },
+              subcategory: { type: Type.STRING },
+              paymentMethod: { type: Type.STRING },
+              bankAccountId: { type: Type.INTEGER },
+              creditCardId: { type: Type.INTEGER },
+              date: { type: Type.STRING },
             },
             required: ['type', 'description', 'amount', 'bankAccountId', 'date'],
           },

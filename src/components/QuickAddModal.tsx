@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   MinusCircle,
@@ -371,9 +371,20 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [apiKey] = useState(() => localStorage.getItem('user_gemini_api_key') || '');
   const [aiParsing, setAiParsing] = useState(false);
   const [parsedAiItems, setParsedAiItems] = useState<AiParsedExpenseItem[]>([]);
+  const lastAiParseRef = useRef<{ sig: string; items: AiParsedExpenseItem[] } | null>(null);
 
   const handleParseAi = async () => {
-    if (!aiText.trim()) return;
+    const trimmed = aiText.trim();
+    if (!trimmed) return;
+    const todayStr = todayISO();
+    const sig = `${trimmed}|${todayStr}`;
+    if (lastAiParseRef.current && lastAiParseRef.current.sig === sig && lastAiParseRef.current.items.length > 0) {
+      setError(null);
+      setSuccess(null);
+      setParsedAiItems(lastAiParseRef.current.items);
+      return;
+    }
+
     setAiParsing(true);
     setError(null);
     setSuccess(null);
@@ -388,8 +399,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         {
           method: 'POST',
           body: JSON.stringify({
-            text: aiText.trim(),
-            clientDate: todayISO(),
+            text: trimmed,
+            clientDate: todayStr,
             clientDay,
             apiKey: apiKey.trim() || undefined,
           }),
@@ -397,6 +408,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       );
 
       if (res.items && res.items.length > 0) {
+        lastAiParseRef.current = { sig, items: res.items };
         setParsedAiItems(res.items);
       } else {
         setError('Could not detect any expenses or incomes. Try e.g. "salary 75000, petrol 500, groceries 1200".');
@@ -436,7 +448,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         createdCount: number;
         totalAmount: number;
         transactions: any[];
-      }>('/api/ai/batch-expenses', {
+      }>('/api/expenses/batch', {
         method: 'POST',
         body: JSON.stringify({ items: payload }),
       });
@@ -444,11 +456,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setSuccess(`Saved ${res.createdCount} item(s) totaling ${formatINR(res.totalAmount)}.`);
       setParsedAiItems([]);
       setAiText('');
+      lastAiParseRef.current = null;
       hapticSuccess();
-      await onSuccess();
+      void onSuccess();
       setTimeout(() => {
         onClose();
-      }, 700);
+      }, 350);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save parsed transactions.');
     } finally {

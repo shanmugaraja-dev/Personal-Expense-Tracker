@@ -434,16 +434,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
             )}
-
-            <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between text-[11px]">
-              <span className="text-slate-500 dark:text-slate-400">
-                {monthLabel} card activity
-              </span>
-              <span className="font-semibold text-indigo-600 dark:text-indigo-400 inline-flex items-center gap-0.5">
-                <span>Statement</span>
-                <ArrowUpRight className="w-3 h-3" />
-              </span>
-            </div>
           </div>
         );
       })()}

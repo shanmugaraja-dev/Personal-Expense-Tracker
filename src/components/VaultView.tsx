@@ -702,22 +702,16 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
                   <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-white/[0.06] flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
                     <span className="font-mono-num">Opening: {formatINR(b.opening_balance)}</span>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-0.5">
-                        <span>Statement</span>
-                        <ArrowUpRight className="w-3 h-3" />
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenTransfer();
-                        }}
-                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline py-0.5"
-                      >
-                        Transfer
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenTransfer();
+                      }}
+                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline py-0.5"
+                    >
+                      Transfer
+                    </button>
                   </div>
                 </div>
               );

@@ -13,7 +13,6 @@ import {
   X,
   Loader2,
   RotateCcw,
-  ArrowUpRight,
   History,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
@@ -713,11 +712,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3 ml-auto">
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-0.5">
-                        <span>Statement</span>
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      </span>
+                    <div className="flex items-center gap-2 ml-auto">
                       {c.current_outstanding > 0 ? (
                         <button
                           type="button"

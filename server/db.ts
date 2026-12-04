@@ -74,6 +74,7 @@ export interface AppDb {
   run(sql: string, ...args: any[]): Promise<{ lastInsertRowid: number; changes: number }>;
   exec(sql: string): Promise<void>;
   batch(statements: Array<string | { sql: string; args?: any[] }>): Promise<void>;
+  writeBatch(statements: Array<{ sql: string; args?: any[] }>): Promise<Array<{ lastInsertRowid: number; changes: number }>>;
   readBatch(statements: Array<{ sql: string; args?: any[] }>): Promise<any[][]>;
   transaction<T>(fn: (tx: AppDb) => Promise<T>): Promise<T>;
   prepare(sql: string): PreparedStmt;
@@ -123,6 +124,22 @@ function wrapClient(c: Client | Transaction, isTx = false): AppDb {
       } else {
         await (c as Client).batch(normalized, 'write');
       }
+    },
+
+    async writeBatch(
+      statements: Array<{ sql: string; args?: any[] }>
+    ): Promise<Array<{ lastInsertRowid: number; changes: number }>> {
+      if (statements.length === 0) return [];
+      const activeTx = !isTx ? txStorage.getStore() : undefined;
+      if (activeTx) return activeTx.writeBatch(statements);
+      const normalized = statements.map((s) => ({ sql: s.sql, args: s.args ?? [] }));
+      const results = isTx
+        ? await (c as any).batch(normalized)
+        : await (c as Client).batch(normalized, 'write');
+      return results.map((r: any) => ({
+        lastInsertRowid: Number(r.lastInsertRowid || 0),
+        changes: Number(r.rowsAffected || 0),
+      }));
     },
 
     async readBatch(statements: Array<{ sql: string; args?: any[] }>): Promise<any[][]> {
