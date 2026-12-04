@@ -1,21 +1,36 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-export type Theme = 'light' | 'dark' | 'system';
+export type Theme = 'light' | 'dark-navy' | 'dark-nordic' | 'system';
+export type DarkVariant = 'navy' | 'nordic';
 
 interface ThemeContextType {
   theme: Theme;
   resolvedTheme: 'light' | 'dark';
+  resolvedDarkVariant: DarkVariant;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+function getSavedDarkVariant(): DarkVariant {
+  try {
+    const saved = localStorage.getItem('rupee_dark_variant');
+    if (saved === 'nordic') return 'nordic';
+  } catch {
+    // ignore
+  }
+  return 'navy';
+}
+
 function getSavedTheme(): Theme {
   try {
     const saved = localStorage.getItem('rupee_theme');
-    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+    if (saved === 'light' || saved === 'dark-navy' || saved === 'dark-nordic' || saved === 'system') {
       return saved;
+    }
+    if (saved === 'dark') {
+      return getSavedDarkVariant() === 'nordic' ? 'dark-nordic' : 'dark-navy';
     }
   } catch {
     // ignore
@@ -23,19 +38,27 @@ function getSavedTheme(): Theme {
   return 'system';
 }
 
-function resolveThemeValue(theme: Theme): 'light' | 'dark' {
-  if (theme === 'dark') return 'dark';
-  if (theme === 'light') return 'light';
+function resolveThemeState(
+  theme: Theme,
+  preferredDark: DarkVariant
+): { mode: 'light' | 'dark'; variant: DarkVariant } {
+  if (theme === 'dark-nordic') return { mode: 'dark', variant: 'nordic' };
+  if (theme === 'dark-navy') return { mode: 'dark', variant: 'navy' };
+  if (theme === 'light') return { mode: 'light', variant: preferredDark };
   if (typeof window !== 'undefined' && window.matchMedia) {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    return {
+      mode: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+      variant: preferredDark,
+    };
   }
-  return 'light';
+  return { mode: 'light', variant: preferredDark };
 }
 
-function applyThemeToDom(isDark: boolean): void {
+function applyThemeToDom(isDark: boolean, variant: DarkVariant): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.classList.toggle('dark', isDark);
+  root.classList.toggle('dark-nordic', isDark && variant === 'nordic');
   root.style.colorScheme = isDark ? 'dark' : 'light';
   try {
     let metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -44,17 +67,21 @@ function applyThemeToDom(isDark: boolean): void {
       metaTheme.setAttribute('name', 'theme-color');
       document.head.appendChild(metaTheme);
     }
-    metaTheme.setAttribute('content', isDark ? '#090d16' : '#f3f0e8');
+    metaTheme.setAttribute(
+      'content',
+      isDark ? (variant === 'nordic' ? '#131b2e' : '#090d16') : '#f3f0e8'
+    );
   } catch {
     // ignore
   }
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [preferredDark, setPreferredDark] = useState<DarkVariant>(() => getSavedDarkVariant());
   const [theme, setThemeState] = useState<Theme>(() => getSavedTheme());
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => {
-    const initial = resolveThemeValue(getSavedTheme());
-    applyThemeToDom(initial === 'dark');
+  const [resolved, setResolved] = useState<{ mode: 'light' | 'dark'; variant: DarkVariant }>(() => {
+    const initial = resolveThemeState(getSavedTheme(), getSavedDarkVariant());
+    applyThemeToDom(initial.mode === 'dark', initial.variant);
     return initial;
   });
 
@@ -62,21 +89,34 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
     const updateResolved = () => {
-      const next = resolveThemeValue(theme);
-      setResolvedTheme(next);
-      applyThemeToDom(next === 'dark');
+      const next = resolveThemeState(theme, preferredDark);
+      setResolved(next);
+      applyThemeToDom(next.mode === 'dark', next.variant);
     };
 
     updateResolved();
     mediaQuery.addEventListener('change', updateResolved);
     return () => mediaQuery.removeEventListener('change', updateResolved);
-  }, [theme]);
+  }, [theme, preferredDark]);
 
   const setTheme = (newTheme: Theme) => {
+    let nextPreferred = preferredDark;
+    if (newTheme === 'dark-nordic') nextPreferred = 'nordic';
+    else if (newTheme === 'dark-navy') nextPreferred = 'navy';
+
+    if (nextPreferred !== preferredDark) {
+      setPreferredDark(nextPreferred);
+      try {
+        localStorage.setItem('rupee_dark_variant', nextPreferred);
+      } catch {
+        // ignore
+      }
+    }
+
     setThemeState(newTheme);
-    const next = resolveThemeValue(newTheme);
-    setResolvedTheme(next);
-    applyThemeToDom(next === 'dark');
+    const next = resolveThemeState(newTheme, nextPreferred);
+    setResolved(next);
+    applyThemeToDom(next.mode === 'dark', next.variant);
     try {
       localStorage.setItem('rupee_theme', newTheme);
     } catch {
@@ -85,11 +125,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const toggleTheme = () => {
-    setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
+    if (resolved.mode === 'dark') {
+      setTheme('light');
+    } else {
+      setTheme(preferredDark === 'nordic' ? 'dark-nordic' : 'dark-navy');
+    }
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, resolvedTheme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider
+      value={{
+        theme,
+        resolvedTheme: resolved.mode,
+        resolvedDarkVariant: resolved.variant,
+        setTheme,
+        toggleTheme,
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );

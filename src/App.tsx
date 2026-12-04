@@ -33,6 +33,7 @@ import {
   hasOpenOverlay,
 } from './lib/backNav';
 import { hapticLight } from './lib/haptics';
+import { applyAppUpdateAndReload, checkForAppUpdate } from './lib/pwaUpdate';
 import { AppLogo } from './components/AppLogo';
 import { BottomSheetModal } from './components/BottomSheetModal';
 import { DashboardView } from './components/DashboardView';
@@ -135,9 +136,6 @@ export default function App() {
   const [vaultInitialTab, setVaultInitialTab] = useState<
     'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'
   >('accounts');
-  const [historyInitialCardId, setHistoryInitialCardId] = useState<number | 'all' | undefined>(undefined);
-  const [historyInitialBankId, setHistoryInitialBankId] = useState<number | undefined>(undefined);
-  const [historyInitialMonth, setHistoryInitialMonth] = useState<string | undefined>(undefined);
 
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -420,7 +418,7 @@ export default function App() {
       void import('./components/QuickAddModal');
     }, 50);
     return () => window.clearTimeout(timer);
-  }, [token, bootstrap?.user?.id, bootstrap?.needsSetup, widgetMode, isOnline]);
+  }, [token, bootstrap, widgetMode, isOnline]);
 
   const handleAuthenticated = useCallback(
     (nextToken: string, user: AuthUser, preloadedBootstrap?: BootstrapData) => {
@@ -471,11 +469,6 @@ export default function App() {
     if (page === 'vault') {
       setVaultInitialTab('accounts');
     }
-    if (page === 'history') {
-      setHistoryInitialCardId(undefined);
-      setHistoryInitialBankId(undefined);
-      setHistoryInitialMonth(undefined);
-    }
     setPreselectedCategoryId(categoryId);
     setActivePage(page);
     pushRouteState({
@@ -492,17 +485,11 @@ export default function App() {
       if (!route) {
         setActivePage('dashboard');
         setVaultInitialTab('accounts');
-        setHistoryInitialCardId(undefined);
-        setHistoryInitialBankId(undefined);
-        setHistoryInitialMonth(undefined);
         setPreselectedCategoryId(undefined);
         return;
       }
       setActivePage(route.page);
       setVaultInitialTab(route.vaultTab ?? 'accounts');
-      setHistoryInitialCardId(route.cardId);
-      setHistoryInitialBankId(route.bankId);
-      setHistoryInitialMonth(route.monthFilter);
       setPreselectedCategoryId(route.categoryId);
     });
   }, [widgetMode]);
@@ -601,8 +588,15 @@ export default function App() {
         setPullRefreshing(true);
         setPullDist(48);
         try {
-          await loadBootstrap(undefined, true);
+          const [, updateStatus] = await Promise.all([
+            loadBootstrap(undefined, true),
+            checkForAppUpdate(),
+          ]);
           setRefreshNonce((n) => n + 1);
+          if (updateStatus.updateAvailable) {
+            await applyAppUpdateAndReload();
+            return;
+          }
         } finally {
           setPullRefreshing(false);
           setPullDist(0);
@@ -987,13 +981,6 @@ export default function App() {
                 setActivePage('vault');
                 pushRouteState({ page: 'vault', vaultTab: 'cards' });
               }}
-              onViewCardActivity={(cardId, month) => {
-                setHistoryInitialBankId(undefined);
-                setHistoryInitialCardId(cardId);
-                setHistoryInitialMonth(month);
-                setActivePage('history');
-                pushRouteState({ page: 'history', cardId, monthFilter: month });
-              }}
               onMonthChange={(m) => { void loadBootstrap(m); }}
               onRefresh={loadBootstrap}
             />
@@ -1022,20 +1009,6 @@ export default function App() {
                 }}
                 onRefresh={loadBootstrap}
                 onOpenTransfer={() => openQuickAdd('transfer')}
-                onViewCardActivity={(cardId, month) => {
-                  setHistoryInitialBankId(undefined);
-                  setHistoryInitialCardId(cardId);
-                  setHistoryInitialMonth(month);
-                  setActivePage('history');
-                  pushRouteState({ page: 'history', cardId, monthFilter: month });
-                }}
-                onViewBankActivity={(bankId) => {
-                  setHistoryInitialCardId(undefined);
-                  setHistoryInitialMonth(undefined);
-                  setHistoryInitialBankId(bankId);
-                  setActivePage('history');
-                  pushRouteState({ page: 'history', bankId });
-                }}
               />
             )}
             {activePage === 'history' && (
@@ -1043,9 +1016,6 @@ export default function App() {
                 userId={bootstrap.user.id}
                 bankAccounts={bootstrap.bankAccounts}
                 creditCards={bootstrap.creditCards ?? []}
-                initialCardId={historyInitialCardId}
-                initialBankId={historyInitialBankId}
-                initialMonth={historyInitialMonth}
                 categories={bootstrap.categories}
                 refreshNonce={refreshNonce}
                 onRefreshBootstrap={loadBootstrap}

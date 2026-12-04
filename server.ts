@@ -1503,13 +1503,6 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         throw new HttpError(400, 'Invalid bank account ID.');
       }
 
-      const bank = (await db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(bankId, userId)) as BankAccountRow | undefined;
-      if (!bank) {
-        throw new HttpError(404, 'Bank account not found.');
-      }
-
       const monthParam = typeof req.query.month === 'string' ? req.query.month.trim() : 'all';
       const hasMonth = Boolean(monthParam && monthParam !== 'all' && isValidMonthStr(monthParam));
 
@@ -1534,6 +1527,10 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       const trfArgs = hasMonth ? [userId, bankId, bankId, monthParam] : [userId, bankId, bankId];
 
       const stmts: Array<{ sql: string; args?: any[] }> = [
+        {
+          sql: `SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`,
+          args: [bankId, userId],
+        },
         {
           sql: `SELECT id, tx_code, source, total_amount, income_date, month, COALESCE(notes, '') AS notes, created_at
                 FROM income_transactions
@@ -1588,7 +1585,11 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       }
 
       const results = await db.readBatch(stmts);
-      const incomes = (results[0] || []) as Array<{
+      const bank = (results[0]?.[0] || undefined) as BankAccountRow | undefined;
+      if (!bank) {
+        throw new HttpError(404, 'Bank account not found.');
+      }
+      const incomes = (results[1] || []) as Array<{
         id: number;
         tx_code: string;
         source: string;
@@ -1598,7 +1599,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         notes: string;
         created_at: string;
       }>;
-      const expenses = (results[1] || []) as Array<{
+      const expenses = (results[2] || []) as Array<{
         id: number;
         tx_code: string;
         description: string;
@@ -1610,7 +1611,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         created_at: string;
         category_name: string;
       }>;
-      const ccPayments = (results[2] || []) as Array<{
+      const ccPayments = (results[3] || []) as Array<{
         id: number;
         tx_code: string;
         amount: number;
@@ -1621,7 +1622,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         card_name: string;
         card_last4: string;
       }>;
-      const transfers = (results[3] || []) as Array<{
+      const transfers = (results[4] || []) as Array<{
         id: number;
         tx_code: string;
         from_bank_id: number;
@@ -1748,8 +1749,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       });
 
       let months: string[] = [];
-      if (hasMonth && results[4]) {
-        months = (results[4] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
+      if (hasMonth && results[5]) {
+        months = (results[5] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
       } else {
         const mSet = new Set<string>();
         for (const t of transactions) {
@@ -2231,24 +2232,6 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
   ) {
     const hasMonth = Boolean(monthParam && monthParam !== 'all' && isValidMonthStr(monthParam));
 
-    let singleCard: CreditCardRow | null = null;
-    let allCards: CreditCardRow[] = [];
-
-    if (cardId !== null) {
-      const found = (await db
-        .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
-        .get(cardId, userId)) as CreditCardRow | undefined;
-      if (!found) {
-        throw new HttpError(404, 'Credit card not found.');
-      }
-      singleCard = found;
-      allCards = [found];
-    } else {
-      allCards = (await db
-        .prepare(`SELECT * FROM credit_cards WHERE user_id = ? ORDER BY id ASC`)
-        .all(userId)) as CreditCardRow[];
-    }
-
     const expConds = ['e.user_id = ?'];
     const expArgs: any[] = [userId];
     if (cardId !== null) {
@@ -2274,6 +2257,15 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
 
     const stmts: Array<{ sql: string; args?: any[] }> = [
+      cardId !== null
+        ? {
+            sql: `SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`,
+            args: [cardId, userId],
+          }
+        : {
+            sql: `SELECT * FROM credit_cards WHERE user_id = ? ORDER BY id ASC`,
+            args: [userId],
+          },
       {
         sql: `SELECT e.id, e.tx_code, e.credit_card_id, cc.card_name, COALESCE(cc.last4, '') AS card_last4,
                      e.description, e.subcategory, e.amount, e.expense_date, e.month,
@@ -2312,7 +2304,14 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
 
     const results = await db.readBatch(stmts);
-    const expenses = (results[0] || []) as Array<{
+    const cardRows = (results[0] || []) as CreditCardRow[];
+    if (cardId !== null && cardRows.length === 0) {
+      throw new HttpError(404, 'Credit card not found.');
+    }
+    const singleCard: CreditCardRow | null = cardId !== null ? cardRows[0] : null;
+    const allCards: CreditCardRow[] = cardRows;
+
+    const expenses = (results[1] || []) as Array<{
       id: number;
       tx_code: string;
       credit_card_id: number;
@@ -2327,7 +2326,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       created_at: string;
       category_name: string;
     }>;
-    const payments = (results[1] || []) as Array<{
+    const payments = (results[2] || []) as Array<{
       id: number;
       tx_code: string;
       card_id: number;
@@ -2416,8 +2415,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     });
 
     let months: string[] = [];
-    if (hasMonth && results[2]) {
-      months = (results[2] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
+    if (hasMonth && results[3]) {
+      months = (results[3] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
     } else {
       const mSet = new Set<string>();
       for (const t of transactions) {
@@ -4212,6 +4211,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
   });
 
   // AI Parse Expenses Endpoint
+  let preferredFastGeminiModel: string | null = null;
   app.post('/api/ai/parse-expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
@@ -4243,24 +4243,63 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         : new Date().toISOString().slice(0, 10);
       const clientDay = typeof req.body.clientDay === 'string' ? req.body.clientDay : 'Today';
 
-      // Load user categories, income sources, and banks
-      const catSummaries = await getCategorySummaries(db, userId);
-      const incCategories = (await db
-        .prepare(`SELECT * FROM income_categories WHERE user_id = ? ORDER BY id ASC`)
-        .all(userId)) as Array<{ id: number; name: string }>;
-      const incomeSourcesList = incCategories.map((c) => c.name);
+      // Single-roundtrip DB batch for all categories, balances, income sources, banks & credit cards
+      const aiBatch = await db.readBatch([
+        {
+          sql: `SELECT id, name, is_default, COALESCE(notes, '') AS notes, COALESCE(monthly_budget, 0) AS monthly_budget, created_at
+                FROM categories WHERE user_id = ? ORDER BY is_default DESC, id ASC`,
+          args: [userId],
+        },
+        {
+          sql: `SELECT ia.category_id, SUM(ia.amount) AS total
+                FROM income_allocations ia
+                JOIN categories c ON c.id = ia.category_id
+                WHERE c.user_id = ?
+                GROUP BY ia.category_id`,
+          args: [userId],
+        },
+        {
+          sql: `SELECT category_id, SUM(amount) AS total
+                FROM expense_transactions
+                WHERE user_id = ?
+                GROUP BY category_id`,
+          args: [userId],
+        },
+        {
+          sql: `SELECT id, name FROM income_categories WHERE user_id = ? ORDER BY id ASC`,
+          args: [userId],
+        },
+        {
+          sql: `SELECT id, bank_name, nickname, current_balance FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`,
+          args: [userId],
+        },
+        {
+          sql: `SELECT id, card_name, COALESCE(last4, '') AS last4, credit_limit, current_outstanding FROM credit_cards WHERE user_id = ? ORDER BY id ASC`,
+          args: [userId],
+        },
+      ]);
 
-      const bankAccounts = (await db
-        .prepare(`SELECT id, bank_name, nickname, current_balance FROM bank_accounts WHERE user_id = ? ORDER BY id ASC`)
-        .all(userId)) as Array<{ id: number; bank_name: string; nickname: string; current_balance: number }>;
+      const catSummaries = buildCategorySummaries(
+        aiBatch[0] || [],
+        (aiBatch[1] || []) as Array<{ category_id: number; total: number }>,
+        (aiBatch[2] || []) as Array<{ category_id: number; total: number }>,
+        [],
+        false
+      );
+      const incCategories = (aiBatch[3] || []) as Array<{ id: number; name: string }>;
+      const incomeSourcesList = incCategories.map((c) => c.name);
+      const bankAccounts = (aiBatch[4] || []) as Array<{
+        id: number;
+        bank_name: string;
+        nickname: string;
+        current_balance: number;
+      }>;
 
       if (bankAccounts.length === 0) {
         throw new HttpError(400, 'Please create at least one bank account before recording transactions.');
       }
 
-      const creditCards = (await db
-        .prepare(`SELECT id, card_name, COALESCE(last4, '') AS last4, credit_limit, current_outstanding FROM credit_cards WHERE user_id = ? ORDER BY id ASC`)
-        .all(userId)) as Array<{
+      const creditCards = (aiBatch[5] || []) as Array<{
         id: number;
         card_name: string;
         last4: string;
@@ -4270,50 +4309,24 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
       const defaultBank = bankAccounts[0];
 
-      const prompt = `You are a financial assistant for an Indian personal finance app (RupeeLedger).
-Your job is to parse unstructured, shorthand, or multi-line financial text into structured JSON items, identifying whether each item is an EXPENSE or an INCOME.
+      const prompt = `Parse financial text for an Indian personal finance app (RupeeLedger) into JSON items ("expense" or "income").
 
-Reference Information:
-- Current Reference Date: ${clientDate}
-- Current Reference Day of Week: ${clientDay}
-- Default Bank Account ID: ${defaultBank.id} (${defaultBank.bank_name}${defaultBank.nickname ? ` - ${defaultBank.nickname}` : ''})
+Ref: Date=${clientDate} (${clientDay}), DefaultBankId=${defaultBank.id}
+Categories: ${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })))}
+IncomeSources: ${JSON.stringify(incomeSourcesList)}
+Banks: ${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nick: b.nickname })))}
+Cards: ${JSON.stringify(creditCards.map((c) => ({ id: c.id, name: c.card_name, last4: c.last4 })))}
 
-Available Expense Categories (For expenses, pick closest categoryId):
-${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })), null, 2)}
+Rules:
+- type: "income" (salary, received, bonus, dividend, refund, gift, rental) or "expense" (spent, paid, bought, bills, food, travel, etc).
+- income: set source (from IncomeSources or closest), description, paymentMethod="BANK", bankAccountId.
+- expense: set categoryId (closest from Categories), categoryName, short description, concise subcategory. If card/cc/card-name/last4 mentioned -> paymentMethod="CREDIT_CARD" & creditCardId; else paymentMethod="BANK" & bankAccountId (or default ${defaultBank.id}).
+- Resolve relative dates (today/omitted -> ${clientDate}, yesterday -> -1d, etc) as YYYY-MM-DD. Positive amount only.
 
-Available Income Sources (For income, pick closest source):
-${JSON.stringify(incomeSourcesList, null, 2)}
-
-Available Bank Accounts (Assign bankAccountId if mentioned or default ${defaultBank.id}):
-${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nickname: b.nickname })), null, 2)}
-
-Available Credit Cards (For expenses paid via card / "cc" / "credit card" / card name, set paymentMethod="CREDIT_CARD" and creditCardId):
-${JSON.stringify(creditCards.map((c) => ({ id: c.id, name: c.card_name, last4: c.last4 })), null, 2)}
-
-Instructions:
-1. Classify each item into type: "income" or "expense":
-   - "income": money received, salary credited, client payment, freelance payout, bonus, dividend, interest, cash gift received, refund, cashback, rental income.
-   - "expense": money spent, paid, bought, food, coffee, groceries, petrol, rent, bills, shopping, subscription, etc.
-2. For "income":
-   - Match "source" to one of the Available Income Sources (or "Salary", "Freelance", "Business", "Investment", "Bonus", "Refund", "Gift", "Other").
-   - "description" should state the income description (e.g. "Monthly Salary", "Freelance Design").
-   - Always use paymentMethod="BANK".
-3. For "expense":
-   - Match "categoryId" from Available Expense Categories.
-   - Extract "subcategory" if specific (e.g. "Tea", "Uber", "Groceries", "Dinner").
-   - If the text mentions a credit card (e.g. "credit card", "cc", card name, or last 4 digits matching Available Credit Cards), set paymentMethod="CREDIT_CARD" and matching creditCardId. Otherwise set paymentMethod="BANK" and bankAccountId.
-4. Resolve relative dates relative to Reference Date (${clientDate}, ${clientDay}):
-   - "today" or unspecified date -> ${clientDate}
-   - "yesterday" -> 1 day before ${clientDate}
-   - Exact dates -> YYYY-MM-DD.
-5. If a specific bank is mentioned (e.g. "to HDFC", "from SBI", "ICICI"), match its bankAccountId. Otherwise use ${defaultBank.id}.
-6. The amount must always be a positive number.
-
-User Input Text:
+Input:
 """
 ${rawText}
-"""
-`;
+"""`;
 
       const ai = new GoogleGenAI({ apiKey });
       const schemaConfig = {
@@ -4343,10 +4356,13 @@ ${rawText}
 
       const candidateModels = [
         process.env.GEMINI_MODEL,
+        preferredFastGeminiModel,
+        'gemini-2.5-flash-lite',
+        'gemini-2.5-flash',
+        'gemini-2.0-flash-lite',
+        'gemini-2.0-flash',
         'gemini-3.5-flash-lite',
         'gemini-3.1-flash-lite',
-        'gemini-3.7-flash',
-        'gemini-3.5-flash',
       ].filter(Boolean) as string[];
 
       const uniqueModels = Array.from(new Set(candidateModels));
@@ -4356,21 +4372,40 @@ ${rawText}
 
       for (const modelName of uniqueModels) {
         try {
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error(`Timeout: ${modelName} took longer than 15s`)), 15000)
-          );
-          const generatePromise = ai.models.generateContent({
-            model: modelName,
-            contents: prompt,
-            config: schemaConfig,
-          });
+          const runModel = async (withZeroThinking: boolean) => {
+            const timeoutPromise = new Promise((_, reject) =>
+              setTimeout(() => reject(new Error(`Timeout: ${modelName} took longer than 10s`)), 10000)
+            );
+            const generatePromise = ai.models.generateContent({
+              model: modelName,
+              contents: prompt,
+              config: withZeroThinking
+                ? { ...schemaConfig, thinkingConfig: { thinkingBudget: 0 } }
+                : schemaConfig,
+            });
+            return (await Promise.race([generatePromise, timeoutPromise])) as any;
+          };
 
-          response = (await Promise.race([generatePromise, timeoutPromise])) as any;
+          try {
+            response = await runModel(true);
+          } catch (thinkErr: any) {
+            const msg = String(thinkErr?.message || '');
+            if (msg.toLowerCase().includes('thinking')) {
+              response = await runModel(false);
+            } else {
+              throw thinkErr;
+            }
+          }
+
           if (response && response.text) {
+            preferredFastGeminiModel = modelName;
             break;
           }
         } catch (modelErr: any) {
           lastError = modelErr;
+          if (preferredFastGeminiModel === modelName) {
+            preferredFastGeminiModel = null;
+          }
           console.warn(`Model ${modelName} failed or timed out:`, modelErr?.message || modelErr);
         }
       }

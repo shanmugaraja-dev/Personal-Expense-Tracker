@@ -48,7 +48,6 @@ interface CreditCardsViewProps {
   payments: CreditCardPayment[];
   totalBankBalance: number;
   onRefresh: () => Promise<void>;
-  onViewCardActivity?: (cardId: number | 'all', month?: string) => void;
 }
 
 const NETWORKS = ['Visa', 'Mastercard', 'RuPay', 'Amex', 'Diners'];
@@ -61,7 +60,6 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   payments,
   totalBankBalance,
   onRefresh,
-  onViewCardActivity,
 }) => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -1221,7 +1219,6 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
           userId={userId}
           card={ledgerCard}
           onClose={() => setLedgerCard(null)}
-          onViewInActivity={onViewCardActivity}
         />
       )}
     </div>

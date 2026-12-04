@@ -14,9 +14,11 @@ import {
   AlertCircle,
   Download,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { useTheme } from '../lib/theme';
+import { applyAppUpdateAndReload, checkForAppUpdate } from '../lib/pwaUpdate';
 import { BottomSheetModal } from './BottomSheetModal';
 import {
   getSubscriptionStatus,
@@ -46,13 +48,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
   onSignOut,
   onLaunchWidget,
 }) => {
-  const { resolvedTheme, toggleTheme } = useTheme();
+  const { resolvedTheme, resolvedDarkVariant, setTheme } = useTheme();
 
   const [pushActive, setPushActive] = useState<boolean>(false);
   const [pushSupported, setPushSupported] = useState<boolean>(true);
   const [pushBlocked, setPushBlocked] = useState<boolean>(false);
   const [pushLoading, setPushLoading] = useState<boolean>(false);
   const [testPushLoading, setTestPushLoading] = useState<boolean>(false);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [installPrompt, setInstallPrompt] = useState<any>(() => getDeferredInstallPrompt());
   const [isStandalone, setIsStandalone] = useState<boolean>(false);
 
@@ -153,6 +156,24 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
     }
   };
 
+  const handleCheckAppUpdate = async () => {
+    setFeedback(null);
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForAppUpdate();
+      if (res.updateAvailable) {
+        setFeedback({ type: 'success', message: 'New version found! Updating app...' });
+        await applyAppUpdateAndReload();
+      } else {
+        setFeedback({ type: 'success', message: 'You are already on the latest version.' });
+      }
+    } catch {
+      setFeedback({ type: 'error', message: 'Unable to check for updates right now.' });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   const userDisplay = currentUser?.display_name || currentUser?.username || 'User';
 
   return (
@@ -221,41 +242,66 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
 
         {/* Settings Group */}
         <div className="space-y-2">
-          {/* Theme Row */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-800">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 rounded-xl bg-[#fcfbf8] dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
-                {resolvedTheme === 'dark' ? (
-                  <Moon className="w-4 h-4 text-indigo-400" />
-                ) : (
-                  <Sun className="w-4 h-4 text-amber-500" />
-                )}
+          {/* Theme Row (Light | Midnight Navy | Nordic Slate Blue) */}
+          <div className="p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-[#fcfbf8] dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 shadow-xs">
+                  {resolvedTheme === 'dark' ? (
+                    <Moon className={`w-4 h-4 ${resolvedDarkVariant === 'nordic' ? 'text-sky-400' : 'text-indigo-400'}`} />
+                  ) : (
+                    <Sun className="w-4 h-4 text-amber-500" />
+                  )}
+                </div>
+                <div>
+                  <span className="text-xs font-semibold text-slate-900 dark:text-white block">Theme</span>
+                  <span className="text-[10px] text-slate-600 dark:text-slate-400">
+                    {resolvedTheme === 'light'
+                      ? 'Warm Stone Light'
+                      : resolvedDarkVariant === 'nordic'
+                      ? 'Nordic Slate Blue'
+                      : 'Midnight Navy'}
+                  </span>
+                </div>
               </div>
-              <span className="text-xs font-semibold text-slate-900 dark:text-white">Theme</span>
             </div>
 
-            <div className="flex items-center p-0.5 bg-[#e4dfd3] dark:bg-slate-700/60 rounded-xl text-xs font-semibold">
+            <div className="grid grid-cols-3 gap-1 p-1 bg-[#e4dfd3] dark:bg-slate-700/60 rounded-xl text-[11px] font-semibold">
               <button
                 type="button"
-                onClick={() => { if (resolvedTheme === 'dark') toggleTheme(); }}
-                className={`px-3 py-1 rounded-lg transition-all ${
+                onClick={() => setTheme('light')}
+                className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                   resolvedTheme !== 'dark'
-                    ? 'bg-[#fcfbf8] text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                    ? 'bg-[#fcfbf8] text-slate-900 shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
-                Light
+                <span className="w-2.5 h-2.5 rounded-full bg-[#f3f0e8] border border-stone-400 shrink-0" />
+                <span>Light</span>
               </button>
               <button
                 type="button"
-                onClick={() => { if (resolvedTheme !== 'dark') toggleTheme(); }}
-                className={`px-3 py-1 rounded-lg transition-all ${
-                  resolvedTheme === 'dark'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400'
+                onClick={() => setTheme('dark-navy')}
+                className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                  resolvedTheme === 'dark' && resolvedDarkVariant === 'navy'
+                    ? 'bg-slate-900 text-white shadow-xs font-bold'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
                 }`}
               >
-                Dark
+                <span className="w-2.5 h-2.5 rounded-full bg-[#090d16] border border-slate-500 shrink-0" />
+                <span>Midnight</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark-nordic')}
+                className={`py-1.5 px-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+                  resolvedTheme === 'dark' && resolvedDarkVariant === 'nordic'
+                    ? 'bg-[#2f4063] text-white shadow-xs font-bold ring-1 ring-sky-400/40'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-[#1b253b] border border-sky-400/70 shrink-0" />
+                <span>Nordic</span>
               </button>
             </div>
           </div>
@@ -359,6 +405,32 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({
                 {isIOS ? 'Share → Add' : 'Menu (⋮)'}
               </span>
             )}
+          </div>
+
+          {/* Check for App Update Row */}
+          <div className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#ede9df] dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-800">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-[#fcfbf8] dark:bg-slate-700/80 text-sky-700 dark:text-sky-400 shadow-xs shrink-0">
+                <RefreshCw className={`w-4 h-4 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                  App Version &amp; Updates
+                </div>
+                <div className="text-[10px] text-slate-600 dark:text-slate-400 truncate">
+                  Pull down anytime or tap to fetch latest build
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleCheckAppUpdate()}
+              disabled={checkingUpdate}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-[#fcfbf8] dark:bg-slate-700 border border-[#d9d2c5] dark:border-slate-600 hover:bg-[#e8e3d8] dark:hover:bg-slate-600 rounded-xl shadow-2xs active:scale-95 transition-all shrink-0 disabled:opacity-50"
+            >
+              {checkingUpdate ? 'Checking...' : 'Check'}
+            </button>
           </div>
 
           {/* AI Note Widget Quick Launcher Row */}

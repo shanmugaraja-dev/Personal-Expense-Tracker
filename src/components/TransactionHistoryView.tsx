@@ -34,6 +34,11 @@ import {
 } from '../lib/cache';
 import { getOfflineTransactions, saveOfflineTransactions } from '../lib/offlineDb';
 import { useBackHandler } from '../lib/backNav';
+import {
+  buildAmountSearchTerms,
+  buildDateSearchTerms,
+  matchesSearchQuery,
+} from '../lib/search';
 import { BottomSheetModal } from './BottomSheetModal';
 import { EditExpenseModal } from './EditExpenseModal';
 import { EditIncomeModal } from './EditIncomeModal';
@@ -236,22 +241,30 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         }
       }
       if (searchLower) {
-        const haystacks = [
-          item.tx_code,
-          item.bank_name || '',
-          item.bank_nickname || '',
-          item.card_name || '',
-          item.card_last4 || '',
+        const modeKeyword =
+          item.tx_type === 'income'
+            ? 'income credit'
+            : item.tx_type === 'cc_payment'
+            ? 'bill pay payment credit card'
+            : item.credit_card_id
+            ? 'expense credit card'
+            : 'expense bank cash';
+        const matched = matchesSearchQuery(search, [
+          item.bank_name,
+          item.bank_nickname,
+          item.card_name,
+          item.card_last4,
           item.notes,
-          item.source || '',
-          item.description || '',
-          item.category_name || '',
-          item.subcategory || '',
+          item.source,
+          item.description,
+          item.category_name,
+          item.subcategory,
+          modeKeyword,
           ...(item.allocations ?? []).map((a) => a.category_name),
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystacks.includes(searchLower)) return false;
+          buildAmountSearchTerms(item.amount),
+          buildDateSearchTerms(item.date),
+        ]);
+        if (!matched) return false;
       }
       return true;
     });
@@ -449,7 +462,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-3" />
             <input
               type="text"
-              placeholder="Search code, description, merchant..."
+              placeholder="Search title, category, amount, notes..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#ede9df] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"

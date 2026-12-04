@@ -8,22 +8,28 @@
       (function () {
         try {
           var t = localStorage.getItem('rupee_theme');
+          var v = localStorage.getItem('rupee_dark_variant');
           var isDark =
+            t === 'dark-nordic' ||
+            t === 'dark-navy' ||
             t === 'dark' ||
             ((!t || t === 'system') &&
               window.matchMedia &&
               window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var isNordic = isDark && (t === 'dark-nordic' || ((t === 'system' || !t || t === 'dark') && v === 'nordic'));
           var root = document.documentElement;
           root.classList.toggle('dark', isDark);
+          root.classList.toggle('dark-nordic', isNordic);
           root.style.colorScheme = isDark ? 'dark' : 'light';
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isDark ? '#090d16' : '#f3f0e8');
+          if (meta) meta.setAttribute('content', isDark ? (isNordic ? '#131b2e' : '#090d16') : '#f3f0e8');
         } catch (e) {}
       })();
     </script>
     <style>
       html { background-color: #f3f0e8; }
       html.dark { background-color: #090d16; }
+      html.dark.dark-nordic { background-color: #131b2e; }
     </style>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

@@ -1,5 +1,5 @@
 // Money Manager PWA Service Worker
-const CACHE_NAME = 'moneymanager-v13';
+const CACHE_NAME = 'moneymanager-v14';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -28,6 +28,12 @@ self.addEventListener('activate', (event) => {
     })
   );
   self.clients.claim();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 function fetchWithTimeout(request, timeoutMs) {
@@ -100,13 +106,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const isNavigationOrShell =
+    event.request.mode === 'navigate' ||
+    url.pathname === '/' ||
+    url.pathname === '/index.html';
+
+  const networkRequest = isNavigationOrShell
+    ? new Request(event.request, { cache: 'no-cache' })
+    : event.request;
+
   event.respondWith(
-    fetchWithTimeout(event.request, 4000)
+    fetchWithTimeout(networkRequest, 4000)
       .then((response) => {
         if (
           response.status === 200 &&
-          (event.request.mode === 'navigate' ||
-            url.pathname === '/' ||
+          (isNavigationOrShell ||
             url.pathname.endsWith('.js') ||
             url.pathname.endsWith('.css'))
         ) {

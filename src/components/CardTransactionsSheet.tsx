@@ -6,7 +6,6 @@ import {
   ArrowDownRight,
   Search,
   Loader2,
-  ExternalLink,
   AlertCircle,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
@@ -24,7 +23,16 @@ import {
   roundMoney,
   todayISO,
 } from '../lib/format';
-import { getCachedTransactions } from '../lib/cache';
+import {
+  getCachedCardLedger,
+  getCachedTransactions,
+  setCachedCardLedger,
+} from '../lib/cache';
+import {
+  buildAmountSearchTerms,
+  buildDateSearchTerms,
+  matchesSearchQuery,
+} from '../lib/search';
 
 interface CardTransactionsSheetProps {
   userId: number;
@@ -32,7 +40,6 @@ interface CardTransactionsSheetProps {
   cards?: CreditCard[];
   initialMonth?: string;
   onClose: () => void;
-  onViewInActivity?: (cardId: number | 'all', month: string) => void;
 }
 
 type FilterMode = 'all' | 'spend' | 'payment';
@@ -113,31 +120,10 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
   cards = [],
   initialMonth = 'all',
   onClose,
-  onViewInActivity,
 }) => {
   const isAllCards = !card;
   const targetCardId = card ? card.id : null;
-
-  const fallback = useMemo(
-    () => buildCachedCardFallback(userId, targetCardId),
-    [userId, targetCardId]
-  );
-
-  const [items, setItems] = useState<CardLedgerItem[]>(fallback.items);
-  const [months, setMonths] = useState<string[]>(() => {
-    const set = new Set(fallback.months);
-    if (initialMonth && initialMonth !== 'all') set.add(initialMonth);
-    return Array.from(set).sort().reverse();
-  });
-  const [loading, setLoading] = useState<boolean>(fallback.items.length === 0);
-  const [refreshing, setRefreshing] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const [monthFilter, setMonthFilter] = useState<string>(initialMonth || 'all');
-  const [modeFilter, setModeFilter] = useState<FilterMode>('all');
-  const [selectedCardChip, setSelectedCardChip] = useState<number | 'all'>('all');
-  const [search, setSearch] = useState<string>('');
-  const [visibleLimit, setVisibleLimit] = useState<number>(80);
+  const cardCacheKey = targetCardId !== null ? String(targetCardId) : 'all';
 
   const totalOutstandingKey = useMemo(
     () =>
@@ -147,9 +133,48 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
     [card, cards]
   );
 
+  const preloaded = useMemo(() => {
+    const ledgerCached = getCachedCardLedger(userId, cardCacheKey);
+    if (ledgerCached) {
+      const mSet = new Set(ledgerCached.months);
+      if (initialMonth && initialMonth !== 'all') mSet.add(initialMonth);
+      return {
+        items: ledgerCached.items,
+        months: Array.from(mSet).sort().reverse(),
+        isComplete: true,
+      };
+    }
+    const txCached = getCachedTransactions(userId);
+    const built = buildCachedCardFallback(userId, targetCardId);
+    const mSet = new Set(built.months);
+    if (initialMonth && initialMonth !== 'all') mSet.add(initialMonth);
+    return {
+      items: built.items,
+      months: Array.from(mSet).sort().reverse(),
+      isComplete: Boolean(txCached),
+    };
+  }, [userId, cardCacheKey, targetCardId, totalOutstandingKey, initialMonth]);
+
+  const [items, setItems] = useState<CardLedgerItem[]>(preloaded.items);
+  const [months, setMonths] = useState<string[]>(preloaded.months);
+  const [loading, setLoading] = useState<boolean>(
+    !preloaded.isComplete && preloaded.items.length === 0
+  );
+  const [error, setError] = useState<string | null>(null);
+
+  const [monthFilter, setMonthFilter] = useState<string>(initialMonth || 'all');
+  const [modeFilter, setModeFilter] = useState<FilterMode>('all');
+  const [selectedCardChip, setSelectedCardChip] = useState<number | 'all'>('all');
+  const [search, setSearch] = useState<string>('');
+  const [visibleLimit, setVisibleLimit] = useState<number>(80);
+
   useEffect(() => {
+    if (preloaded.isComplete) {
+      setLoading(false);
+      return;
+    }
+
     let active = true;
-    setRefreshing(true);
     setError(null);
     const endpoint = targetCardId
       ? `/api/credit-cards/${targetCardId}/transactions?month=all`
@@ -158,8 +183,11 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
     apiFetch<CardTransactionsResponse>(endpoint)
       .then((res) => {
         if (!active) return;
-        setItems(res.transactions || []);
-        const mSet = new Set(res.months || []);
+        const nextItems = res.transactions || [];
+        const rawMonths = res.months || [];
+        setCachedCardLedger(userId, cardCacheKey, { items: nextItems, months: rawMonths });
+        setItems(nextItems);
+        const mSet = new Set(rawMonths);
         if (initialMonth && initialMonth !== 'all') mSet.add(initialMonth);
         setMonths(Array.from(mSet).sort().reverse());
       })
@@ -174,13 +202,12 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
       .finally(() => {
         if (!active) return;
         setLoading(false);
-        setRefreshing(false);
       });
 
     return () => {
       active = false;
     };
-  }, [targetCardId, totalOutstandingKey, initialMonth]);
+  }, [userId, cardCacheKey, targetCardId, totalOutstandingKey, initialMonth, preloaded.isComplete]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -234,25 +261,22 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
   }, [scopedPeriodItems, card, cards, selectedCardChip]);
 
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return scopedPeriodItems.filter((item) => {
       if (modeFilter === 'spend' && item.kind !== 'expense') return false;
       if (modeFilter === 'payment' && item.kind !== 'cc_payment') return false;
-      if (q) {
-        const hay = [
-          item.tx_code,
-          item.title,
-          item.subtitle,
-          item.card_name,
-          item.card_last4,
-          item.bank_name || '',
-          item.notes,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      const kindTerm =
+        item.kind === 'cc_payment' ? 'bill pay payment' : 'card spend expense';
+      return matchesSearchQuery(search, [
+        item.title,
+        item.subtitle,
+        item.card_name,
+        item.card_last4,
+        item.bank_name,
+        item.notes,
+        kindTerm,
+        buildAmountSearchTerms(item.amount),
+        buildDateSearchTerms(item.date),
+      ]);
     });
   }, [scopedPeriodItems, modeFilter, search]);
 
@@ -337,9 +361,6 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
                     ••{card.last4}
                   </span>
                 )}
-                {refreshing && !loading && (
-                  <Loader2 className="w-3.5 h-3.5 text-slate-400 animate-spin shrink-0" />
-                )}
               </div>
               <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
                 {activeCardObj ? (
@@ -370,25 +391,6 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {onViewInActivity && (
-              <button
-                type="button"
-                onClick={() => {
-                  const target = card
-                    ? card.id
-                    : selectedCardChip !== 'all'
-                    ? selectedCardChip
-                    : 'all';
-                  onClose();
-                  onViewInActivity(target, monthFilter);
-                }}
-                className="min-h-[34px] px-2.5 py-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-100/80 dark:bg-indigo-500/15 hover:bg-indigo-200/80 dark:hover:bg-indigo-500/25 rounded-xl inline-flex items-center gap-1 transition-colors"
-                title="Open in Full Activity Tab"
-              >
-                <span>Activity</span>
-                <ExternalLink className="w-3 h-3" />
-              </button>
-            )}
             <button
               type="button"
               onClick={onClose}
@@ -437,7 +439,7 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
               <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-3 top-3" />
               <input
                 type="text"
-                placeholder="Search description, category, code..."
+                placeholder="Search merchant, category, amount..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full min-h-[38px] pl-8 pr-7 py-1.5 text-xs bg-[#ede9df] dark:bg-slate-800/90 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-indigo-500/40"

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { useBackHandler } from '../lib/backNav';
 import { BottomSheetModal } from './BottomSheetModal';
+import { matchesSearchQuery } from '../lib/search';
 
 export interface AppSelectOption {
   value: string;
@@ -77,11 +78,8 @@ export const AppSelect: React.FC<AppSelectProps> = ({
   const enableSearch = searchable ?? flatOptions.length > 7;
 
   const filteredSections = useMemo(() => {
-    const q = search.trim().toLowerCase();
     const match = (opt: AppSelectOption) =>
-      !q ||
-      opt.label.toLowerCase().includes(q) ||
-      (opt.hint && opt.hint.toLowerCase().includes(q));
+      matchesSearchQuery(search, [opt.label, opt.hint]);
 
     const sections: Array<{ groupLabel?: string; items: AppSelectOption[] }> = [];
     if (options.length > 0) {
@@ -259,7 +257,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
                     <input
                       type="text"
-                      placeholder="Filter options..."
+                      placeholder="Search options..."
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       className="w-full pl-8 pr-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
@@ -290,7 +288,7 @@ export const AppSelect: React.FC<AppSelectProps> = ({
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                     <input
                       type="text"
-                      placeholder="Search..."
+                      placeholder="Search options..."
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       autoFocus

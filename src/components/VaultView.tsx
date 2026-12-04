@@ -47,8 +47,6 @@ interface VaultViewProps {
   onSubTabChange?: (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers') => void;
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
-  onViewCardActivity?: (cardId: number | 'all', month?: string) => void;
-  onViewBankActivity?: (bankId: number) => void;
 }
 
 export const VaultView: React.FC<VaultViewProps> = ({
@@ -64,8 +62,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
   onSubTabChange,
   onRefresh,
   onOpenTransfer,
-  onViewCardActivity,
-  onViewBankActivity,
 }) => {
   const [subTab, setSubTab] = useState<'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'>(initialSubTab);
 
@@ -752,7 +748,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
           payments={creditCardPayments}
           totalBankBalance={totalBankBalance}
           onRefresh={onRefresh}
-          onViewCardActivity={onViewCardActivity}
         />
       )}
 
@@ -1427,7 +1422,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
           userId={userId}
           bank={ledgerBank}
           onClose={() => setLedgerBank(null)}
-          onViewInActivity={onViewBankActivity}
         />
       )}
     </div>

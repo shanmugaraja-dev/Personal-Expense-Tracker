@@ -19,6 +19,11 @@ import type {
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, formatMonthLabel } from '../lib/format';
 import { getCachedTransactions } from '../lib/cache';
+import {
+  buildAmountSearchTerms,
+  buildDateSearchTerms,
+  matchesSearchQuery,
+} from '../lib/search';
 import { useBackHandler } from '../lib/backNav';
 import { BottomSheetModal } from './BottomSheetModal';
 import { CardTransactionsSheet } from './CardTransactionsSheet';
@@ -28,7 +33,6 @@ interface DashboardViewProps {
   onNavigate: (page: NavPage, preselectedCategoryId?: number) => void;
   onOpenAiQuickExpense?: () => void;
   onOpenCards?: () => void;
-  onViewCardActivity?: (cardId: number | 'all', month?: string) => void;
   onMonthChange?: (month: string) => void;
   onRefresh?: () => Promise<void>;
 }
@@ -37,7 +41,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
   onNavigate,
   onOpenCards,
-  onViewCardActivity,
   onMonthChange,
 }) => {
   // Recent Transactions Filter & Search State
@@ -106,13 +109,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
 
       if (txSearchQuery.trim()) {
-        const q = txSearchQuery.toLowerCase();
-        const matchDesc = (tx.description || '').toLowerCase().includes(q);
-        const matchSource = (tx.source || '').toLowerCase().includes(q);
-        const matchCat = (tx.category_name || '').toLowerCase().includes(q);
-        const matchBank = (tx.bank_name || '').toLowerCase().includes(q);
-        const matchCode = (tx.tx_code || '').toLowerCase().includes(q);
-        if (!matchDesc && !matchSource && !matchCat && !matchBank && !matchCode) return false;
+        const typeKeyword =
+          tx.tx_type === 'income'
+            ? 'income credit'
+            : tx.tx_type === 'cc_payment'
+            ? 'bill payment credit card'
+            : tx.credit_card_id
+            ? 'expense credit card'
+            : 'expense bank';
+        const matched = matchesSearchQuery(txSearchQuery, [
+          tx.description,
+          tx.source,
+          tx.category_name,
+          tx.subcategory,
+          tx.bank_name,
+          tx.bank_nickname,
+          tx.card_name,
+          tx.card_last4,
+          tx.notes,
+          typeKeyword,
+          ...(tx.allocations ?? []).map((a) => a.category_name),
+          buildAmountSearchTerms(tx.amount),
+          buildDateSearchTerms(tx.date),
+        ]);
+        if (!matched) return false;
       }
 
       return true;
@@ -136,7 +156,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     setCategorySheetCat(cat);
 
     // Pre-populate instantly from cached transactions or recentTransactions if available
-    const cachedTxs = getCachedTransactions(data.user.id)?.transactions ?? recentTransactions;
+    const fullCache = getCachedTransactions(data.user.id);
+    const cachedTxs = fullCache?.transactions ?? recentTransactions;
     const localMatches = cachedTxs
       .filter(
         (t) =>
@@ -157,7 +178,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         subcategory: t.subcategory,
       }));
     setCategorySheetItems(localMatches);
-    setLoadingCategorySheet(true);
+    if (fullCache) {
+      setLoadingCategorySheet(false);
+      return;
+    }
+    setLoadingCategorySheet(localMatches.length === 0);
 
     try {
       const qs = selectedMonth !== 'all' ? `?month=${encodeURIComponent(selectedMonth)}` : '';
@@ -546,7 +571,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
-              placeholder="Search description, category..."
+              placeholder="Search spends, categories, accounts..."
               value={txSearchQuery}
               onChange={(e) => setTxSearchQuery(e.target.value)}
               className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-[#fcfbf8] dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40 shadow-2xs"
@@ -782,7 +807,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           cards={data.creditCards ?? []}
           initialMonth={selectedMonth}
           onClose={() => setAllCardsSheetOpen(false)}
-          onViewInActivity={onViewCardActivity}
         />
       )}
     </div>

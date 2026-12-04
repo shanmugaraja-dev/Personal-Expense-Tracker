@@ -9,7 +9,6 @@ import {
   CreditCard as CreditCardIcon,
   Search,
   Loader2,
-  ExternalLink,
   AlertCircle,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
@@ -27,13 +26,22 @@ import {
   roundMoney,
   todayISO,
 } from '../lib/format';
-import { getCachedTransactions, getCachedTransfers } from '../lib/cache';
+import {
+  getCachedBankLedger,
+  getCachedTransactions,
+  getCachedTransfers,
+  setCachedBankLedger,
+} from '../lib/cache';
+import {
+  buildAmountSearchTerms,
+  buildDateSearchTerms,
+  matchesSearchQuery,
+} from '../lib/search';
 
 interface AccountTransactionsSheetProps {
   userId: number;
   bank: BankAccount;
   onClose: () => void;
-  onViewInActivity?: (bankId: number) => void;
 }
 
 type FilterMode = 'all' | 'credit' | 'debit' | 'transfer';
@@ -138,13 +146,26 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
   userId,
   bank,
   onClose,
-  onViewInActivity,
 }) => {
-  const fallback = useMemo(() => buildCachedFallback(userId, bank.id), [userId, bank.id]);
-  const [items, setItems] = useState<BankLedgerItem[]>(fallback.items);
-  const [months, setMonths] = useState<string[]>(fallback.months);
-  const [loading, setLoading] = useState<boolean>(fallback.items.length === 0);
-  const [refreshing, setRefreshing] = useState<boolean>(true);
+  const preloaded = useMemo(() => {
+    const ledgerCached = getCachedBankLedger(userId, bank.id);
+    if (ledgerCached) {
+      return { ...ledgerCached, isComplete: true };
+    }
+    const txCached = getCachedTransactions(userId);
+    const trfCached = getCachedTransfers(userId);
+    const built = buildCachedFallback(userId, bank.id);
+    return {
+      ...built,
+      isComplete: Boolean(txCached && trfCached),
+    };
+  }, [userId, bank.id, bank.current_balance]);
+
+  const [items, setItems] = useState<BankLedgerItem[]>(preloaded.items);
+  const [months, setMonths] = useState<string[]>(preloaded.months);
+  const [loading, setLoading] = useState<boolean>(
+    !preloaded.isComplete && preloaded.items.length === 0
+  );
   const [error, setError] = useState<string | null>(null);
 
   const [monthFilter, setMonthFilter] = useState<string>('all');
@@ -157,14 +178,21 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
     (bank.nickname && bank.nickname.toLowerCase().includes('cash'));
 
   useEffect(() => {
+    if (preloaded.isComplete) {
+      setLoading(false);
+      return;
+    }
+
     let active = true;
-    setRefreshing(true);
     setError(null);
     apiFetch<BankTransactionsResponse>(`/api/banks/${bank.id}/transactions?month=all`)
       .then((res) => {
         if (!active) return;
-        setItems(res.transactions || []);
-        setMonths(res.months || []);
+        const nextItems = res.transactions || [];
+        const nextMonths = res.months || [];
+        setItems(nextItems);
+        setMonths(nextMonths);
+        setCachedBankLedger(userId, bank.id, { items: nextItems, months: nextMonths });
       })
       .catch((err) => {
         if (!active) return;
@@ -175,12 +203,11 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
       .finally(() => {
         if (!active) return;
         setLoading(false);
-        setRefreshing(false);
       });
     return () => {
       active = false;
     };
-  }, [bank.id, bank.current_balance]);
+  }, [userId, bank.id, bank.current_balance, preloaded.isComplete]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -209,7 +236,6 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
   }, [monthItems]);
 
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
     return monthItems.filter((item) => {
       if (modeFilter === 'credit' && item.direction !== 'CREDIT') return false;
       if (modeFilter === 'debit' && item.direction !== 'DEBIT') return false;
@@ -221,13 +247,24 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
       ) {
         return false;
       }
-      if (q) {
-        const hay = [item.tx_code, item.title, item.subtitle, item.notes]
-          .join(' ')
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      const kindTerm =
+        item.kind === 'income'
+          ? 'income credit'
+          : item.kind === 'cc_payment'
+          ? 'bill payment credit card'
+          : item.kind === 'transfer_in'
+          ? 'transfer in credit'
+          : item.kind === 'transfer_out'
+          ? 'transfer out debit'
+          : 'expense debit';
+      return matchesSearchQuery(search, [
+        item.title,
+        item.subtitle,
+        item.notes,
+        kindTerm,
+        buildAmountSearchTerms(item.amount),
+        buildDateSearchTerms(item.date),
+      ]);
     });
   }, [monthItems, modeFilter, search]);
 
@@ -337,9 +374,6 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
                   <h3 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
                     {bank.bank_name}
                   </h3>
-                  {refreshing && !loading && (
-                    <Loader2 className="w-3.5 h-3.5 text-slate-400 animate-spin shrink-0" />
-                  )}
                 </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-400 truncate">
                   {bank.nickname ? `${bank.nickname} • ` : ''}
@@ -352,20 +386,6 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {onViewInActivity && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onViewInActivity(bank.id);
-                  }}
-                  className="min-h-[34px] px-2.5 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-100/80 dark:bg-blue-500/15 hover:bg-blue-200/80 dark:hover:bg-blue-500/25 rounded-xl inline-flex items-center gap-1 transition-colors"
-                  title="Open in Full Activity Tab"
-                >
-                  <span>Activity</span>
-                  <ExternalLink className="w-3 h-3" />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -414,7 +434,7 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
                 <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 absolute left-3 top-3" />
                 <input
                   type="text"
-                  placeholder="Search description, code, notes..."
+                  placeholder="Search title, amount, notes..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="w-full min-h-[38px] pl-8 pr-7 py-1.5 text-xs bg-[#ede9df] dark:bg-slate-800/90 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500/40"

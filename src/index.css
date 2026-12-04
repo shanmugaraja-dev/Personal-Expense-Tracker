@@ -134,3 +134,167 @@
     background-color: transparent !important;
   }
 }
+
+/* ============================================================
+   Nordic Slate Blue Dark Theme Variant (non-black blue shade)
+   Activated alongside .dark when html.dark.dark-nordic is set.
+   Midnight Navy (.dark without .dark-nordic) remains unchanged.
+   ============================================================ */
+html.dark.dark-nordic body {
+  background-color: #131b2e;
+  color: #edf2ff;
+}
+
+html.dark.dark-nordic select option {
+  background-color: #1b253b;
+  color: #edf2ff;
+}
+
+html.dark.dark-nordic select optgroup {
+  background-color: #162035;
+  color: #93a7cb;
+}
+
+html.dark.dark-nordic ::-webkit-scrollbar-thumb {
+  background: rgba(148, 179, 226, 0.28);
+}
+
+html.dark.dark-nordic ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 179, 226, 0.45);
+}
+
+/* Root canvas & sticky top header */
+html.dark.dark-nordic .dark\:bg-\[\#090d16\] {
+  background-color: #131b2e;
+}
+html.dark.dark-nordic .dark\:bg-\[\#090d16\]\/85 {
+  background-color: rgba(19, 27, 46, 0.88);
+}
+
+/* Bottom nav & secondary panels */
+html.dark.dark-nordic .dark\:bg-\[\#0b101b\]\/95 {
+  background-color: rgba(22, 32, 53, 0.95);
+}
+html.dark.dark-nordic .dark\:bg-\[\#0d1322\] {
+  background-color: #162035;
+}
+
+/* Primary cards, modals, sheets & popovers */
+html.dark.dark-nordic .dark\:bg-\[\#111827\],
+html.dark.dark-nordic .dark\:bg-\[\#0f172a\],
+html.dark.dark-nordic .dark\:bg-slate-900 {
+  background-color: #1b253b;
+}
+html.dark.dark-nordic .dark\:bg-slate-900\/60 {
+  background-color: rgba(22, 32, 53, 0.72);
+}
+
+/* Recessed inputs, search bars, tiles & sub-containers */
+html.dark.dark-nordic .dark\:bg-slate-800 {
+  background-color: #23304c;
+}
+html.dark.dark-nordic .dark\:bg-slate-800\/90 {
+  background-color: rgba(35, 48, 76, 0.92);
+}
+html.dark.dark-nordic .dark\:bg-slate-800\/80 {
+  background-color: rgba(35, 48, 76, 0.82);
+}
+html.dark.dark-nordic .dark\:bg-slate-800\/70 {
+  background-color: rgba(35, 48, 76, 0.74);
+}
+html.dark.dark-nordic .dark\:bg-slate-800\/60 {
+  background-color: rgba(35, 48, 76, 0.65);
+}
+html.dark.dark-nordic .dark\:bg-slate-800\/50 {
+  background-color: rgba(35, 48, 76, 0.56);
+}
+html.dark.dark-nordic .dark\:bg-slate-800\/40 {
+  background-color: rgba(35, 48, 76, 0.45);
+}
+
+/* Active segmented pills & elevated controls */
+html.dark.dark-nordic .dark\:bg-slate-700 {
+  background-color: #2f4063;
+}
+html.dark.dark-nordic .dark\:bg-slate-700\/80 {
+  background-color: rgba(47, 64, 99, 0.85);
+}
+html.dark.dark-nordic .dark\:bg-slate-700\/60 {
+  background-color: rgba(47, 64, 99, 0.65);
+}
+html.dark.dark-nordic .dark\:bg-slate-600 {
+  background-color: #3d527d;
+}
+
+/* Interactive hovers */
+html.dark.dark-nordic .dark\:hover\:bg-\[\#161f33\]:hover {
+  background-color: #212e49;
+}
+html.dark.dark-nordic .dark\:hover\:bg-slate-800:hover {
+  background-color: #263554;
+}
+html.dark.dark-nordic .dark\:hover\:bg-slate-800\/60:hover {
+  background-color: rgba(38, 53, 84, 0.65);
+}
+html.dark.dark-nordic .dark\:hover\:bg-slate-800\/40:hover {
+  background-color: rgba(38, 53, 84, 0.45);
+}
+html.dark.dark-nordic .dark\:hover\:bg-slate-700:hover {
+  background-color: #32446a;
+}
+html.dark.dark-nordic .dark\:hover\:bg-slate-700\/60:hover {
+  background-color: rgba(50, 68, 106, 0.65);
+}
+html.dark.dark-nordic .dark\:hover\:bg-white\/\[0\.02\]:hover {
+  background-color: rgba(148, 179, 226, 0.06);
+}
+html.dark.dark-nordic .dark\:hover\:bg-white\/\[0\.03\]:hover {
+  background-color: rgba(148, 179, 226, 0.08);
+}
+html.dark.dark-nordic .dark\:hover\:bg-white\/\[0\.05\]:hover {
+  background-color: rgba(148, 179, 226, 0.12);
+}
+
+/* Hero & insights gradients */
+html.dark.dark-nordic .dark\:from-\[\#111827\],
+html.dark.dark-nordic .dark\:from-slate-900 {
+  --tw-gradient-from: #1b253b;
+}
+html.dark.dark-nordic .dark\:via-\[\#111827\] {
+  --tw-gradient-via: #1f2b44;
+}
+html.dark.dark-nordic .dark\:via-indigo-950\/40 {
+  --tw-gradient-via: #213054;
+}
+html.dark.dark-nordic .dark\:to-slate-900 {
+  --tw-gradient-to: #1b253b;
+}
+html.dark.dark-nordic .dark\:to-blue-950\/30 {
+  --tw-gradient-to: #203258;
+}
+html.dark.dark-nordic .dark\:to-indigo-950\/30 {
+  --tw-gradient-to: #222f56;
+}
+
+/* Borders & list dividers */
+html.dark.dark-nordic .dark\:border-white\/\[0\.06\],
+html.dark.dark-nordic .dark\:border-white\/\[0\.08\] {
+  border-color: rgba(148, 179, 226, 0.15);
+}
+html.dark.dark-nordic .dark\:border-white\/\[0\.1\],
+html.dark.dark-nordic .dark\:border-white\/\[0\.12\],
+html.dark.dark-nordic .dark\:border-white\/10 {
+  border-color: rgba(148, 179, 226, 0.2);
+}
+html.dark.dark-nordic .dark\:border-slate-800,
+html.dark.dark-nordic .dark\:border-slate-800\/80 {
+  border-color: #2c3b59;
+}
+html.dark.dark-nordic .dark\:border-slate-700,
+html.dark.dark-nordic .dark\:border-slate-700\/80 {
+  border-color: #36476a;
+}
+html.dark.dark-nordic .dark\:divide-white\/\[0\.05\] > :not(:last-child),
+html.dark.dark-nordic .dark\:divide-white\/\[0\.06\] > :not(:last-child) {
+  border-color: rgba(148, 179, 226, 0.12);
+}
