@@ -46,7 +46,7 @@
       "name": "Record Expense",
       "short_name": "Expense",
       "description": "Log an expense transaction",
-      "url": "/widget?action=expense",
+      "url": "/?action=expense",
       "icons": [
         {
           "src": "/icon-192.png",
@@ -58,7 +58,7 @@
       "name": "Credit Income",
       "short_name": "Income",
       "description": "Credit income to an account",
-      "url": "/widget?action=income",
+      "url": "/?action=income",
       "icons": [
         {
           "src": "/icon-192.png",

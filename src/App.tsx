@@ -180,7 +180,9 @@ export default function App() {
   const [widgetMode, setWidgetMode] = useState<boolean>(() => {
     const path = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
-    return path === '/widget' || params.get('widget') === 'true' || params.get('action') === 'ai';
+    const action = params.get('action');
+    if (action === 'expense' || action === 'income') return false;
+    return path === '/widget' || params.get('widget') === 'true' || action === 'ai';
   });
 
   const [sharedText] = useState<string>(() => {
@@ -715,24 +717,6 @@ export default function App() {
       <Suspense
         fallback={
           <div className="min-h-screen bg-[#f3f0e8] dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-600 dark:text-slate-400">
-            <div className="text-sm">Loading AI Widget...</div>
-          </div>
-        }
-      >
-        <InitialBankSetup
-          username={currentUser?.username}
-          onSignOut={handleSignOut}
-          onComplete={loadBootstrap}
-        />
-      </Suspense>
-    );
-  }
-
-  if (widgetMode) {
-    return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-slate-50 dark:bg-[#090d16] flex items-center justify-center p-6 text-slate-500 dark:text-slate-400">
             <div className="text-sm">Loading AI Widget...</div>
           </div>
         }

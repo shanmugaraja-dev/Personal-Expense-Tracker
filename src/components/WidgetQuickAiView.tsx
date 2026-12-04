@@ -36,7 +36,9 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
   const [parseError, setParseError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [parsedItems, setParsedItems] = useState<AiParsedExpenseItem[]>([]);
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem('gemini_api_key') || '');
+  const [apiKey, setApiKey] = useState(
+    () => localStorage.getItem('user_gemini_api_key') || localStorage.getItem('gemini_api_key') || ''
+  );
   const [showApiKeyInput, setShowApiKeyInput] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -117,7 +119,9 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
         category_id: it.category_id,
         subcategory: it.subcategory,
         amount: it.amount,
+        payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
         bank_account_id: it.bank_account_id,
+        credit_card_id: it.credit_card_id ?? null,
         description: it.description,
         source: it.source,
         notes: 'Recorded via Mobile AI Widget',
@@ -161,7 +165,9 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
           category_id: it.category_id,
           subcategory: it.subcategory,
           amount: it.amount,
+          payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
           bank_account_id: it.bank_account_id,
+          credit_card_id: it.credit_card_id ?? null,
           description: it.description,
           source: it.source,
           notes: 'Recorded via Mobile AI Widget',
@@ -270,8 +276,9 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
                     type="password"
                     value={apiKey}
                     onChange={(e) => {
-                      setApiKey(e.target.value);
-                      localStorage.setItem('gemini_api_key', e.target.value.trim());
+                      const val = e.target.value;
+                      setApiKey(val);
+                      localStorage.setItem('user_gemini_api_key', val.trim());
                     }}
                     placeholder="Paste AI Studio API key here"
                     className="w-full px-3 py-1.5 text-xs rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 text-slate-900 dark:text-white"
@@ -301,7 +308,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
 
             {/* Parsed Preview Items */}
             {parsedItems.length > 0 && (
-              <div className="p-4 sm:p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xl space-y-3">
+              <div className="p-4 sm:p-5 rounded-3xl bg-[#fcfbf8] dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-800 shadow-xl space-y-3">
                 <div className="flex items-center justify-between text-xs font-bold">
                   <span className="text-slate-700 dark:text-slate-300">
                     Parsed Transactions ({parsedItems.length})
