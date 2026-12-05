@@ -547,15 +547,15 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
             {/* Visual Charts (with Interactive Category Drill-Down) */}
             <ReportCharts report={report} onInspectCategory={openCategorySheet} />
 
-            {/* Trip & Event Trackers Breakdown */}
+            {/* Collections Breakdown */}
             {report.trackerBreakdown && report.trackerBreakdown.length > 0 && (
               <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Trip &amp; Event Trackers
+                    Collections
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Spending grouped by active and completed trackers in{' '}
+                    Spending grouped by collections in{' '}
                     {report.selectedMonth === 'all' ? 'All Time' : formatMonthLabel(report.selectedMonth)}
                   </p>
                 </div>

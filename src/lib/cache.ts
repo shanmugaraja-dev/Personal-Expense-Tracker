@@ -3,9 +3,21 @@ import type {
   BankLedgerItem,
   BootstrapData,
   CardLedgerItem,
+  ExpenseSplitItem,
   MonthlyReportResponse,
+  SplitOverviewSummary,
+  SplitPersonSummary,
+  SplitSettlementItem,
+  TrackerDetailSummary,
   UnifiedTransaction,
 } from '../types';
+
+export interface SplitsCacheData {
+  summary: SplitOverviewSummary;
+  people: SplitPersonSummary[];
+  items: ExpenseSplitItem[];
+  settlements: SplitSettlementItem[];
+}
 
 interface TxCacheEntry {
   userId: number;
@@ -48,6 +60,10 @@ let transfersCache: TransfersCacheEntry | null = null;
 let bootstrapMonthCache: BootstrapMonthCacheEntry | null = null;
 let bankLedgerCache: BankLedgerCacheEntry | null = null;
 let cardLedgerCache: CardLedgerCacheEntry | null = null;
+let splitsCache: { userId: number; data: SplitsCacheData } | null = null;
+let splitsInFlightPromise: Promise<SplitsCacheData> | null = null;
+let splitsInFlightUserId: number | null = null;
+let trackerDetailCache: { userId: number; details: Map<number, TrackerDetailSummary> } | null = null;
 let cacheVersion = 0;
 
 export function getCacheVersion(): number {
@@ -180,6 +196,75 @@ export function setCachedBootstrapMonth(
   bootstrapMonthCache.months.set(monthKey, data);
 }
 
+export function getCachedSplits(userId: number): SplitsCacheData | null {
+  if (splitsCache && splitsCache.userId === userId) {
+    return splitsCache.data;
+  }
+  return null;
+}
+
+export function setCachedSplits(userId: number, data: SplitsCacheData): void {
+  splitsCache = { userId, data };
+}
+
+export function getInFlightSplitsFetch(userId: number): Promise<SplitsCacheData> | null {
+  if (splitsInFlightPromise && splitsInFlightUserId === userId) {
+    return splitsInFlightPromise;
+  }
+  return null;
+}
+
+export function setInFlightSplitsFetch(
+  userId: number,
+  promise: Promise<SplitsCacheData> | null
+): void {
+  splitsInFlightUserId = promise ? userId : null;
+  splitsInFlightPromise = promise;
+}
+
+export function getCachedTrackerDetail(
+  userId: number,
+  trackerId: number
+): TrackerDetailSummary | null {
+  if (trackerDetailCache && trackerDetailCache.userId === userId) {
+    return trackerDetailCache.details.get(trackerId) || null;
+  }
+  return null;
+}
+
+export function setCachedTrackerDetail(
+  userId: number,
+  trackerId: number,
+  detail: TrackerDetailSummary
+): void {
+  if (!trackerDetailCache || trackerDetailCache.userId !== userId) {
+    trackerDetailCache = { userId, details: new Map() };
+  }
+  trackerDetailCache.details.set(trackerId, detail);
+}
+
+/** Patch tracker_id/tracker_name in-place inside cached transactions for instant link/unlink UI. */
+export function patchCachedTransactionTrackers(
+  userId: number,
+  expenseIds: number[],
+  trackerId: number | null,
+  trackerName: string
+): void {
+  if (!txHistoryCache || txHistoryCache.userId !== userId || expenseIds.length === 0) return;
+  const idSet = new Set(expenseIds);
+  txHistoryCache = {
+    ...txHistoryCache,
+    transactions: txHistoryCache.transactions.map((tx) => {
+      if (tx.tx_type !== 'expense' || !idSet.has(tx.id)) return tx;
+      return {
+        ...tx,
+        tracker_id: trackerId,
+        tracker_name: trackerId ? trackerName : '',
+      };
+    }),
+  };
+}
+
 /** Invalidate derived data caches after any mutation (add/edit/delete/transfer/restore). */
 export function invalidateDataCaches(): void {
   cacheVersion += 1;
@@ -191,6 +276,10 @@ export function invalidateDataCaches(): void {
   bootstrapMonthCache = null;
   bankLedgerCache = null;
   cardLedgerCache = null;
+  splitsCache = null;
+  splitsInFlightPromise = null;
+  splitsInFlightUserId = null;
+  trackerDetailCache = null;
 }
 
 /** Clear all in-memory and localStorage caches on sign-out. */

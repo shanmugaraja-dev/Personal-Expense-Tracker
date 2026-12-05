@@ -24,33 +24,106 @@ import type {
   SplitSettlementItem,
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, roundMoney, todayISO } from '../lib/format';
+import {
+  getCachedSplits,
+  getInFlightSplitsFetch,
+  setCachedSplits,
+  type SplitsCacheData,
+} from '../lib/cache';
 import { useBackHandler } from '../lib/backNav';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
 import { AppSelect, type AppSelectGroup } from './AppSelect';
 
 interface SplitsPanelProps {
+  userId: number;
   bankAccounts: BankAccount[];
   creditCards?: CreditCard[];
   onRefresh: () => Promise<void>;
 }
 
-interface SplitsApiResponse {
-  summary: SplitOverviewSummary;
-  people: SplitPersonSummary[];
-  items: ExpenseSplitItem[];
-  settlements: SplitSettlementItem[];
+type SplitsApiResponse = SplitsCacheData;
+
+function recomputeSplitsState(items: ExpenseSplitItem[], settlements: SplitSettlementItem[]): SplitsApiResponse {
+  const personMap = new Map<
+    string,
+    {
+      person_name: string;
+      receivable_pending: number;
+      payable_pending: number;
+      pending_count: number;
+      items: ExpenseSplitItem[];
+    }
+  >();
+
+  let totalReceivablePending = 0;
+  let totalPayablePending = 0;
+
+  for (const item of items) {
+    const key = item.person_name.trim().toLowerCase();
+    let entry = personMap.get(key);
+    if (!entry) {
+      entry = {
+        person_name: item.person_name,
+        receivable_pending: 0,
+        payable_pending: 0,
+        pending_count: 0,
+        items: [],
+      };
+      personMap.set(key, entry);
+    }
+    const isOpen = item.status === 'PENDING' || item.status === 'PARTIAL';
+    const rem = isOpen ? roundMoney(Math.max(0, item.remaining_amount)) : 0;
+    if (item.direction === 'PAYABLE') {
+      entry.payable_pending = roundMoney(entry.payable_pending + rem);
+      totalPayablePending = roundMoney(totalPayablePending + rem);
+    } else {
+      entry.receivable_pending = roundMoney(entry.receivable_pending + rem);
+      totalReceivablePending = roundMoney(totalReceivablePending + rem);
+    }
+    if (isOpen) entry.pending_count += 1;
+    entry.items.push(item);
+  }
+
+  const people: SplitPersonSummary[] = Array.from(personMap.values())
+    .map((p) => ({
+      ...p,
+      net_balance: roundMoney(p.receivable_pending - p.payable_pending),
+    }))
+    .sort((a, b) => {
+      const aOpen = a.pending_count > 0 ? 0 : 1;
+      const bOpen = b.pending_count > 0 ? 0 : 1;
+      if (aOpen !== bOpen) return aOpen - bOpen;
+      return Math.abs(b.net_balance) - Math.abs(a.net_balance) || a.person_name.localeCompare(b.person_name);
+    });
+
+  return {
+    summary: {
+      totalReceivablePending,
+      totalPayablePending,
+      netBalance: roundMoney(totalReceivablePending - totalPayablePending),
+      peopleCount: people.filter((p) => p.pending_count > 0).length,
+    },
+    people,
+    items,
+    settlements,
+  };
 }
 
 export const SplitsPanel: React.FC<SplitsPanelProps> = ({
+  userId,
   bankAccounts,
   creditCards = [],
   onRefresh,
 }) => {
-  const [data, setData] = useState<SplitsApiResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCached = getCachedSplits(userId);
+  const [data, setData] = useState<SplitsApiResponse | null>(initialCached);
+  const [loading, setLoading] = useState(!initialCached);
   const [viewMode, setViewMode] = useState<'people' | 'items' | 'history'>('people');
-  const [expandedPerson, setExpandedPerson] = useState<string | null>(null);
+  const [expandedPerson, setExpandedPerson] = useState<string | null>(() => {
+    const pendingPeople = (initialCached?.people || []).filter((p) => p.pending_count > 0);
+    return pendingPeople.length === 1 ? pendingPeople[0].person_name : null;
+  });
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -73,21 +146,38 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
 
   useBackHandler(Boolean(settleModal), () => setSettleModal(null));
 
-  const loadSplits = useCallback(async () => {
-    setLoading((prev) => (data ? prev : true));
-    try {
-      const res = await apiFetch<SplitsApiResponse>('/api/splits');
-      setData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load splits.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadSplits = useCallback(
+    async (background = false) => {
+      if (!background && !getCachedSplits(userId)) {
+        setLoading(true);
+      }
+      try {
+        const inFlight = getInFlightSplitsFetch(userId);
+        const res = inFlight
+          ? await inFlight
+          : await apiFetch<SplitsApiResponse>('/api/splits');
+        setCachedSplits(userId, res);
+        setData(res);
+        setExpandedPerson((prev) => {
+          if (prev) return prev;
+          const pending = res.people.filter((p) => p.pending_count > 0);
+          return pending.length === 1 ? pending[0].person_name : null;
+        });
+      } catch (err) {
+        if (!background) {
+          setError(err instanceof Error ? err.message : 'Failed to load splits.');
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [userId]
+  );
 
   useEffect(() => {
-    void loadSplits();
-  }, [loadSplits]);
+    const hasCache = Boolean(getCachedSplits(userId));
+    void loadSplits(hasCache);
+  }, [loadSplits, userId]);
 
   useEffect(() => {
     if (!settleAccountKey && bankAccounts[0]) {
@@ -136,7 +226,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
 
   const handleConfirmSettle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!settleModal) return;
+    if (!settleModal || !data) return;
     const amt = roundMoney(Number(settleAmount));
     if (!Number.isFinite(amt) || amt <= 0) {
       setError('Please enter a valid positive settlement amount.');
@@ -149,19 +239,58 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
       return;
     }
 
-    setSubmitting(true);
+    const modalSnapshot = settleModal;
+    const prevData = data;
     setError(null);
     setSuccess(null);
+
+    // Apply optimistic FIFO settlement update for instant 0ms response
+    let remainingToApply = amt;
+    const personKey = modalSnapshot.personName.trim().toLowerCase();
+    const nextItems = data.items.map((item) => {
+      if (remainingToApply <= 0) return item;
+      const matchesTarget =
+        modalSnapshot.mode === 'split'
+          ? item.id === modalSnapshot.splitId
+          : item.person_name.trim().toLowerCase() === personKey &&
+            item.direction === modalSnapshot.direction &&
+            (item.status === 'PENDING' || item.status === 'PARTIAL');
+      if (!matchesTarget) return item;
+      const applyAmt = roundMoney(Math.min(remainingToApply, item.remaining_amount));
+      if (applyAmt <= 0) return item;
+      remainingToApply = roundMoney(remainingToApply - applyAmt);
+      const nextSettled = roundMoney(item.settled_amount + applyAmt);
+      const nextRemaining = roundMoney(Math.max(0, item.split_amount - nextSettled));
+      return {
+        ...item,
+        settled_amount: nextSettled,
+        remaining_amount: nextRemaining,
+        status: nextRemaining <= 0.005 ? ('SETTLED' as const) : ('PARTIAL' as const),
+      };
+    });
+
+    const nextData = recomputeSplitsState(nextItems, data.settlements);
+    setData(nextData);
+    setCachedSplits(userId, nextData);
+    hapticSuccess();
+    setSettleModal(null);
+    setSuccess(
+      modalSnapshot.direction === 'RECEIVABLE'
+        ? `Recorded ${formatINR(amt)} received from ${modalSnapshot.personName}.`
+        : `Recorded ${formatINR(amt)} paid to ${modalSnapshot.personName}.`
+    );
+
+    const endpoint =
+      modalSnapshot.mode === 'split'
+        ? `/api/splits/${modalSnapshot.splitId}/settle`
+        : '/api/splits/settle-person';
+
     try {
-      const endpoint =
-        settleModal.mode === 'split'
-          ? `/api/splits/${settleModal.splitId}/settle`
-          : '/api/splits/settle-person';
       await apiFetch(endpoint, {
         method: 'POST',
         body: JSON.stringify({
-          ...(settleModal.mode === 'person'
-            ? { person_name: settleModal.personName, direction: settleModal.direction }
+          ...(modalSnapshot.mode === 'person'
+            ? { person_name: modalSnapshot.personName, direction: modalSnapshot.direction }
             : {}),
           amount: amt,
           bank_account_id: isCard ? null : targetId,
@@ -170,22 +299,16 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
           notes: settleNotes.trim(),
         }),
       });
-      hapticSuccess();
-      setSettleModal(null);
-      setSuccess(
-        settleModal.direction === 'RECEIVABLE'
-          ? `Recorded ${formatINR(amt)} received from ${settleModal.personName}.`
-          : `Recorded ${formatINR(amt)} paid to ${settleModal.personName}.`
-      );
-      await Promise.all([loadSplits(), onRefresh()]);
+      await Promise.all([loadSplits(true), onRefresh()]);
     } catch (err) {
+      setData(prevData);
+      setCachedSplits(userId, prevData);
       setError(err instanceof Error ? err.message : 'Failed to record settlement.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
   const handleNetPerson = async (person: SplitPersonSummary) => {
+    if (!data) return;
     const offset = roundMoney(Math.min(person.receivable_pending, person.payable_pending));
     if (offset <= 0) return;
     if (
@@ -195,9 +318,49 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     ) {
       return;
     }
-    setSubmitting(true);
+    const prevData = data;
     setError(null);
     setSuccess(null);
+
+    const personKey = person.person_name.trim().toLowerCase();
+    let remRec = offset;
+    let remPay = offset;
+    const nextItems = data.items.map((item) => {
+      if (item.person_name.trim().toLowerCase() !== personKey) return item;
+      if (item.status !== 'PENDING' && item.status !== 'PARTIAL') return item;
+      if (item.direction === 'RECEIVABLE' && remRec > 0) {
+        const apply = roundMoney(Math.min(remRec, item.remaining_amount));
+        remRec = roundMoney(remRec - apply);
+        const nextSettled = roundMoney(item.settled_amount + apply);
+        const nextRem = roundMoney(Math.max(0, item.split_amount - nextSettled));
+        return {
+          ...item,
+          settled_amount: nextSettled,
+          remaining_amount: nextRem,
+          status: nextRem <= 0.005 ? ('SETTLED' as const) : ('PARTIAL' as const),
+        };
+      }
+      if (item.direction === 'PAYABLE' && remPay > 0) {
+        const apply = roundMoney(Math.min(remPay, item.remaining_amount));
+        remPay = roundMoney(remPay - apply);
+        const nextSettled = roundMoney(item.settled_amount + apply);
+        const nextRem = roundMoney(Math.max(0, item.split_amount - nextSettled));
+        return {
+          ...item,
+          settled_amount: nextSettled,
+          remaining_amount: nextRem,
+          status: nextRem <= 0.005 ? ('SETTLED' as const) : ('PARTIAL' as const),
+        };
+      }
+      return item;
+    });
+
+    const nextData = recomputeSplitsState(nextItems, data.settlements);
+    setData(nextData);
+    setCachedSplits(userId, nextData);
+    hapticSuccess();
+    setSuccess(`Netted off ${formatINR(offset)} with ${person.person_name}.`);
+
     try {
       await apiFetch('/api/splits/net-person', {
         method: 'POST',
@@ -206,43 +369,66 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
           settlement_date: todayISO(),
         }),
       });
-      hapticSuccess();
-      setSuccess(`Netted off ${formatINR(offset)} with ${person.person_name}.`);
-      await Promise.all([loadSplits(), onRefresh()]);
+      await Promise.all([loadSplits(true), onRefresh()]);
     } catch (err) {
+      setData(prevData);
+      setCachedSplits(userId, prevData);
       setError(err instanceof Error ? err.message : 'Failed to net balances.');
-    } finally {
-      setSubmitting(false);
     }
   };
 
   const handleWriteOff = async (item: ExpenseSplitItem) => {
+    if (!data) return;
     const msg =
       item.direction === 'RECEIVABLE'
         ? `Write off ${formatINR(item.remaining_amount)} from ${item.person_name}? This will count it as your own personal expense.`
-        : `Mark ${formatINR(item.remaining_amount)} owed to ${item.person_name} as waived/forgiven?`;
+        : `Mark ${formatINR(item.remaining_amount)} owed to ${item.person_name} as waived?`;
     if (!window.confirm(msg)) return;
+    const prevData = data;
     setError(null);
     setSuccess(null);
+
+    const nextItems = data.items.map((it) =>
+      it.id === item.id ? { ...it, remaining_amount: 0, status: 'WRITTEN_OFF' as const } : it
+    );
+    const nextData = recomputeSplitsState(nextItems, data.settlements);
+    setData(nextData);
+    setCachedSplits(userId, nextData);
+    setSuccess(`Closed split with ${item.person_name}.`);
+
     try {
       await apiFetch(`/api/splits/${item.id}/write-off`, { method: 'POST' });
-      setSuccess(`Closed split with ${item.person_name}.`);
-      await Promise.all([loadSplits(), onRefresh()]);
+      await Promise.all([loadSplits(true), onRefresh()]);
     } catch (err) {
+      setData(prevData);
+      setCachedSplits(userId, prevData);
       setError(err instanceof Error ? err.message : 'Failed to write off split.');
     }
   };
 
   const handleReverseSettlement = async (st: SplitSettlementItem) => {
+    if (!data) return;
     if (!window.confirm(`Reverse settlement ${st.tx_code} (${formatINR(st.amount)})?`)) return;
+    const prevData = data;
     setError(null);
     setSuccess(null);
+
+    const nextSettlements = data.settlements.filter((s) => s.id !== st.id);
+    const nextData = { ...data, settlements: nextSettlements };
+    setData(nextData);
+    setCachedSplits(userId, nextData);
+    setSubmitting(true);
+
     try {
       await apiFetch(`/api/splits/settlements/${st.id}/reverse`, { method: 'POST' });
       setSuccess(`Reversed settlement ${st.tx_code}.`);
-      await Promise.all([loadSplits(), onRefresh()]);
+      await Promise.all([loadSplits(true), onRefresh()]);
     } catch (err) {
+      setData(prevData);
+      setCachedSplits(userId, prevData);
       setError(err instanceof Error ? err.message : 'Failed to reverse settlement.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -368,7 +554,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
               No split expenses yet
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              When recording an expense, enable "Split / Paid for Others" to share a bill, pay for friends, or log what a friend paid for you.
+              Turn on "Split / Paid for Others" while adding an expense to track shared bills and balances.
             </p>
           </div>
         ) : (
@@ -395,6 +581,22 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                           <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
                             {p.person_name}
                           </span>
+                          {p.pending_count > 0 && Math.abs(p.net_balance) > 0.01 ? (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono-num shrink-0 ${
+                                p.net_balance > 0
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              }`}
+                            >
+                              Net {p.net_balance > 0 ? '+' : '-'}
+                              {formatINR(Math.abs(p.net_balance))}
+                            </span>
+                          ) : p.pending_count === 0 ? (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 shrink-0">
+                              Settled
+                            </span>
+                          ) : null}
                           {isExpanded ? (
                             <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                           ) : (
@@ -661,9 +863,27 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
           <form onSubmit={handleConfirmSettle} className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Amount (₹) *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Amount (₹) *
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSettleAmount(String(roundMoney(settleModal.maxAmount / 2)))}
+                      className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#e4dfd3] dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:opacity-80"
+                    >
+                      Half
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettleAmount(String(settleModal.maxAmount))}
+                      className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 hover:opacity-80"
+                    >
+                      Full
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="number"
                   step="any"

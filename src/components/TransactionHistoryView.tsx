@@ -445,7 +445,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       const tr = trackers.find((t) => String(t.id) === trackerFilter);
       chips.push({
         key: 'tracker',
-        label: tr?.name || 'Tracker',
+        label: tr?.name || 'Collection',
         onClear: () => setTrackerFilter(''),
       });
     }
@@ -646,13 +646,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
           {trackers.length > 0 && (
             <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Tracker</label>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Collection</label>
               <AppSelect
-                title="Filter by Tracker"
+                title="Filter by Collection"
                 value={trackerFilter}
                 onChange={(val) => setTrackerFilter(val)}
                 options={[
-                  { value: '', label: 'All Trackers' },
+                  { value: '', label: 'All Collections' },
                   ...trackers.map((t) => ({
                     value: String(t.id),
                     label: t.name,

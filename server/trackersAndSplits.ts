@@ -186,6 +186,25 @@ export function normalizeExpenseSplitSpec(params: {
   };
 }
 
+function mapTrackerRow(r: any): ExpenseTracker {
+  return {
+    id: Number(r.id),
+    name: String(r.name),
+    kind: (VALID_TRACKER_KINDS.includes(r.kind) ? r.kind : 'custom') as TrackerKind,
+    budget_amount: roundMoney(Number(r.budget_amount || 0)),
+    start_date: String(r.start_date || ''),
+    end_date: String(r.end_date || ''),
+    status: (VALID_TRACKER_STATUSES.includes(r.status) ? r.status : 'active') as TrackerStatus,
+    color: String(r.color || 'indigo'),
+    notes: String(r.notes || ''),
+    total_paid: roundMoney(Number(r.total_paid || 0)),
+    personal_spent: roundMoney(Number(r.personal_spent || 0)),
+    expense_count: Number(r.expense_count || 0),
+    created_at: String(r.created_at),
+    updated_at: String(r.updated_at),
+  };
+}
+
 export async function getTrackersWithStats(db: AppDb, userId: number): Promise<ExpenseTracker[]> {
   const rows = await db.all<any>(
     `SELECT t.*,
@@ -201,22 +220,7 @@ export async function getTrackersWithStats(db: AppDb, userId: number): Promise<E
     userId
   );
 
-  return rows.map((r) => ({
-    id: Number(r.id),
-    name: String(r.name),
-    kind: (VALID_TRACKER_KINDS.includes(r.kind) ? r.kind : 'custom') as TrackerKind,
-    budget_amount: roundMoney(Number(r.budget_amount || 0)),
-    start_date: String(r.start_date || ''),
-    end_date: String(r.end_date || ''),
-    status: (VALID_TRACKER_STATUSES.includes(r.status) ? r.status : 'active') as TrackerStatus,
-    color: String(r.color || 'indigo'),
-    notes: String(r.notes || ''),
-    total_paid: roundMoney(Number(r.total_paid || 0)),
-    personal_spent: roundMoney(Number(r.personal_spent || 0)),
-    expense_count: Number(r.expense_count || 0),
-    created_at: String(r.created_at),
-    updated_at: String(r.updated_at),
-  }));
+  return rows.map(mapTrackerRow);
 }
 
 export async function getSplitBootstrapSummary(
@@ -529,16 +533,21 @@ export function registerTrackerAndSplitRoutes(
       const userId = req.user!.id;
       const trackerId = Number(req.params.id);
       if (!Number.isInteger(trackerId) || trackerId <= 0) {
-        throw new RouteHttpError(400, 'Invalid tracker ID.');
+        throw new RouteHttpError(400, 'Invalid collection ID.');
       }
 
-      const trackers = await getTrackersWithStats(db, userId);
-      const tracker = trackers.find((t) => t.id === trackerId);
-      if (!tracker) {
-        throw new RouteHttpError(404, 'Tracker not found.');
-      }
-
-      const [catRows, expRows] = await db.readBatch([
+      const [trackerRows, catRows, expRows] = await db.readBatch([
+        {
+          sql: `SELECT t.*,
+                       COALESCE(SUM(e.amount), 0) AS total_paid,
+                       COALESCE(SUM(COALESCE(e.personal_amount, e.amount)), 0) AS personal_spent,
+                       COUNT(e.id) AS expense_count
+                FROM expense_trackers t
+                LEFT JOIN expense_transactions e ON e.tracker_id = t.id AND e.user_id = t.user_id
+                WHERE t.id = ? AND t.user_id = ?
+                GROUP BY t.id`,
+          args: [trackerId, userId],
+        },
         {
           sql: `SELECT c.id AS category_id, c.name AS category_name,
                        COALESCE(SUM(e.amount), 0) AS total_paid,
@@ -568,12 +577,20 @@ export function registerTrackerAndSplitRoutes(
         },
       ]);
 
+      const rawTracker = trackerRows && trackerRows[0];
+      if (!rawTracker) {
+        throw new RouteHttpError(404, 'Collection not found.');
+      }
+      const tracker = mapTrackerRow(rawTracker);
+
       const rawExps = (expRows || []) as any[];
-      const splitMap = await fetchSplitsByExpenseIds(
-        db,
-        userId,
-        rawExps.map((e) => Number(e.id))
-      );
+      const splitExpenseIds = rawExps
+        .filter((e) => e.split_mode && e.split_mode !== 'NONE')
+        .map((e) => Number(e.id));
+      const splitMap =
+        splitExpenseIds.length > 0
+          ? await fetchSplitsByExpenseIds(db, userId, splitExpenseIds)
+          : new Map();
 
       const expenses = rawExps.map((exp) => {
         const isCard = Boolean(exp.credit_card_id) || exp.payment_method === 'CREDIT_CARD';

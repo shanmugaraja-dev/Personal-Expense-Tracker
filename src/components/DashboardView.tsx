@@ -10,7 +10,7 @@ import {
   PiggyBank,
   CreditCard as CreditCardIcon,
   Loader2,
-  Plane,
+  FolderKanban,
   Users,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
@@ -490,8 +490,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                    <Plane className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                    <span>Active Trackers ({activeTrackers.length})</span>
+                    <FolderKanban className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Collections ({activeTrackers.length})</span>
                   </span>
                   <button
                     type="button"

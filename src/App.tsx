@@ -74,13 +74,18 @@ import {
 import {
   clearAllAppCaches,
   getCachedBootstrapMonth,
+  getCachedSplits,
   getCachedTransactions,
+  getInFlightSplitsFetch,
   getInFlightTransactionsFetch,
   invalidateDataCaches,
   setCachedBootstrapMonth,
+  setCachedSplits,
   setCachedTransactions,
   setCachedTransfers,
+  setInFlightSplitsFetch,
   setInFlightTransactionsFetch,
+  type SplitsCacheData,
 } from './lib/cache';
 import { syncManager, useNetworkSync } from './lib/syncWorker';
 
@@ -390,27 +395,55 @@ export default function App() {
     };
   }, [loadBootstrap]);
 
-  // Idle prefetch of full transaction history so switching to Activity tab is 0ms on first click
+  // Idle prefetch of full transaction history & splits so Activity/Vault tabs are 0ms on first click
   useEffect(() => {
     const userId = bootstrap?.user?.id;
     if (!token || !userId || bootstrap?.needsSetup || widgetMode || !isOnline) return;
-    if (getCachedTransactions(userId) || getInFlightTransactionsFetch(userId)) return;
+    const txReady = Boolean(getCachedTransactions(userId) || getInFlightTransactionsFetch(userId));
+    const splitsReady = Boolean(getCachedSplits(userId) || getInFlightSplitsFetch(userId));
+    if (txReady && splitsReady) return;
 
     const prefetch = () => {
-      if (getCachedTransactions(userId) || getInFlightTransactionsFetch(userId)) return;
-      const p = apiFetch<{ transactions: UnifiedTransaction[]; months: string[] }>(
-        '/api/transactions?type=all&month=all'
-      )
-        .then((res) => {
-          setCachedTransactions(userId, res.transactions, res.months);
-          void saveOfflineTransactions(res.transactions);
-          return res;
-        })
-        .catch(() => ({ transactions: [], months: [] }))
-        .finally(() => {
-          setInFlightTransactionsFetch(userId, null);
-        });
-      setInFlightTransactionsFetch(userId, p);
+      if (!getCachedTransactions(userId) && !getInFlightTransactionsFetch(userId)) {
+        const p = apiFetch<{ transactions: UnifiedTransaction[]; months: string[] }>(
+          '/api/transactions?type=all&month=all'
+        )
+          .then((res) => {
+            setCachedTransactions(userId, res.transactions, res.months);
+            void saveOfflineTransactions(res.transactions);
+            return res;
+          })
+          .catch(() => ({ transactions: [], months: [] }))
+          .finally(() => {
+            setInFlightTransactionsFetch(userId, null);
+          });
+        setInFlightTransactionsFetch(userId, p);
+      }
+
+      if (!getCachedSplits(userId) && !getInFlightSplitsFetch(userId)) {
+        const sp = apiFetch<SplitsCacheData>('/api/splits')
+          .then((res) => {
+            setCachedSplits(userId, res);
+            return res;
+          })
+          .catch(
+            (): SplitsCacheData => ({
+              summary: {
+                totalReceivablePending: 0,
+                totalPayablePending: 0,
+                netBalance: 0,
+                peopleCount: 0,
+              },
+              people: [],
+              items: [],
+              settlements: [],
+            })
+          )
+          .finally(() => {
+            setInFlightSplitsFetch(userId, null);
+          });
+        setInFlightSplitsFetch(userId, sp);
+      }
     };
 
     const timer = window.setTimeout(() => {

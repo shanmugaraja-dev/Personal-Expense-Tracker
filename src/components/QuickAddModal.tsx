@@ -153,7 +153,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setQuickTrackerName('');
       setCreatingQuickTracker(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create tracker.');
+      setError(err instanceof Error ? err.message : 'Failed to create collection.');
     }
   };
 
@@ -996,12 +996,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               </div>
               )}
 
-              {/* Event / Trip Tracker Chips */}
+              {/* Collection Chips */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span className="flex items-center gap-1">
                     <Tag className="w-3.5 h-3.5 text-indigo-500" />
-                    <span>Trip / Event Tracker (Optional)</span>
+                    <span>Collection (Optional)</span>
                   </span>
                   {!creatingQuickTracker && (
                     <button
@@ -1009,7 +1009,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       onClick={() => setCreatingQuickTracker(true)}
                       className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                     >
-                      + New Tracker
+                      + New Collection
                     </button>
                   )}
                 </div>
@@ -1018,7 +1018,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   <div className="flex items-center gap-1.5">
                     <input
                       type="text"
-                      placeholder="e.g. Tirupati Trip, Dental Treatment"
+                      placeholder="e.g., Goa Trip, Home Repair"
                       value={quickTrackerName}
                       onChange={(e) => setQuickTrackerName(e.target.value)}
                       className="flex-1 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"

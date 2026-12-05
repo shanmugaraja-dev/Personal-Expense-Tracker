@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plane,
   Stethoscope,
   Sparkles,
   Briefcase,
   Tag,
+  FolderKanban,
   Plus,
   Pencil,
   Trash2,
@@ -24,8 +25,14 @@ import type {
   TrackerStatus,
   UnifiedTransaction,
 } from '../types';
-import { apiFetch, formatDateShort, formatINR } from '../lib/format';
-import { getCachedTransactions } from '../lib/cache';
+import { apiFetch, formatDateShort, formatINR, roundMoney } from '../lib/format';
+import {
+  getCachedTrackerDetail,
+  getCachedTransactions,
+  getInFlightTransactionsFetch,
+  patchCachedTransactionTrackers,
+  setCachedTrackerDetail,
+} from '../lib/cache';
 import { useBackHandler } from '../lib/backNav';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
@@ -41,11 +48,62 @@ interface TrackersPanelProps {
 
 const KIND_OPTIONS: Array<{ value: TrackerKind; label: string }> = [
   { value: 'trip', label: 'Trip / Vacation' },
-  { value: 'medical', label: 'Medical / Treatment' },
-  { value: 'event', label: 'Event / Function' },
-  { value: 'project', label: 'Project / Home' },
-  { value: 'custom', label: 'Custom Tracker' },
+  { value: 'medical', label: 'Medical / Care' },
+  { value: 'event', label: 'Event / Occasion' },
+  { value: 'project', label: 'Home / Project' },
+  { value: 'custom', label: 'Other / Custom' },
 ];
+
+function computeDetailSummary(
+  baseTracker: ExpenseTracker,
+  expenses: UnifiedTransaction[]
+): TrackerDetailSummary {
+  const sorted = [...expenses].sort((a, b) => {
+    if (a.date !== b.date) return b.date.localeCompare(a.date);
+    return b.id - a.id;
+  });
+
+  const catMap = new Map<
+    number,
+    { category_id: number; category_name: string; total_paid: number; personal_spent: number; count: number }
+  >();
+  let totalPaid = 0;
+  let personalSpent = 0;
+
+  for (const tx of sorted) {
+    const amt = roundMoney(Number(tx.amount || 0));
+    const pers = roundMoney(Number(tx.personal_amount ?? tx.amount ?? 0));
+    totalPaid = roundMoney(totalPaid + amt);
+    personalSpent = roundMoney(personalSpent + pers);
+    const catId = Number(tx.category_id);
+    const cur = catMap.get(catId) || {
+      category_id: catId,
+      category_name: tx.category_name || 'Uncategorized',
+      total_paid: 0,
+      personal_spent: 0,
+      count: 0,
+    };
+    cur.total_paid = roundMoney(cur.total_paid + amt);
+    cur.personal_spent = roundMoney(cur.personal_spent + pers);
+    cur.count += 1;
+    catMap.set(catId, cur);
+  }
+
+  const categoryBreakdown = Array.from(catMap.values()).sort(
+    (a, b) => b.personal_spent - a.personal_spent || b.total_paid - a.total_paid
+  );
+
+  return {
+    tracker: {
+      ...baseTracker,
+      total_paid: totalPaid,
+      personal_spent: personalSpent,
+      expense_count: sorted.length,
+    },
+    categoryBreakdown,
+    expenses: sorted,
+  };
+}
 
 function KindIcon({ kind, className = 'w-4 h-4' }: { kind: TrackerKind; className?: string }) {
   switch (kind) {
@@ -96,9 +154,30 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const [linkSearch, setLinkSearch] = useState('');
   const [selectedExpIds, setSelectedExpIds] = useState<Set<number>>(new Set());
 
+  // Instant optimistic stats overlay so cards & sheets update at 0ms
+  const [optimisticStats, setOptimisticStats] = useState<
+    Record<number, { total_paid?: number; personal_spent?: number; expense_count?: number; status?: TrackerStatus }>
+  >({});
+  const trackersRef = useRef(trackers);
+  trackersRef.current = trackers;
+
   useBackHandler(formOpen, () => setFormOpen(false));
   useBackHandler(linkOpen, () => setLinkOpen(false));
   useBackHandler(Boolean(detailTrackerId) && !linkOpen, () => setDetailTrackerId(null));
+
+  const effectiveTrackers = useMemo(
+    () =>
+      trackers.map((t) => {
+        const ov = optimisticStats[t.id];
+        return ov ? { ...t, ...ov } : t;
+      }),
+    [trackers, optimisticStats]
+  );
+
+  // Clear optimistic stats once fresh server trackers arrive
+  useEffect(() => {
+    setOptimisticStats({});
+  }, [trackers]);
 
   useEffect(() => {
     if (initialSelectedTrackerId) {
@@ -106,30 +185,91 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
     }
   }, [initialSelectedTrackerId]);
 
-  const loadDetail = async (id: number) => {
-    setLoadingDetail(true);
-    try {
-      const res = await apiFetch<TrackerDetailSummary>(`/api/trackers/${id}/summary`);
-      setDetail(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load tracker details.');
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
+  const loadDetail = useCallback(
+    async (id: number, background = false) => {
+      if (!background) setLoadingDetail(true);
+      try {
+        const res = await apiFetch<TrackerDetailSummary>(`/api/trackers/${id}/summary`);
+        setCachedTrackerDetail(userId, id, res);
+        setDetail((prev) => (prev && prev.tracker.id !== id ? prev : res));
+      } catch (err) {
+        if (!background) {
+          setError(err instanceof Error ? err.message : 'Failed to load collection details.');
+        }
+      } finally {
+        if (!background) setLoadingDetail(false);
+      }
+    },
+    [userId]
+  );
 
   useEffect(() => {
-    if (detailTrackerId) {
-      void loadDetail(detailTrackerId);
-    } else {
+    if (!detailTrackerId) {
       setDetail(null);
+      setLoadingDetail(false);
+      return;
     }
-  }, [detailTrackerId, trackers]);
+
+    const tracker = trackersRef.current.find((t) => t.id === detailTrackerId);
+    const cachedDetail = getCachedTrackerDetail(userId, detailTrackerId);
+
+    if (cachedDetail) {
+      setDetail(
+        tracker
+          ? {
+              ...cachedDetail,
+              tracker: { ...tracker, ...cachedDetail.tracker },
+            }
+          : cachedDetail
+      );
+      setLoadingDetail(false);
+      if (
+        !tracker ||
+        (cachedDetail.tracker.expense_count === tracker.expense_count &&
+          Math.abs(cachedDetail.tracker.personal_spent - tracker.personal_spent) < 0.01)
+      ) {
+        return;
+      }
+      void loadDetail(detailTrackerId, true);
+      return;
+    }
+
+    if (tracker && tracker.expense_count === 0) {
+      const emptyDetail: TrackerDetailSummary = {
+        tracker,
+        categoryBreakdown: [],
+        expenses: [],
+      };
+      setCachedTrackerDetail(userId, detailTrackerId, emptyDetail);
+      setDetail(emptyDetail);
+      setLoadingDetail(false);
+      return;
+    }
+
+    const cachedTxs = getCachedTransactions(userId);
+    if (tracker && cachedTxs) {
+      const matched = cachedTxs.transactions.filter(
+        (tx) => tx.tx_type === 'expense' && tx.tracker_id === detailTrackerId
+      );
+      const derived = computeDetailSummary(tracker, matched);
+      setCachedTrackerDetail(userId, detailTrackerId, derived);
+      setDetail(derived);
+      setLoadingDetail(false);
+      if (matched.length === tracker.expense_count) {
+        return;
+      }
+      void loadDetail(detailTrackerId, true);
+      return;
+    }
+
+    setDetail(null);
+    void loadDetail(detailTrackerId, false);
+  }, [detailTrackerId, userId, loadDetail]);
 
   const filteredTrackers = useMemo(() => {
-    if (statusFilter === 'all') return trackers;
-    return trackers.filter((t) => t.status === statusFilter);
-  }, [trackers, statusFilter]);
+    if (statusFilter === 'all') return effectiveTrackers;
+    return effectiveTrackers.filter((t) => t.status === statusFilter);
+  }, [effectiveTrackers, statusFilter]);
 
   const openCreateModal = () => {
     setEditingTracker(null);
@@ -158,7 +298,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const handleSaveTracker = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      setError('Tracker name is required.');
+      setError('Collection name is required.');
       return;
     }
     setSubmitting(true);
@@ -184,13 +324,13 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setSuccess(`Created tracker "${payload.name}".`);
+        setSuccess(`Created "${payload.name}".`);
       }
       hapticSuccess();
       setFormOpen(false);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save tracker.');
+      setError(err instanceof Error ? err.message : 'Failed to save collection.');
     } finally {
       setSubmitting(false);
     }
@@ -198,30 +338,44 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
 
   const handleToggleStatus = async (t: ExpenseTracker, nextStatus: TrackerStatus) => {
     setError(null);
+    setOptimisticStats((prev) => ({
+      ...prev,
+      [t.id]: { ...(prev[t.id] || {}), status: nextStatus },
+    }));
+    setDetail((prev) =>
+      prev && prev.tracker.id === t.id
+        ? { ...prev, tracker: { ...prev.tracker, status: nextStatus } }
+        : prev
+    );
+    setSuccess(`Marked "${t.name}" as ${nextStatus}.`);
     try {
       await apiFetch(`/api/trackers/${t.id}`, {
         method: 'PUT',
         body: JSON.stringify({ status: nextStatus }),
       });
-      setSuccess(`Marked "${t.name}" as ${nextStatus}.`);
-      await onRefresh();
+      void onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update tracker status.');
+      setOptimisticStats((prev) => {
+        const next = { ...prev };
+        delete next[t.id];
+        return next;
+      });
+      setError(err instanceof Error ? err.message : 'Failed to update status.');
     }
   };
 
   const handleDeleteTracker = async (t: ExpenseTracker) => {
-    if (!window.confirm(`Delete tracker "${t.name}"? Linked expenses will remain in your ledger.`)) {
+    if (!window.confirm(`Delete "${t.name}"? Your expenses will remain in Activity.`)) {
       return;
     }
     setError(null);
     try {
       await apiFetch(`/api/trackers/${t.id}`, { method: 'DELETE' });
       if (detailTrackerId === t.id) setDetailTrackerId(null);
-      setSuccess(`Deleted tracker "${t.name}".`);
+      setSuccess(`Deleted "${t.name}".`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete tracker.');
+      setError(err instanceof Error ? err.message : 'Failed to delete collection.');
     }
   };
 
@@ -235,12 +389,15 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
       setLoadingLinkList(false);
       return;
     }
+    const inFlight = getInFlightTransactionsFetch(userId);
     setLoadingLinkList(true);
     try {
-      const res = await apiFetch<{ transactions: UnifiedTransaction[] }>(
-        '/api/transactions?type=expense&month=all'
-      );
-      setAllExpenses(res.transactions || []);
+      const res = inFlight
+        ? await inFlight
+        : await apiFetch<{ transactions: UnifiedTransaction[] }>(
+            '/api/transactions?type=expense&month=all'
+          );
+      setAllExpenses((res.transactions || []).filter((t) => t.tx_type === 'expense'));
     } catch {
       // ignore
     } finally {
@@ -248,35 +405,93 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
     }
   };
 
-  const handleLinkSelected = async () => {
-    if (!detailTrackerId || selectedExpIds.size === 0) return;
-    setSubmitting(true);
-    try {
-      await apiFetch(`/api/trackers/${detailTrackerId}/link-expenses`, {
-        method: 'POST',
-        body: JSON.stringify({ expenseIds: Array.from(selectedExpIds), action: 'link' }),
+  const handleLinkSelected = () => {
+    if (!detailTrackerId || !detail || selectedExpIds.size === 0) return;
+    const trackerId = detailTrackerId;
+    const ids = Array.from(selectedExpIds);
+    const idSet = new Set(ids);
+    const prevDetail = detail;
+    const prevExpenses = allExpenses;
+
+    const existingIds = new Set(detail.expenses.map((e) => e.id));
+    const newlyLinked = allExpenses
+      .filter((tx) => idSet.has(tx.id) && !existingIds.has(tx.id))
+      .map((tx) => ({ ...tx, tracker_id: trackerId, tracker_name: detail.tracker.name }));
+
+    const nextDetail = computeDetailSummary(detail.tracker, [...detail.expenses, ...newlyLinked]);
+    setDetail(nextDetail);
+    setCachedTrackerDetail(userId, trackerId, nextDetail);
+    setAllExpenses((prev) =>
+      prev.map((tx) =>
+        idSet.has(tx.id) ? { ...tx, tracker_id: trackerId, tracker_name: detail.tracker.name } : tx
+      )
+    );
+    patchCachedTransactionTrackers(userId, ids, trackerId, detail.tracker.name);
+    setOptimisticStats((prev) => ({
+      ...prev,
+      [trackerId]: {
+        ...(prev[trackerId] || {}),
+        total_paid: nextDetail.tracker.total_paid,
+        personal_spent: nextDetail.tracker.personal_spent,
+        expense_count: nextDetail.tracker.expense_count,
+      },
+    }));
+    hapticSuccess();
+    setLinkOpen(false);
+    setSelectedExpIds(new Set());
+    setSuccess(`Added ${ids.length} ${ids.length === 1 ? 'expense' : 'expenses'} to ${detail.tracker.name}.`);
+
+    void apiFetch(`/api/trackers/${trackerId}/link-expenses`, {
+      method: 'POST',
+      body: JSON.stringify({ expenseIds: ids, action: 'link' }),
+    })
+      .then(() => {
+        void onRefresh();
+      })
+      .catch((err) => {
+        setDetail(prevDetail);
+        setCachedTrackerDetail(userId, trackerId, prevDetail);
+        setAllExpenses(prevExpenses);
+        setError(err instanceof Error ? err.message : 'Failed to link expenses.');
       });
-      hapticSuccess();
-      setLinkOpen(false);
-      await Promise.all([onRefresh(), loadDetail(detailTrackerId)]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to link expenses.');
-    } finally {
-      setSubmitting(false);
-    }
   };
 
-  const handleUnlinkExpense = async (expenseId: number) => {
-    if (!detailTrackerId) return;
-    try {
-      await apiFetch(`/api/trackers/${detailTrackerId}/link-expenses`, {
-        method: 'POST',
-        body: JSON.stringify({ expenseIds: [expenseId], action: 'unlink' }),
+  const handleUnlinkExpense = (expenseId: number) => {
+    if (!detailTrackerId || !detail) return;
+    const trackerId = detailTrackerId;
+    const prevDetail = detail;
+
+    const nextExpenses = detail.expenses.filter((tx) => tx.id !== expenseId);
+    const nextDetail = computeDetailSummary(detail.tracker, nextExpenses);
+    setDetail(nextDetail);
+    setCachedTrackerDetail(userId, trackerId, nextDetail);
+    patchCachedTransactionTrackers(userId, [expenseId], null, '');
+    setAllExpenses((prev) =>
+      prev.map((tx) => (tx.id === expenseId ? { ...tx, tracker_id: null, tracker_name: '' } : tx))
+    );
+    setOptimisticStats((prev) => ({
+      ...prev,
+      [trackerId]: {
+        ...(prev[trackerId] || {}),
+        total_paid: nextDetail.tracker.total_paid,
+        personal_spent: nextDetail.tracker.personal_spent,
+        expense_count: nextDetail.tracker.expense_count,
+      },
+    }));
+
+    void apiFetch(`/api/trackers/${trackerId}/link-expenses`, {
+      method: 'POST',
+      body: JSON.stringify({ expenseIds: [expenseId], action: 'unlink' }),
+    })
+      .then(() => {
+        void onRefresh();
+      })
+      .catch((err) => {
+        setDetail(prevDetail);
+        setCachedTrackerDetail(userId, trackerId, prevDetail);
+        patchCachedTransactionTrackers(userId, [expenseId], trackerId, prevDetail.tracker.name);
+        setError(err instanceof Error ? err.message : 'Failed to remove expense.');
       });
-      await Promise.all([onRefresh(), loadDetail(detailTrackerId)]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to unlink expense.');
-    }
   };
 
   const linkCandidates = useMemo(() => {
@@ -319,7 +534,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs active:scale-95 transition-all"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>New Trip / Event Tracker</span>
+          <span>New Collection</span>
         </button>
       </div>
 
@@ -339,12 +554,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
 
       {filteredTrackers.length === 0 ? (
         <div className="p-8 text-center bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl space-y-2">
-          <Plane className="w-7 h-7 mx-auto text-indigo-500 opacity-80" />
+          <FolderKanban className="w-7 h-7 mx-auto text-indigo-500 opacity-80" />
           <div className="text-sm font-bold text-slate-900 dark:text-white">
-            No {statusFilter === 'all' ? '' : statusFilter} trackers yet
+            No {statusFilter === 'all' ? '' : statusFilter} collections yet
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-            Group expenses for a trip (e.g. Tirupati Trip), medical treatment (e.g. Dental), or event while keeping food, travel & ticket breakdowns intact.
+            Group expenses for a trip, project, or special occasion while keeping your category totals intact.
           </p>
         </div>
       ) : (
@@ -354,6 +569,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
             const pct = hasBudget ? Math.min(100, Math.round((t.personal_spent / t.budget_amount) * 100)) : 0;
             const isOver = hasBudget && t.personal_spent > t.budget_amount;
             const hasOutOfPocketDiff = Math.abs(t.total_paid - t.personal_spent) > 0.01;
+            const dateLabel =
+              t.start_date && t.end_date
+                ? `${formatDateShort(t.start_date)} – ${formatDateShort(t.end_date)}`
+                : t.start_date
+                ? `From ${formatDateShort(t.start_date)}`
+                : '';
 
             return (
               <div
@@ -379,10 +600,16 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                         <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
                           {t.name}
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
                           <span className="capitalize">{t.kind}</span>
                           <span>•</span>
-                          <span>{t.expense_count} items</span>
+                          <span>{t.expense_count} {t.expense_count === 1 ? 'item' : 'items'}</span>
+                          {dateLabel && (
+                            <>
+                              <span>•</span>
+                              <span className="truncate">{dateLabel}</span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -395,7 +622,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                           openEditModal(t);
                         }}
                         className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
-                        title="Edit Tracker"
+                        title="Edit Collection"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -406,7 +633,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                           void handleDeleteTracker(t);
                         }}
                         className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                        title="Delete Tracker"
+                        title="Delete Collection"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -419,7 +646,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                     </div>
                     {hasOutOfPocketDiff && (
                       <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
-                        Paid out-of-pocket: {formatINR(t.total_paid)}
+                        Total paid: {formatINR(t.total_paid)}
                       </div>
                     )}
                   </div>
@@ -475,17 +702,17 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         </div>
       )}
 
-      {/* Create / Edit Tracker Modal */}
+      {/* Create / Edit Collection Modal */}
       {formOpen && (
         <BottomSheetModal
           onClose={() => setFormOpen(false)}
           maxWidthClass="sm:max-w-md"
           panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
-          ariaLabel={editingTracker ? 'Edit Tracker' : 'New Tracker'}
+          ariaLabel={editingTracker ? 'Edit Collection' : 'New Collection'}
         >
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {editingTracker ? 'Edit Tracker' : 'New Trip / Event Tracker'}
+              {editingTracker ? 'Edit Collection' : 'New Collection'}
             </h3>
             <button
               type="button"
@@ -499,12 +726,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           <form onSubmit={handleSaveTracker} className="space-y-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Tracker Name *
+                Collection Name *
               </label>
               <input
                 type="text"
                 required
-                placeholder="e.g., Tirupati Trip, Dental Treatment"
+                placeholder="e.g., Goa Trip, Home Repair, Wedding"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
@@ -517,7 +744,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                   Type
                 </label>
                 <AppSelect
-                  title="Tracker Type"
+                  title="Collection Type"
                   value={kind}
                   onChange={(v) => setKind(v as TrackerKind)}
                   options={KIND_OPTIONS}
@@ -570,7 +797,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
               </label>
               <input
                 type="text"
-                placeholder="Itinerary, clinic name, etc."
+                placeholder="Optional notes or details"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 className="w-full px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
@@ -590,14 +817,14 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                 disabled={submitting}
                 className="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
               >
-                {submitting ? 'Saving...' : editingTracker ? 'Save Changes' : 'Create Tracker'}
+                {submitting ? 'Saving...' : editingTracker ? 'Save Changes' : 'Create Collection'}
               </button>
             </div>
           </form>
         </BottomSheetModal>
       )}
 
-      {/* Tracker Detail Sheet */}
+      {/* Collection Detail Sheet */}
       {detailTrackerId && (
         <BottomSheetModal
           onClose={() => setDetailTrackerId(null)}
@@ -605,12 +832,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           maxHeightClass="max-h-[88dvh]"
           scrollableBody={false}
           panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
-          ariaLabel="Tracker Breakdown"
+          ariaLabel="Collection Breakdown"
         >
           {loadingDetail && !detail ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Loading breakdown...</span>
+              <span>Loading collection...</span>
             </div>
           ) : detail ? (
             <>
@@ -623,7 +850,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                     </h3>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Personal Total:{' '}
+                    Your Spend:{' '}
                     <strong className="font-mono-num text-slate-900 dark:text-white">
                       {formatINR(detail.tracker.personal_spent)}
                     </strong>
@@ -631,9 +858,14 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                       ? ` of ${formatINR(detail.tracker.budget_amount)} budget`
                       : ''}
                     {Math.abs(detail.tracker.total_paid - detail.tracker.personal_spent) > 0.01
-                      ? ` • Paid ${formatINR(detail.tracker.total_paid)}`
+                      ? ` • Total paid ${formatINR(detail.tracker.total_paid)}`
                       : ''}
                   </p>
+                  {detail.tracker.notes && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      {detail.tracker.notes}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -748,9 +980,9 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                               </span>
                               <button
                                 type="button"
-                                onClick={() => void handleUnlinkExpense(tx.id)}
+                                onClick={() => handleUnlinkExpense(tx.id)}
                                 className="p-1 text-slate-400 hover:text-amber-600 rounded-lg"
-                                title="Remove from tracker"
+                                title="Remove from collection"
                               >
                                 <Unlink className="w-3.5 h-3.5" />
                               </button>
@@ -843,7 +1075,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                         </div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                           {formatDateShort(tx.date)} • {tx.category_name}
-                          {tx.tracker_name ? ` • Currently: ${tx.tracker_name}` : ''}
+                          {tx.tracker_name ? ` • In: ${tx.tracker_name}` : ''}
                         </div>
                       </div>
                     </div>
@@ -860,11 +1092,11 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
             <span className="text-xs text-slate-500">{selectedExpIds.size} selected</span>
             <button
               type="button"
-              disabled={submitting || selectedExpIds.size === 0}
-              onClick={() => void handleLinkSelected()}
+              disabled={selectedExpIds.size === 0}
+              onClick={handleLinkSelected}
               className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-xl"
             >
-              {submitting ? 'Linking...' : 'Attach to Tracker'}
+              Add to Collection{selectedExpIds.size > 0 ? ` (${selectedExpIds.size})` : ''}
             </button>
           </div>
         </BottomSheetModal>

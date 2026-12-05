@@ -17,7 +17,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   CreditCard as CreditCardIcon,
-  Plane,
+  FolderKanban,
   Users,
 } from 'lucide-react';
 import type {
@@ -513,8 +513,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <Plane className="w-4 h-4 shrink-0" />
-          <span className="truncate">Trackers</span>
+          <FolderKanban className="w-4 h-4 shrink-0" />
+          <span className="truncate">Collections</span>
         </button>
 
         <button
@@ -1189,6 +1189,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       {/* ================= SUBTAB: SPLITS (2-WAY RECEIVABLE / PAYABLE) ================= */}
       {subTab === 'splits' && (
         <SplitsPanel
+          userId={userId}
           bankAccounts={bankAccounts}
           creditCards={creditCards}
           onRefresh={onRefresh}

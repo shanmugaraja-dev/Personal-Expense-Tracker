@@ -263,10 +263,10 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
           {trackers.length > 0 && (
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Trip / Event Tracker (Optional)
+                Collection (Optional)
               </label>
               <AppSelect
-                title="Trip / Event Tracker"
+                title="Collection"
                 value={trackerId ? String(trackerId) : ''}
                 onChange={(val) => setTrackerId(val ? Number(val) : null)}
                 options={[
