@@ -243,8 +243,12 @@ export type OptimisticOfflineAction =
   | {
       kind: 'expense';
       amount: number;
+      personal_amount?: number;
+      split_mode?: 'NONE' | 'SPLIT' | 'FOR_OTHERS' | 'FRIEND_PAID';
+      tracker_id?: number | null;
       bank_account_id?: number | null;
       credit_card_id?: number | null;
+      payment_method?: 'BANK' | 'CREDIT_CARD' | 'FRIEND_PAID';
       category_id: number;
       description: string;
       subcategory?: string;
@@ -308,8 +312,11 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
     let optimisticTx: UnifiedTransaction | null = null;
 
     if (action.kind === 'expense') {
-      const isCard = Boolean(action.credit_card_id);
-      const bank = !isCard
+      const isFriendPaid = action.payment_method === 'FRIEND_PAID' || action.split_mode === 'FRIEND_PAID';
+      const isCard = !isFriendPaid && Boolean(action.credit_card_id);
+      const personalShare =
+        action.personal_amount !== undefined ? roundMoney(action.personal_amount) : roundMoney(action.amount);
+      const bank = !isFriendPaid && !isCard
         ? next.bankAccounts.find((b) => b.id === action.bank_account_id)
         : undefined;
       const card = isCard
@@ -347,7 +354,7 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
             );
           }
         }
-      } else {
+      } else if (!isFriendPaid) {
         if (bank) {
           bank.current_balance = roundMoney(bank.current_balance - action.amount);
         }
@@ -356,37 +363,40 @@ export async function applyOptimisticOfflineUpdate(action: OptimisticOfflineActi
 
       const cat = next.categories.find((c) => c.id === action.category_id);
       if (cat) {
-        cat.spent_amount = roundMoney(cat.spent_amount + action.amount);
-        cat.spent_in_period = roundMoney((cat.spent_in_period || 0) + action.amount);
-        cat.remaining_balance = roundMoney(cat.remaining_balance - action.amount);
+        cat.spent_amount = roundMoney(cat.spent_amount + personalShare);
+        cat.spent_in_period = roundMoney((cat.spent_in_period || 0) + personalShare);
+        cat.remaining_balance = roundMoney(cat.remaining_balance - personalShare);
       }
-      next.totals.totalExpenses = roundMoney(next.totals.totalExpenses + action.amount);
+      next.totals.totalExpenses = roundMoney(next.totals.totalExpenses + personalShare);
       if (
         next.periodSummary &&
         (next.periodSummary.selectedMonth === 'all' || next.periodSummary.selectedMonth === action.month)
       ) {
         next.periodSummary.periodExpenses = roundMoney(
-          next.periodSummary.periodExpenses + action.amount
+          next.periodSummary.periodExpenses + personalShare
         );
         next.periodSummary.periodNet = roundMoney(
           next.periodSummary.periodIncome - next.periodSummary.periodExpenses
         );
       }
       optimisticTx = {
-        uid: `offline-exp-${Date.now()}`,
+        uid: `offline-exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         id: -Date.now(),
         tx_type: 'expense',
         tx_code: 'PENDING',
         date: action.expense_date,
         month: action.month,
         amount: action.amount,
-        bank_account_id: isCard ? null : action.bank_account_id ?? null,
-        bank_name: isCard ? '' : bank?.bank_name || 'Account',
-        bank_nickname: isCard ? '' : bank?.nickname || '',
+        personal_amount: personalShare,
+        split_mode: action.split_mode || 'NONE',
+        tracker_id: action.tracker_id ?? null,
+        bank_account_id: isFriendPaid || isCard ? null : action.bank_account_id ?? null,
+        bank_name: isFriendPaid ? '' : isCard ? '' : bank?.bank_name || 'Account',
+        bank_nickname: isFriendPaid ? '' : isCard ? '' : bank?.nickname || '',
         credit_card_id: isCard ? action.credit_card_id ?? null : null,
         card_name: card?.card_name || '',
         card_last4: card?.last4 || '',
-        payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
+        payment_method: isFriendPaid ? 'FRIEND_PAID' : isCard ? 'CREDIT_CARD' : 'BANK',
         category_id: action.category_id,
         category_name: cat?.name || 'Category',
         subcategory: action.subcategory || '',

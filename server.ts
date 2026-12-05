@@ -37,6 +37,14 @@ import {
   type CreditCardPaymentRow,
   type CreditCardRow,
 } from './server/creditCards.ts';
+import {
+  fetchSplitsByExpenseIds,
+  getSplitBootstrapSummary,
+  getTrackersWithStats,
+  normalizeExpenseSplitSpec,
+  registerTrackerAndSplitRoutes,
+} from './server/trackersAndSplits.ts';
+import type { ExpenseSplitItem, SplitDirection, SplitMode } from './src/types.ts';
 
 const PORT = 3000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -237,6 +245,9 @@ interface ExpenseRow {
   category_id: number;
   subcategory: string;
   amount: number;
+  personal_amount?: number | null;
+  split_mode?: string;
+  tracker_id?: number | null;
   bank_account_id: number | null;
   credit_card_id: number | null;
   payment_method?: string;
@@ -249,18 +260,24 @@ interface ExpenseRow {
 interface UnifiedTxItem {
   uid: string;
   id: number;
-  tx_type: 'income' | 'expense' | 'cc_payment';
+  tx_type: 'income' | 'expense' | 'cc_payment' | 'split_settlement';
   tx_code: string;
   date: string;
   month: string;
   amount: number;
+  personal_amount?: number;
+  split_mode?: SplitMode;
+  split_direction?: SplitDirection;
+  splits?: ExpenseSplitItem[];
+  tracker_id?: number | null;
+  tracker_name?: string;
   bank_account_id: number | null;
   bank_name: string;
   bank_nickname: string;
   credit_card_id?: number | null;
   card_name?: string;
   card_last4?: string;
-  payment_method?: 'BANK' | 'CREDIT_CARD';
+  payment_method?: 'BANK' | 'CREDIT_CARD' | 'FRIEND_PAID' | 'NET_OFFSET';
   source?: string;
   unallocated_amount?: number;
   allocations?: Array<{ category_id: number; category_name: string; amount: number }>;
@@ -288,9 +305,29 @@ function mapAndMergeUnifiedTransactions(
       card_name?: string;
       card_last4?: string;
       category_name: string;
+      tracker_name?: string;
     }
   >,
-  ccPayments: CreditCardPaymentRow[] = []
+  ccPayments: CreditCardPaymentRow[] = [],
+  splitMap: Map<number, ExpenseSplitItem[]> = new Map(),
+  splitSettlements: Array<{
+    id: number;
+    tx_code: string;
+    direction: string;
+    payment_method: string;
+    amount: number;
+    settlement_date: string;
+    month: string;
+    notes: string;
+    created_at: string;
+    person_name: string;
+    expense_description: string;
+    bank_account_id: number | null;
+    bank_name: string;
+    credit_card_id: number | null;
+    card_name: string;
+    card_last4: string;
+  }> = []
 ): UnifiedTxItem[] {
   const allocMap = new Map<
     number,
@@ -331,7 +368,14 @@ function mapAndMergeUnifiedTransactions(
   }
 
   for (const exp of expenses) {
-    const isCard = Boolean(exp.credit_card_id) || exp.payment_method === 'CREDIT_CARD';
+    const isFriendPaid = exp.payment_method === 'FRIEND_PAID' || exp.split_mode === 'FRIEND_PAID';
+    const isCard = !isFriendPaid && (Boolean(exp.credit_card_id) || exp.payment_method === 'CREDIT_CARD');
+    const amt = roundMoney(exp.amount);
+    const personalAmt =
+      exp.personal_amount !== null && exp.personal_amount !== undefined
+        ? roundMoney(Number(exp.personal_amount))
+        : amt;
+    const splits = splitMap.get(exp.id) ?? [];
     unified.push({
       uid: `expense-${exp.id}`,
       id: exp.id,
@@ -339,14 +383,19 @@ function mapAndMergeUnifiedTransactions(
       tx_code: exp.tx_code,
       date: exp.expense_date,
       month: exp.month,
-      amount: roundMoney(exp.amount),
+      amount: amt,
+      personal_amount: personalAmt,
+      split_mode: ((exp.split_mode as SplitMode) || 'NONE'),
+      splits,
+      tracker_id: exp.tracker_id ?? null,
+      tracker_name: exp.tracker_name || '',
       bank_account_id: exp.bank_account_id ?? null,
       bank_name: exp.bank_name || '',
       bank_nickname: exp.bank_nickname || '',
       credit_card_id: exp.credit_card_id ?? null,
       card_name: exp.card_name || '',
       card_last4: exp.card_last4 || '',
-      payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
+      payment_method: isFriendPaid ? 'FRIEND_PAID' : isCard ? 'CREDIT_CARD' : 'BANK',
       category_id: exp.category_id,
       category_name: exp.category_name,
       subcategory: exp.subcategory || '',
@@ -354,6 +403,36 @@ function mapAndMergeUnifiedTransactions(
       notes: exp.notes || '',
       created_at: exp.created_at,
       updated_at: exp.updated_at,
+    });
+  }
+
+  for (const st of splitSettlements) {
+    const dir = (st.direction === 'PAYABLE' ? 'PAYABLE' : 'RECEIVABLE') as SplitDirection;
+    const isCard = st.payment_method === 'CREDIT_CARD';
+    unified.push({
+      uid: `split-settlement-${st.id}`,
+      id: st.id,
+      tx_type: 'split_settlement',
+      tx_code: st.tx_code,
+      date: st.settlement_date,
+      month: st.month,
+      amount: roundMoney(st.amount),
+      split_direction: dir,
+      bank_account_id: st.bank_account_id ?? null,
+      bank_name: st.bank_name || '',
+      bank_nickname: '',
+      credit_card_id: st.credit_card_id ?? null,
+      card_name: st.card_name || '',
+      card_last4: st.card_last4 || '',
+      payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
+      category_name: dir === 'RECEIVABLE' ? 'Split Reimbursement' : 'Friend Repayment',
+      description:
+        dir === 'RECEIVABLE'
+          ? `Received from ${st.person_name}${st.expense_description ? ` (${st.expense_description})` : ''}`
+          : `Paid ${st.person_name}${st.expense_description ? ` (${st.expense_description})` : ''}`,
+      notes: st.notes || '',
+      created_at: st.created_at,
+      updated_at: st.created_at,
     });
   }
 
@@ -401,6 +480,7 @@ async function getTransactionsWithMonths(
     cardId?: string;
     paymentMode?: string;
     categoryId?: string;
+    trackerId?: string;
     search?: string;
   },
   includeMonths: boolean
@@ -408,15 +488,22 @@ async function getTransactionsWithMonths(
   const typeFilter = (filters.type || 'all').toLowerCase();
   const paymentMode = (filters.paymentMode || 'all').toLowerCase();
   const cardIdNum = filters.cardId ? Number(filters.cardId) : 0;
+  const trackerIdNum = filters.trackerId ? Number(filters.trackerId) : 0;
 
   const needIncomes =
     (typeFilter === 'all' || typeFilter === 'income') &&
     paymentMode !== 'credit_card' &&
-    !(cardIdNum > 0);
+    !(cardIdNum > 0) &&
+    !(trackerIdNum > 0);
   const needExpenses = typeFilter === 'all' || typeFilter === 'expense';
   const needCcPayments =
     (typeFilter === 'all' || typeFilter === 'cc_payment') &&
-    !(filters.categoryId && Number(filters.categoryId) > 0);
+    !(filters.categoryId && Number(filters.categoryId) > 0) &&
+    !(trackerIdNum > 0);
+  const needSettlements =
+    (typeFilter === 'all' || typeFilter === 'split_settlement') &&
+    !(filters.categoryId && Number(filters.categoryId) > 0) &&
+    !(trackerIdNum > 0);
 
   const monthFilter = filters.month?.trim() || '';
   const hasMonth = Boolean(monthFilter && monthFilter !== 'all');
@@ -430,11 +517,13 @@ async function getTransactionsWithMonths(
     needIncomes &&
     needExpenses &&
     needCcPayments &&
+    needSettlements &&
     !hasMonth &&
     !startDate &&
     !endDate &&
     !(bankIdNum > 0) &&
     !(cardIdNum > 0) &&
+    !(trackerIdNum > 0) &&
     paymentMode === 'all' &&
     !(catIdNum > 0);
 
@@ -443,6 +532,7 @@ async function getTransactionsWithMonths(
   let allocIdx = -1;
   let expIdx = -1;
   let payIdx = -1;
+  let stlIdx = -1;
   let monthsIdx = -1;
 
   if (needIncomes) {
@@ -536,6 +626,10 @@ async function getTransactionsWithMonths(
       expConds.push('e.category_id = ?');
       expArgs.push(catIdNum);
     }
+    if (trackerIdNum > 0) {
+      expConds.push('e.tracker_id = ?');
+      expArgs.push(trackerIdNum);
+    }
     const expWhereSql = expConds.join(' AND ');
 
     expIdx = stmts.length;
@@ -547,10 +641,12 @@ async function getTransactionsWithMonths(
           COALESCE(b.nickname, '') AS bank_nickname,
           COALESCE(cc.card_name, '') AS card_name,
           COALESCE(cc.last4, '') AS card_last4,
+          COALESCE(et.name, '') AS tracker_name,
           c.name AS category_name
         FROM expense_transactions e
         LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
         LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
+        LEFT JOIN expense_trackers et ON et.id = e.tracker_id
         JOIN categories c ON c.id = e.category_id
         WHERE ${expWhereSql}
         ORDER BY e.expense_date DESC, e.id DESC
@@ -599,6 +695,50 @@ async function getTransactionsWithMonths(
     });
   }
 
+  if (needSettlements) {
+    const stlConds = ['st.user_id = ?', "st.payment_method IN ('BANK', 'CREDIT_CARD')"];
+    const stlArgs: any[] = [userId];
+    if (hasMonth) {
+      stlConds.push('st.month = ?');
+      stlArgs.push(monthFilter);
+    }
+    if (startDate) {
+      stlConds.push('st.settlement_date >= ?');
+      stlArgs.push(startDate);
+    }
+    if (endDate) {
+      stlConds.push('st.settlement_date <= ?');
+      stlArgs.push(endDate);
+    }
+    if (bankIdNum > 0) {
+      stlConds.push('st.bank_account_id = ?');
+      stlArgs.push(bankIdNum);
+    }
+    if (cardIdNum > 0) {
+      stlConds.push('st.credit_card_id = ?');
+      stlArgs.push(cardIdNum);
+    }
+    stlIdx = stmts.length;
+    stmts.push({
+      sql: `
+        SELECT
+          st.id, st.tx_code, st.direction, st.payment_method, st.amount, st.settlement_date, st.month,
+          COALESCE(st.notes, '') AS notes, st.created_at,
+          s.person_name, COALESCE(e.description, '') AS expense_description,
+          st.bank_account_id, COALESCE(b.bank_name, '') AS bank_name,
+          st.credit_card_id, COALESCE(cc.card_name, '') AS card_name, COALESCE(cc.last4, '') AS card_last4
+        FROM split_settlements st
+        JOIN expense_splits s ON s.id = st.split_id
+        JOIN expense_transactions e ON e.id = s.expense_id
+        LEFT JOIN bank_accounts b ON b.id = st.bank_account_id
+        LEFT JOIN credit_cards cc ON cc.id = st.credit_card_id
+        WHERE ${stlConds.join(' AND ')}
+        ORDER BY st.settlement_date DESC, st.id DESC
+      `,
+      args: stlArgs,
+    });
+  }
+
   if (includeMonths && !isUnfilteredAll) {
     monthsIdx = stmts.length;
     stmts.push({
@@ -608,9 +748,11 @@ async function getTransactionsWithMonths(
         SELECT DISTINCT month FROM expense_transactions WHERE user_id = ?
         UNION
         SELECT DISTINCT month FROM credit_card_payments WHERE user_id = ?
+        UNION
+        SELECT DISTINCT month FROM split_settlements WHERE user_id = ? AND payment_method IN ('BANK', 'CREDIT_CARD')
         ORDER BY month DESC
       `,
-      args: [userId, userId, userId],
+      args: [userId, userId, userId, userId],
     });
   }
 
@@ -631,12 +773,26 @@ async function getTransactionsWithMonths(
       bank_nickname: string;
       card_name: string;
       card_last4: string;
+      tracker_name: string;
       category_name: string;
     }
   >;
   const ccPayments = (payIdx >= 0 ? results[payIdx] : []) as CreditCardPaymentRow[];
+  const splitSettlements = (stlIdx >= 0 ? results[stlIdx] : []) as any[];
+  const splitMap = await fetchSplitsByExpenseIds(
+    db,
+    userId,
+    expenses.map((e) => Number(e.id))
+  );
 
-  let unified = mapAndMergeUnifiedTransactions(incomes, allocRows, expenses, ccPayments);
+  let unified = mapAndMergeUnifiedTransactions(
+    incomes,
+    allocRows,
+    expenses,
+    ccPayments,
+    splitMap,
+    splitSettlements
+  );
 
   if (searchLower) {
     unified = unified.filter((item) => {
@@ -651,6 +807,8 @@ async function getTransactionsWithMonths(
         item.description || '',
         item.category_name || '',
         item.subcategory || '',
+        item.tracker_name || '',
+        ...(item.splits ?? []).map((s) => s.person_name),
         ...(item.allocations ?? []).map((a) => a.category_name),
       ]
         .join(' ')
@@ -666,6 +824,7 @@ async function getTransactionsWithMonths(
       for (const i of incomes) if (i.month) mSet.add(i.month);
       for (const e of expenses) if (e.month) mSet.add(e.month);
       for (const p of ccPayments) if (p.month) mSet.add(p.month);
+      for (const s of splitSettlements) if (s.month) mSet.add(s.month);
       months = Array.from(mSet).sort().reverse();
     } else if (monthsIdx >= 0) {
       months = (results[monthsIdx] || []).map((m: { month: string }) => m.month);
@@ -687,6 +846,7 @@ async function getUnifiedTransactions(
     cardId?: string;
     paymentMode?: string;
     categoryId?: string;
+    trackerId?: string;
     search?: string;
   }
 ) {
@@ -745,9 +905,9 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       `,
       args: [userId],
     },
-    // 5: expAgg
+    // 5: expAgg (personal share)
     {
-      sql: `SELECT COALESCE(SUM(amount), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`,
+      sql: `SELECT COALESCE(SUM(COALESCE(personal_amount, amount)), 0) AS totalExpenses FROM expense_transactions WHERE user_id = ?`,
       args: [userId],
     },
     // 6: categories
@@ -765,9 +925,9 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
             GROUP BY ia.category_id`,
       args: [userId],
     },
-    // 8: spentRows by category
+    // 8: spentRows by category (personal share)
     {
-      sql: `SELECT category_id, SUM(amount) AS total
+      sql: `SELECT category_id, SUM(COALESCE(personal_amount, amount)) AS total
             FROM expense_transactions
             WHERE user_id = ?
             GROUP BY category_id`,
@@ -793,10 +953,12 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
                COALESCE(b.nickname, '') AS bank_nickname,
                COALESCE(cc.card_name, '') AS card_name,
                COALESCE(cc.last4, '') AS card_last4,
+               COALESCE(et.name, '') AS tracker_name,
                c.name AS category_name
         FROM expense_transactions e
         LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
         LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
+        LEFT JOIN expense_trackers et ON et.id = e.tracker_id
         JOIN categories c ON c.id = e.category_id
         WHERE e.user_id = ? ${hasPeriod ? 'AND e.month = ?' : ''}
         ORDER BY e.expense_date DESC, e.id DESC
@@ -837,11 +999,11 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       args: [userId, selectedMonth],
     });
     stmts.push({
-      sql: `SELECT COALESCE(SUM(amount), 0) as s FROM expense_transactions WHERE user_id = ? AND month = ?`,
+      sql: `SELECT COALESCE(SUM(COALESCE(personal_amount, amount)), 0) as s FROM expense_transactions WHERE user_id = ? AND month = ?`,
       args: [userId, selectedMonth],
     });
     stmts.push({
-      sql: `SELECT category_id, SUM(amount) AS total
+      sql: `SELECT category_id, SUM(COALESCE(personal_amount, amount)) AS total
             FROM expense_transactions
             WHERE user_id = ? AND month = ?
             GROUP BY category_id`,
@@ -869,6 +1031,7 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       bank_nickname: string;
       card_name: string;
       card_last4: string;
+      tracker_name: string;
       category_name: string;
     }
   >;
@@ -915,11 +1078,40 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     (p) => !hasPeriod || p.month === selectedMonth
   ) as unknown as CreditCardPaymentRow[];
 
+  const [recentSplitMap, trackers, splitOverview] = await Promise.all([
+    fetchSplitsByExpenseIds(
+      db,
+      userId,
+      recentExpenses.map((e) => Number(e.id))
+    ),
+    getTrackersWithStats(db, userId),
+    getSplitBootstrapSummary(db, userId),
+  ]);
+
+  const recentSettlements = await db.all<any>(
+    `SELECT st.id, st.tx_code, st.direction, st.payment_method, st.amount, st.settlement_date, st.month,
+            COALESCE(st.notes, '') AS notes, st.created_at,
+            s.person_name, COALESCE(e.description, '') AS expense_description,
+            st.bank_account_id, COALESCE(b.bank_name, '') AS bank_name,
+            st.credit_card_id, COALESCE(cc.card_name, '') AS card_name, COALESCE(cc.last4, '') AS card_last4
+     FROM split_settlements st
+     JOIN expense_splits s ON s.id = st.split_id
+     JOIN expense_transactions e ON e.id = s.expense_id
+     LEFT JOIN bank_accounts b ON b.id = st.bank_account_id
+     LEFT JOIN credit_cards cc ON cc.id = st.credit_card_id
+     WHERE st.user_id = ? AND st.payment_method IN ('BANK', 'CREDIT_CARD') ${hasPeriod ? 'AND st.month = ?' : ''}
+     ORDER BY st.settlement_date DESC, st.id DESC
+     LIMIT 10`,
+    ...(hasPeriod ? [userId, selectedMonth] : [userId])
+  );
+
   const recentTransactions = mapAndMergeUnifiedTransactions(
     recentIncomes,
     recentAllocRows,
     recentExpenses,
-    recentPeriodPayments.slice(0, 10)
+    recentPeriodPayments.slice(0, 10),
+    recentSplitMap,
+    recentSettlements
   ).slice(0, 15);
 
   const availableMonths = Array.from(
@@ -973,6 +1165,9 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
       ...t,
       amount: roundMoney(t.amount),
     })),
+    trackers,
+    splitSummary: splitOverview.splitSummary,
+    splitContacts: splitOverview.splitContacts,
   };
 }
 
@@ -1289,6 +1484,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  registerTrackerAndSplitRoutes(app, getDb, requireAuth);
+
   // Bank Accounts
   app.post('/api/banks', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1526,6 +1723,11 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         : `t.user_id = ? AND (t.from_bank_id = ? OR t.to_bank_id = ?)`;
       const trfArgs = hasMonth ? [userId, bankId, bankId, monthParam] : [userId, bankId, bankId];
 
+      const stlWhere = hasMonth
+        ? `st.user_id = ? AND st.bank_account_id = ? AND st.payment_method = 'BANK' AND st.month = ?`
+        : `st.user_id = ? AND st.bank_account_id = ? AND st.payment_method = 'BANK'`;
+      const stlArgs = hasMonth ? [userId, bankId, monthParam] : [userId, bankId];
+
       const stmts: Array<{ sql: string; args?: any[] }> = [
         {
           sql: `SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`,
@@ -1568,6 +1770,17 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
                 ORDER BY t.transfer_date DESC, t.id DESC`,
           args: trfArgs,
         },
+        {
+          sql: `SELECT st.id, st.tx_code, st.direction, st.amount, st.settlement_date, st.month,
+                       COALESCE(st.notes, '') AS notes, st.created_at,
+                       s.person_name, COALESCE(e.description, '') AS expense_description
+                FROM split_settlements st
+                JOIN expense_splits s ON s.id = st.split_id
+                JOIN expense_transactions e ON e.id = s.expense_id
+                WHERE ${stlWhere}
+                ORDER BY st.settlement_date DESC, st.id DESC`,
+          args: stlArgs,
+        },
       ];
 
       if (hasMonth) {
@@ -1579,8 +1792,10 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
                 SELECT DISTINCT month FROM credit_card_payments WHERE user_id = ? AND from_bank_id = ?
                 UNION
                 SELECT DISTINCT month FROM account_transfers WHERE user_id = ? AND (from_bank_id = ? OR to_bank_id = ?)
+                UNION
+                SELECT DISTINCT month FROM split_settlements WHERE user_id = ? AND bank_account_id = ? AND payment_method = 'BANK'
                 ORDER BY month DESC`,
-          args: [userId, bankId, userId, bankId, userId, bankId, userId, bankId, bankId],
+          args: [userId, bankId, userId, bankId, userId, bankId, userId, bankId, bankId, userId, bankId],
         });
       }
 
@@ -1638,10 +1853,23 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         to_bank_nickname: string;
       }>;
 
+      const settlements = (results[5] || []) as Array<{
+        id: number;
+        tx_code: string;
+        direction: string;
+        amount: number;
+        settlement_date: string;
+        month: string;
+        notes: string;
+        created_at: string;
+        person_name: string;
+        expense_description: string;
+      }>;
+
       type BankLedgerEntry = {
         uid: string;
         id: number;
-        kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out';
+        kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out' | 'split_settlement';
         direction: 'CREDIT' | 'DEBIT';
         tx_code: string;
         date: string;
@@ -1743,14 +1971,41 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         });
       }
 
+      for (const st of settlements) {
+        const amt = roundMoney(st.amount);
+        const isIncoming = st.direction !== 'PAYABLE';
+        if (isIncoming) totalCredits += amt;
+        else totalDebits += amt;
+        transactions.push({
+          uid: `split-settlement-${st.id}`,
+          id: st.id,
+          kind: 'split_settlement',
+          direction: isIncoming ? 'CREDIT' : 'DEBIT',
+          tx_code: st.tx_code,
+          date: st.settlement_date,
+          month: st.month,
+          amount: amt,
+          title: isIncoming
+            ? `Split received from ${st.person_name}`
+            : `Split paid to ${st.person_name}`,
+          subtitle: st.expense_description
+            ? `${isIncoming ? 'Reimbursement' : 'Repayment'} • ${st.expense_description}`
+            : isIncoming
+            ? 'Split Reimbursement'
+            : 'Friend Repayment',
+          notes: st.notes || '',
+          created_at: st.created_at,
+        });
+      }
+
       transactions.sort((a, b) => {
         if (a.date !== b.date) return b.date.localeCompare(a.date);
         return b.created_at.localeCompare(a.created_at);
       });
 
       let months: string[] = [];
-      if (hasMonth && results[5]) {
-        months = (results[5] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
+      if (hasMonth && results[6]) {
+        months = (results[6] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
       } else {
         const mSet = new Set<string>();
         for (const t of transactions) {
@@ -2288,16 +2543,40 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               ORDER BY p.payment_date DESC, p.id DESC`,
         args: payArgs,
       },
+      {
+        sql: `SELECT st.id, st.tx_code, st.credit_card_id, cc.card_name, COALESCE(cc.last4, '') AS card_last4,
+                     st.amount, st.settlement_date, st.month, COALESCE(st.notes, '') AS notes, st.created_at,
+                     s.person_name, COALESCE(e.description, '') AS expense_description
+              FROM split_settlements st
+              JOIN expense_splits s ON s.id = st.split_id
+              JOIN expense_transactions e ON e.id = s.expense_id
+              JOIN credit_cards cc ON cc.id = st.credit_card_id
+              WHERE st.user_id = ? AND st.payment_method = 'CREDIT_CARD'
+                ${cardId !== null ? 'AND st.credit_card_id = ?' : 'AND st.credit_card_id IS NOT NULL'}
+                ${hasMonth ? 'AND st.month = ?' : ''}
+              ORDER BY st.settlement_date DESC, st.id DESC`,
+        args: [
+          userId,
+          ...(cardId !== null ? [cardId] : []),
+          ...(hasMonth ? [monthParam] : []),
+        ],
+      },
     ];
 
     if (hasMonth) {
       const mExpFilter = cardId !== null ? 'credit_card_id = ?' : 'credit_card_id IS NOT NULL';
       const mPayFilter = cardId !== null ? 'AND card_id = ?' : '';
-      const mArgs = cardId !== null ? [userId, cardId, userId, cardId] : [userId, userId];
+      const mStlFilter = cardId !== null ? 'AND credit_card_id = ?' : 'AND credit_card_id IS NOT NULL';
+      const mArgs =
+        cardId !== null
+          ? [userId, cardId, userId, cardId, userId, cardId]
+          : [userId, userId, userId];
       stmts.push({
         sql: `SELECT DISTINCT month FROM expense_transactions WHERE user_id = ? AND ${mExpFilter}
               UNION
               SELECT DISTINCT month FROM credit_card_payments WHERE user_id = ? ${mPayFilter}
+              UNION
+              SELECT DISTINCT month FROM split_settlements WHERE user_id = ? AND payment_method = 'CREDIT_CARD' ${mStlFilter}
               ORDER BY month DESC`,
         args: mArgs,
       });
@@ -2341,10 +2620,25 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       created_at: string;
     }>;
 
+    const cardSettlements = (results[3] || []) as Array<{
+      id: number;
+      tx_code: string;
+      credit_card_id: number;
+      card_name: string;
+      card_last4: string;
+      amount: number;
+      settlement_date: string;
+      month: string;
+      notes: string;
+      created_at: string;
+      person_name: string;
+      expense_description: string;
+    }>;
+
     type CardLedgerEntry = {
       uid: string;
       id: number;
-      kind: 'expense' | 'cc_payment';
+      kind: 'expense' | 'cc_payment' | 'split_settlement';
       direction: 'CREDIT' | 'DEBIT';
       credit_card_id: number;
       card_name: string;
@@ -2409,14 +2703,38 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       });
     }
 
+    for (const st of cardSettlements) {
+      const amt = roundMoney(st.amount);
+      totalSpent += amt;
+      transactions.push({
+        uid: `split-settlement-${st.id}`,
+        id: st.id,
+        kind: 'split_settlement',
+        direction: 'DEBIT',
+        credit_card_id: Number(st.credit_card_id),
+        card_name: st.card_name,
+        card_last4: st.card_last4 || '',
+        tx_code: st.tx_code,
+        date: st.settlement_date,
+        month: st.month,
+        amount: amt,
+        title: `Paid ${st.person_name}`,
+        subtitle: st.expense_description
+          ? `Friend Repayment • ${st.expense_description}`
+          : 'Friend Repayment',
+        notes: st.notes || '',
+        created_at: st.created_at,
+      });
+    }
+
     transactions.sort((a, b) => {
       if (a.date !== b.date) return b.date.localeCompare(a.date);
       return b.created_at.localeCompare(a.created_at);
     });
 
     let months: string[] = [];
-    if (hasMonth && results[3]) {
-      months = (results[3] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
+    if (hasMonth && results[4]) {
+      months = (results[4] as Array<{ month: string }>).map((r) => r.month).filter(Boolean);
     } else {
       const mSet = new Set<string>();
       for (const t of transactions) {
@@ -2903,6 +3221,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       .prepare(
         `
         SELECT e.*,
+               COALESCE(e.personal_amount, e.amount) AS amount,
+               e.amount AS total_paid,
                COALESCE(b.bank_name, '') AS bank_name,
                COALESCE(cc.card_name, '') AS card_name,
                COALESCE(cc.last4, '') AS card_last4
@@ -3738,9 +4058,19 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       const subcategory = typeof req.body.subcategory === 'string' ? req.body.subcategory.trim() : '';
       const rawCardId = req.body.credit_card_id ? Number(req.body.credit_card_id) : 0;
       const rawBankId = req.body.bank_account_id ? Number(req.body.bank_account_id) : 0;
-      const useCard = Number.isInteger(rawCardId) && rawCardId > 0;
-      const bankAccountId = useCard ? null : rawBankId;
-      const creditCardId = useCard ? rawCardId : null;
+      const rawTrackerId = req.body.tracker_id ? Number(req.body.tracker_id) : 0;
+      const trackerId = Number.isInteger(rawTrackerId) && rawTrackerId > 0 ? rawTrackerId : null;
+      const rawPm = typeof req.body.payment_method === 'string' ? req.body.payment_method.toUpperCase() : '';
+      const splitSpec = normalizeExpenseSplitSpec({
+        amount: parsePositiveAmount(req.body.amount, 'Expense amount'),
+        personalAmountRaw: req.body.personal_amount,
+        splitModeRaw: req.body.split_mode ?? (rawPm === 'FRIEND_PAID' ? 'FRIEND_PAID' : 'NONE'),
+        splitsRaw: req.body.splits,
+      });
+      const isFriendPaid = splitSpec.splitMode === 'FRIEND_PAID' || rawPm === 'FRIEND_PAID';
+      const useCard = !isFriendPaid && Number.isInteger(rawCardId) && rawCardId > 0;
+      const bankAccountId = isFriendPaid || useCard ? null : rawBankId;
+      const creditCardId = !isFriendPaid && useCard ? rawCardId : null;
       const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
       const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
 
@@ -3753,7 +4083,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       if (!Number.isInteger(categoryId) || categoryId <= 0) {
         throw new HttpError(400, 'Please select a valid category.');
       }
-      if (!useCard && (!Number.isInteger(rawBankId) || rawBankId <= 0)) {
+      if (!isFriendPaid && !useCard && (!Number.isInteger(rawBankId) || rawBankId <= 0)) {
         throw new HttpError(400, 'Please select a valid bank account or credit card.');
       }
       if (!description) {
@@ -3766,9 +4096,80 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         if (!catBalance) {
           throw new HttpError(404, 'Selected category not found.');
         }
+        if (trackerId) {
+          const trackerRow = await db
+            .prepare(`SELECT id FROM expense_trackers WHERE id = ? AND user_id = ?`)
+            .get(trackerId, userId);
+          if (!trackerRow) {
+            throw new HttpError(404, 'Selected tracker not found.');
+          }
+        }
 
         const now = new Date().toISOString();
         const txCode = await generateTxCode(db, userId, 'EXP');
+
+        const insertSplitsForExpense = async (expenseId: number) => {
+          if (splitSpec.splits.length === 0 || !splitSpec.direction) return;
+          const insSplit = db.prepare(
+            `INSERT INTO expense_splits (user_id, expense_id, direction, person_name, split_amount, settled_amount, status, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?)`
+          );
+          for (const sp of splitSpec.splits) {
+            await insSplit.run(
+              userId,
+              expenseId,
+              splitSpec.direction,
+              sp.person_name,
+              sp.split_amount,
+              sp.notes,
+              now,
+              now
+            );
+          }
+        };
+
+        if (isFriendPaid) {
+          const expRes = await db
+            .prepare(
+              `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'FRIEND_PAID', ?, ?, ?, ?)`
+            )
+            .run(
+              userId,
+              txCode,
+              expenseDate,
+              month,
+              categoryId,
+              subcategory,
+              amount,
+              splitSpec.personalAmount,
+              splitSpec.splitMode,
+              trackerId,
+              description,
+              notes,
+              now,
+              now
+            );
+          const expenseId = Number(expRes.lastInsertRowid);
+          await insertSplitsForExpense(expenseId);
+          await db
+            .prepare(
+              `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
+               VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, NULL, ?, ?, 'DEBIT', ?, ?)`
+            )
+            .run(
+              userId,
+              expenseId,
+              txCode,
+              expenseDate,
+              month,
+              categoryId,
+              splitSpec.personalAmount,
+              `${catBalance.name}: ${description} (Paid by ${splitSpec.splits[0]?.person_name || 'Friend'})`,
+              now
+            );
+          return { id: expenseId, tx_code: txCode };
+        }
 
         if (useCard && creditCardId) {
           const card = (await db
@@ -3787,8 +4188,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
           const expRes = await db
             .prepare(
-              `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`
+              `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`
             )
             .run(
               userId,
@@ -3798,6 +4199,9 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               categoryId,
               subcategory,
               amount,
+              splitSpec.personalAmount,
+              splitSpec.splitMode,
+              trackerId,
               creditCardId,
               description,
               notes,
@@ -3806,6 +4210,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
             );
 
           const expenseId = Number(expRes.lastInsertRowid);
+          await insertSplitsForExpense(expenseId);
           const nextOutstanding = roundMoney(card.current_outstanding + amount);
 
           await db
@@ -3848,8 +4253,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
         const expRes = await db
           .prepare(
-            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`
+            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`
           )
           .run(
             userId,
@@ -3859,6 +4264,9 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
             categoryId,
             subcategory,
             amount,
+            splitSpec.personalAmount,
+            splitSpec.splitMode,
+            trackerId,
             bankAccountId,
             description,
             notes,
@@ -3867,6 +4275,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           );
 
         const expenseId = Number(expRes.lastInsertRowid);
+        await insertSplitsForExpense(expenseId);
         const nextBankBal = roundMoney(bank.current_balance - amount);
 
         await db.prepare(
@@ -3937,6 +4346,10 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
             sql: `SELECT id, name FROM categories WHERE user_id = ?`,
             args: [userId],
           },
+          {
+            sql: `SELECT id FROM expense_trackers WHERE user_id = ?`,
+            args: [userId],
+          },
           ...(hasIncomeItems
             ? [{ sql: `SELECT tx_code FROM income_transactions WHERE user_id = ?`, args: [userId] }]
             : []),
@@ -3946,7 +4359,10 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         ];
 
         const preloaded = await db.readBatch(preloadStmts);
-        let idxOffset = 3;
+        let idxOffset = 4;
+        const validTrackerIds = new Set<number>(
+          ((preloaded[3] || []) as Array<{ id: number }>).map((t) => Number(t.id))
+        );
         const incCodes = hasIncomeItems
           ? ((preloaded[idxOffset++] || []) as Array<{ tx_code: string }>).map((r) => r.tx_code)
           : [];
@@ -4015,6 +4431,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           amount: number;
           description: string;
           ledgerSummary: string;
+          splitDirection?: SplitDirection | null;
+          splits?: Array<{ person_name: string; split_amount: number; notes: string }>;
         }> = [];
 
         // Pure in-memory validation & statement planning (0 DB roundtrips)
@@ -4029,7 +4447,23 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               ? txDate.slice(0, 7)
               : '';
           const rawCardId = !isIncome && item.credit_card_id ? Number(item.credit_card_id) : 0;
-          const useCard = !isIncome && Number.isInteger(rawCardId) && rawCardId > 0;
+          const rawPm = typeof item.payment_method === 'string' ? item.payment_method.toUpperCase() : '';
+          const rawTrackerId = !isIncome && item.tracker_id ? Number(item.tracker_id) : 0;
+          const trackerId =
+            Number.isInteger(rawTrackerId) && rawTrackerId > 0 && validTrackerIds.has(rawTrackerId)
+              ? rawTrackerId
+              : null;
+          const amount = parsePositiveAmount(item.amount, `Item #${i + 1} amount`);
+          const splitSpec = !isIncome
+            ? normalizeExpenseSplitSpec({
+                amount,
+                personalAmountRaw: item.personal_amount,
+                splitModeRaw: item.split_mode ?? (rawPm === 'FRIEND_PAID' ? 'FRIEND_PAID' : 'NONE'),
+                splitsRaw: item.splits,
+              })
+            : { splitMode: 'NONE' as SplitMode, personalAmount: amount, direction: null, splits: [] };
+          const isFriendPaid = !isIncome && (splitSpec.splitMode === 'FRIEND_PAID' || rawPm === 'FRIEND_PAID');
+          const useCard = !isIncome && !isFriendPaid && Number.isInteger(rawCardId) && rawCardId > 0;
           const bankAccountId = Number(item.bank_account_id);
           const description = typeof item.description === 'string' ? item.description.trim() : '';
           const notes = typeof item.notes === 'string' ? item.notes.trim() : '';
@@ -4040,13 +4474,12 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           if (!isValidMonthStr(month)) {
             throw new HttpError(400, `Item #${i + 1}: Month must be in YYYY-MM format.`);
           }
-          if (!useCard && (!Number.isInteger(bankAccountId) || bankAccountId <= 0)) {
+          if (!isFriendPaid && !useCard && (!Number.isInteger(bankAccountId) || bankAccountId <= 0)) {
             throw new HttpError(400, `Item #${i + 1}: Please select a valid bank account or credit card.`);
           }
-          const amount = parsePositiveAmount(item.amount, `Item #${i + 1} amount`);
 
           let bankState: { current_balance: number; bank_name: string } | null = null;
-          if (!useCard) {
+          if (!isFriendPaid && !useCard) {
             bankState = bankBalances.get(bankAccountId) || null;
             if (!bankState) {
               throw new HttpError(404, `Item #${i + 1}: Bank account not found.`);
@@ -4089,7 +4522,42 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               throw new HttpError(404, `Item #${i + 1}: Category not found.`);
             }
 
-            if (useCard) {
+            if (isFriendPaid) {
+              const txCode = allocExpCode();
+              insertStmts.push({
+                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'FRIEND_PAID', ?, ?, ?, ?)`,
+                args: [
+                  userId,
+                  txCode,
+                  txDate,
+                  month,
+                  categoryId,
+                  subcategory,
+                  amount,
+                  splitSpec.personalAmount,
+                  splitSpec.splitMode,
+                  trackerId,
+                  description,
+                  notes,
+                  now,
+                  now,
+                ],
+              });
+              planned.push({
+                type: 'expense',
+                txCode,
+                txDate,
+                month,
+                bankAccountId: null,
+                categoryId,
+                amount: splitSpec.personalAmount,
+                description,
+                ledgerSummary: `${catName}: ${description} (Paid by ${splitSpec.splits[0]?.person_name || 'Friend'})`,
+                splitDirection: splitSpec.direction,
+                splits: splitSpec.splits,
+              });
+            } else if (useCard) {
               const cardState = cardBalances.get(rawCardId);
               if (!cardState) {
                 throw new HttpError(404, `Item #${i + 1}: Credit card not found.`);
@@ -4106,9 +4574,25 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               touchedCardIds.add(rawCardId);
 
               insertStmts.push({
-                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`,
-                args: [userId, txCode, txDate, month, categoryId, subcategory, amount, rawCardId, description, notes, now, now],
+                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 'CREDIT_CARD', ?, ?, ?, ?)`,
+                args: [
+                  userId,
+                  txCode,
+                  txDate,
+                  month,
+                  categoryId,
+                  subcategory,
+                  amount,
+                  splitSpec.personalAmount,
+                  splitSpec.splitMode,
+                  trackerId,
+                  rawCardId,
+                  description,
+                  notes,
+                  now,
+                  now,
+                ],
               });
               planned.push({
                 type: 'expense',
@@ -4120,6 +4604,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
                 amount,
                 description,
                 ledgerSummary: `${catName}: ${description} (${cardState.card_name})`,
+                splitDirection: splitSpec.direction,
+                splits: splitSpec.splits,
               });
             } else {
               if (bankState!.current_balance < amount) {
@@ -4133,9 +4619,25 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               touchedBankIds.add(bankAccountId);
 
               insertStmts.push({
-                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`,
-                args: [userId, txCode, txDate, month, categoryId, subcategory, amount, bankAccountId, description, notes, now, now],
+                sql: `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'BANK', ?, ?, ?, ?)`,
+                args: [
+                  userId,
+                  txCode,
+                  txDate,
+                  month,
+                  categoryId,
+                  subcategory,
+                  amount,
+                  splitSpec.personalAmount,
+                  splitSpec.splitMode,
+                  trackerId,
+                  bankAccountId,
+                  description,
+                  notes,
+                  now,
+                  now,
+                ],
               });
               planned.push({
                 type: 'expense',
@@ -4147,6 +4649,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
                 amount,
                 description,
                 ledgerSummary: `${catName}: ${description} (${bankState!.bank_name})`,
+                splitDirection: splitSpec.direction,
+                splits: splitSpec.splits,
               });
             }
           }
@@ -4182,6 +4686,24 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
               now,
             ],
           });
+          if (!isInc && p.splits && p.splits.length > 0 && p.splitDirection) {
+            for (const sp of p.splits) {
+              finalizeStmts.push({
+                sql: `INSERT INTO expense_splits (user_id, expense_id, direction, person_name, split_amount, settled_amount, status, notes, created_at, updated_at)
+                      VALUES (?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?)`,
+                args: [
+                  userId,
+                  rowId,
+                  p.splitDirection,
+                  sp.person_name,
+                  sp.split_amount,
+                  sp.notes,
+                  now,
+                  now,
+                ],
+              });
+            }
+          }
           results.push({
             id: rowId,
             tx_code: p.txCode,
@@ -4297,6 +4819,10 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           sql: `SELECT id, card_name, COALESCE(last4, '') AS last4, credit_limit, current_outstanding FROM credit_cards WHERE user_id = ? ORDER BY id ASC`,
           args: [userId],
         },
+        {
+          sql: `SELECT id, name, kind FROM expense_trackers WHERE user_id = ? AND status = 'active' ORDER BY id ASC`,
+          args: [userId],
+        },
       ];
       if (includeBalances) {
         aiStmts.push(
@@ -4354,6 +4880,11 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         credit_limit: number;
         current_outstanding: number;
       }>;
+      const activeTrackers = (aiBatch[4] || []) as Array<{
+        id: number;
+        name: string;
+        kind: string;
+      }>;
 
       const defaultBank = bankAccounts[0];
 
@@ -4364,11 +4895,18 @@ Categories: ${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name }
 IncomeSources: ${JSON.stringify(incomeSourcesList)}
 Banks: ${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nick: b.nickname })))}
 Cards: ${JSON.stringify(creditCards.map((c) => ({ id: c.id, name: c.card_name, last4: c.last4 })))}
+ActiveTrackers: ${JSON.stringify(activeTrackers)}
 
 Rules:
 - type: "income" (salary, received, bonus, dividend, refund, gift, rental) or "expense" (spent, paid, bought, bills, food, travel, etc).
 - income: set source (from IncomeSources or closest), description, paymentMethod="BANK", bankAccountId.
 - expense: set categoryId (closest from Categories), categoryName, short description, concise subcategory. If card/cc/card-name/last4 mentioned -> paymentMethod="CREDIT_CARD" & creditCardId; else paymentMethod="BANK" & bankAccountId (or default ${defaultBank.id}).
+- ActiveTrackers: if text matches an active trip/event/medical tracker (e.g. "tirupati train 1200"), set trackerId.
+- Splits:
+  - Normal personal expense: splitMode="NONE", personalAmount=amount, splits=[].
+  - Shared/split you paid (e.g. "dinner 750 split with rahul and karthik" or "lunch 600 for 3 friends"): amount=total paid (750), splitMode="SPLIT", personalAmount=your share (250), splits=[{personName:"Rahul", amount:250}, {personName:"Karthik", amount:250}]. If friend names omitted, use "Friend 1", "Friend 2".
+  - Paid 100% for others (e.g. "paid 500 cab for amit"): amount=500, splitMode="FOR_OTHERS", personalAmount=0, splits=[{personName:"Amit", amount:500}].
+  - Paid by friend / you owe friend (e.g. "rahul paid 750 dinner my share 250" or "owe amit 300 for movie"): paymentMethod="FRIEND_PAID", splitMode="FRIEND_PAID", amount=your share (250 or 300), personalAmount=your share, splits=[{personName:"Rahul", amount:250}].
 - Resolve relative dates (today/omitted -> ${clientDate}, yesterday -> -1d, etc) as YYYY-MM-DD. Positive amount only.
 
 Input:
@@ -4380,7 +4918,7 @@ ${rawText}
       const schemaConfig = {
         responseMimeType: 'application/json',
         temperature: 0,
-        maxOutputTokens: 1024,
+        maxOutputTokens: 1536,
         responseSchema: {
           type: Type.ARRAY,
           items: {
@@ -4389,6 +4927,20 @@ ${rawText}
               type: { type: Type.STRING },
               description: { type: Type.STRING },
               amount: { type: Type.NUMBER },
+              personalAmount: { type: Type.NUMBER },
+              splitMode: { type: Type.STRING },
+              splits: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    personName: { type: Type.STRING },
+                    amount: { type: Type.NUMBER },
+                  },
+                  required: ['personName', 'amount'],
+                },
+              },
+              trackerId: { type: Type.INTEGER },
               source: { type: Type.STRING },
               categoryId: { type: Type.INTEGER },
               categoryName: { type: Type.STRING },
@@ -4510,27 +5062,66 @@ ${rawText}
           ? Math.max(0, roundMoney(matchedCard.credit_limit - matchedCard.current_outstanding))
           : 0;
 
+        const trackerMap = new Map(activeTrackers.map((t) => [t.id, t]));
+        const reqTrackerId = Number(item.trackerId);
+        const matchedTracker = !isIncome && trackerMap.has(reqTrackerId) ? trackerMap.get(reqTrackerId)! : null;
+
+        const rawSplitMode = String(item.splitMode || 'NONE').toUpperCase();
+        const isFriendPaidAi = !isIncome && (rawSplitMode === 'FRIEND_PAID' || String(item.paymentMethod || '').toUpperCase() === 'FRIEND_PAID');
+        const rawSplits = Array.isArray(item.splits)
+          ? item.splits
+              .map((sp: any) => ({
+                person_name: String(sp?.personName || sp?.person_name || 'Friend').trim(),
+                split_amount: roundMoney(Number(sp?.amount || sp?.split_amount || 0)),
+              }))
+              .filter((sp: any) => sp.person_name && sp.split_amount > 0)
+          : [];
+        const splitsTotal = roundMoney(rawSplits.reduce((s: number, sp: any) => s + sp.split_amount, 0));
+        let finalSplitMode: SplitMode = 'NONE';
+        let finalPersonalAmt = amt;
+        let finalSplits = rawSplits;
+        if (!isIncome && rawSplits.length > 0) {
+          if (isFriendPaidAi) {
+            finalSplitMode = 'FRIEND_PAID';
+            finalPersonalAmt = amt;
+            finalSplits = [{ person_name: rawSplits[0].person_name, split_amount: amt }];
+          } else if (rawSplitMode === 'FOR_OTHERS' && Math.abs(splitsTotal - amt) <= 0.05) {
+            finalSplitMode = 'FOR_OTHERS';
+            finalPersonalAmt = 0;
+          } else if (splitsTotal > 0 && splitsTotal <= amt + 0.05) {
+            finalSplitMode = 'SPLIT';
+            finalPersonalAmt = roundMoney(Math.max(0, amt - splitsTotal));
+          } else {
+            finalSplits = [];
+          }
+        }
+
         return {
           id: `ai-item-${Date.now()}-${idx}`,
           type: isIncome ? 'income' : 'expense',
           description: String(item.description || (isIncome ? item.source || 'Income' : 'Expense')).trim(),
           amount: amt,
+          personal_amount: isIncome ? undefined : finalPersonalAmt,
+          split_mode: isIncome ? undefined : finalSplitMode,
+          splits: isIncome ? undefined : finalSplits,
+          tracker_id: matchedTracker ? matchedTracker.id : null,
+          tracker_name: matchedTracker ? matchedTracker.name : undefined,
           source: isIncome ? String(item.source || 'Salary').trim() : undefined,
           category_id: isIncome ? undefined : catId,
           category_name: isIncome ? undefined : (cat ? cat.name : 'Unknown'),
           category_remaining: isIncome ? undefined : (cat ? cat.remaining_balance : 0),
           subcategory: isIncome ? undefined : String(item.subcategory || '').trim(),
-          payment_method: matchedCard ? 'CREDIT_CARD' : 'BANK',
+          payment_method: isFriendPaidAi ? 'FRIEND_PAID' : matchedCard ? 'CREDIT_CARD' : 'BANK',
           bank_account_id: bankId,
           bank_name: bank ? bank.bank_name : 'Default',
           bank_balance: bank ? bank.current_balance : 0,
-          credit_card_id: matchedCard ? matchedCard.id : null,
-          card_name: matchedCard ? matchedCard.card_name : undefined,
-          card_available: matchedCard ? cardAvailable : undefined,
+          credit_card_id: !isFriendPaidAi && matchedCard ? matchedCard.id : null,
+          card_name: !isFriendPaidAi && matchedCard ? matchedCard.card_name : undefined,
+          card_available: !isFriendPaidAi && matchedCard ? cardAvailable : undefined,
           expense_date: txDate,
           month: txDate.slice(0, 7),
-          is_over_budget: !isIncome && cat ? cat.remaining_balance < amt : false,
-          is_over_bank: !isIncome
+          is_over_budget: !isIncome && cat ? cat.remaining_balance < finalPersonalAmt : false,
+          is_over_bank: !isIncome && !isFriendPaidAi
             ? matchedCard
               ? matchedCard.credit_limit > 0 && cardAvailable < amt
               : bank
@@ -4589,9 +5180,20 @@ ${rawText}
       const subcategory = typeof req.body.subcategory === 'string' ? req.body.subcategory.trim() : '';
       const rawCardId = req.body.credit_card_id ? Number(req.body.credit_card_id) : 0;
       const rawBankId = req.body.bank_account_id ? Number(req.body.bank_account_id) : 0;
-      const useCard = Number.isInteger(rawCardId) && rawCardId > 0;
-      const newBankId = useCard ? null : rawBankId;
-      const newCardId = useCard ? rawCardId : null;
+      const rawTrackerId = req.body.tracker_id ? Number(req.body.tracker_id) : 0;
+      const trackerId = Number.isInteger(rawTrackerId) && rawTrackerId > 0 ? rawTrackerId : null;
+      const rawPm = typeof req.body.payment_method === 'string' ? req.body.payment_method.toUpperCase() : '';
+      const newAmount = parsePositiveAmount(req.body.amount, 'Expense amount');
+      const splitSpec = normalizeExpenseSplitSpec({
+        amount: newAmount,
+        personalAmountRaw: req.body.personal_amount,
+        splitModeRaw: req.body.split_mode ?? (rawPm === 'FRIEND_PAID' ? 'FRIEND_PAID' : 'NONE'),
+        splitsRaw: req.body.splits,
+      });
+      const isFriendPaid = splitSpec.splitMode === 'FRIEND_PAID' || rawPm === 'FRIEND_PAID';
+      const useCard = !isFriendPaid && Number.isInteger(rawCardId) && rawCardId > 0;
+      const newBankId = isFriendPaid || useCard ? null : rawBankId;
+      const newCardId = !isFriendPaid && useCard ? rawCardId : null;
       const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
       const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
 
@@ -4604,13 +5206,12 @@ ${rawText}
       if (!Number.isInteger(categoryId) || categoryId <= 0) {
         throw new HttpError(400, 'Please select a valid category.');
       }
-      if (!useCard && (!Number.isInteger(rawBankId) || rawBankId <= 0)) {
+      if (!isFriendPaid && !useCard && (!Number.isInteger(rawBankId) || rawBankId <= 0)) {
         throw new HttpError(400, 'Please select a valid bank account or credit card.');
       }
       if (!description) {
         throw new HttpError(400, 'Expense description is required.');
       }
-      const newAmount = parsePositiveAmount(req.body.amount, 'Expense amount');
 
       await db.transaction(async () => {
         const oldExpense = (await db
@@ -4623,6 +5224,25 @@ ${rawText}
         const catBalance = await getCategoryBalance(db, userId, categoryId);
         if (!catBalance) {
           throw new HttpError(404, 'Selected category not found.');
+        }
+        if (trackerId) {
+          const trackerRow = await db
+            .prepare(`SELECT id FROM expense_trackers WHERE id = ? AND user_id = ?`)
+            .get(trackerId, userId);
+          if (!trackerRow) {
+            throw new HttpError(404, 'Selected tracker not found.');
+          }
+        }
+
+        const existingSplits = (await db
+          .prepare(`SELECT * FROM expense_splits WHERE expense_id = ? AND user_id = ?`)
+          .all(expenseId, userId)) as Array<{ id: number; settled_amount: number }>;
+        const hasSettled = existingSplits.some((s) => Number(s.settled_amount || 0) > 0);
+        if (hasSettled && req.body.splits !== undefined) {
+          throw new HttpError(
+            400,
+            'This expense has split settlements already recorded. Reverse the settlements first before changing split amounts.'
+          );
         }
 
         const now = new Date().toISOString();
@@ -4654,8 +5274,8 @@ ${rawText}
         }
 
         // 2) Validate and apply new account/card balance impact
-        let accountLabel = '';
-        if (useCard && newCardId) {
+        let accountLabel = isFriendPaid ? `Paid by ${splitSpec.splits[0]?.person_name || 'Friend'}` : '';
+        if (!isFriendPaid && useCard && newCardId) {
           const newCard = (await db
             .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
             .get(newCardId, userId)) as CreditCardRow | undefined;
@@ -4673,7 +5293,7 @@ ${rawText}
             .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
             .run(roundMoney(newCard.current_outstanding + newAmount), now, newCardId, userId);
           accountLabel = newCard.card_name;
-        } else if (newBankId) {
+        } else if (!isFriendPaid && newBankId) {
           const newBank = (await db
             .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
             .get(newBankId, userId)) as BankAccountRow | undefined;
@@ -4692,9 +5312,22 @@ ${rawText}
           accountLabel = newBank.bank_name;
         }
 
+        const effectivePersonal =
+          req.body.splits !== undefined || req.body.split_mode !== undefined
+            ? splitSpec.personalAmount
+            : oldExpense.personal_amount !== null && oldExpense.personal_amount !== undefined && existingSplits.length === 0
+            ? newAmount
+            : oldExpense.personal_amount ?? newAmount;
+        const effectiveSplitMode =
+          req.body.splits !== undefined || req.body.split_mode !== undefined
+            ? splitSpec.splitMode
+            : oldExpense.split_mode || 'NONE';
+        const effectiveTrackerId =
+          req.body.tracker_id !== undefined ? trackerId : oldExpense.tracker_id ?? null;
+
         await db.prepare(
           `UPDATE expense_transactions
-           SET expense_date = ?, month = ?, category_id = ?, subcategory = ?, amount = ?, bank_account_id = ?, credit_card_id = ?, payment_method = ?, description = ?, notes = ?, updated_at = ?
+           SET expense_date = ?, month = ?, category_id = ?, subcategory = ?, amount = ?, personal_amount = ?, split_mode = ?, tracker_id = ?, bank_account_id = ?, credit_card_id = ?, payment_method = ?, description = ?, notes = ?, updated_at = ?
            WHERE id = ? AND user_id = ?`
         ).run(
           expenseDate,
@@ -4702,15 +5335,42 @@ ${rawText}
           categoryId,
           subcategory,
           newAmount,
+          effectivePersonal,
+          effectiveSplitMode,
+          effectiveTrackerId,
           newBankId,
           newCardId,
-          useCard ? 'CREDIT_CARD' : 'BANK',
+          isFriendPaid ? 'FRIEND_PAID' : useCard ? 'CREDIT_CARD' : 'BANK',
           description,
           notes,
           now,
           expenseId,
           userId
         );
+
+        if (req.body.splits !== undefined || req.body.split_mode !== undefined) {
+          await db
+            .prepare(`DELETE FROM expense_splits WHERE expense_id = ? AND user_id = ?`)
+            .run(expenseId, userId);
+          if (splitSpec.splits.length > 0 && splitSpec.direction) {
+            const insSplit = db.prepare(
+              `INSERT INTO expense_splits (user_id, expense_id, direction, person_name, split_amount, settled_amount, status, notes, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 0, 'PENDING', ?, ?, ?)`
+            );
+            for (const sp of splitSpec.splits) {
+              await insSplit.run(
+                userId,
+                expenseId,
+                splitSpec.direction,
+                sp.person_name,
+                sp.split_amount,
+                sp.notes,
+                now,
+                now
+              );
+            }
+          }
+        }
 
         await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'expense_transactions' AND ref_id = ? AND user_id = ?`
@@ -4777,6 +5437,59 @@ ${rawText}
 
         const now = new Date().toISOString();
 
+        const settledRows = (await db
+          .prepare(
+            `SELECT st.* FROM split_settlements st
+             JOIN expense_splits s ON s.id = st.split_id
+             WHERE s.expense_id = ? AND st.user_id = ?`
+          )
+          .all(expenseId, userId)) as Array<any>;
+
+        if (settledRows.length > 0) {
+          if (req.query.reverseSettlements !== 'true') {
+            throw new HttpError(
+              400,
+              'This expense has split settlements recorded. Reverse the settlements first before deleting.'
+            );
+          }
+          for (const st of settledRows) {
+            if (st.payment_method === 'BANK' && st.bank_account_id) {
+              const stBank = (await db
+                .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
+                .get(Number(st.bank_account_id), userId)) as BankAccountRow | undefined;
+              if (stBank) {
+                const adj =
+                  st.direction === 'PAYABLE'
+                    ? roundMoney(stBank.current_balance + Number(st.amount))
+                    : roundMoney(stBank.current_balance - Number(st.amount));
+                await db
+                  .prepare(`UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+                  .run(adj, now, Number(st.bank_account_id), userId);
+              }
+            } else if (st.payment_method === 'CREDIT_CARD' && st.credit_card_id) {
+              const stCard = (await db
+                .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
+                .get(Number(st.credit_card_id), userId)) as CreditCardRow | undefined;
+              if (stCard) {
+                await db
+                  .prepare(`UPDATE credit_cards SET current_outstanding = ?, updated_at = ? WHERE id = ? AND user_id = ?`)
+                  .run(
+                    Math.max(0, roundMoney(stCard.current_outstanding - Number(st.amount))),
+                    now,
+                    Number(st.credit_card_id),
+                    userId
+                  );
+              }
+            }
+            await db
+              .prepare(`DELETE FROM transaction_ledger WHERE ref_table = 'split_settlements' AND ref_id = ? AND user_id = ?`)
+              .run(Number(st.id), userId);
+            await db
+              .prepare(`DELETE FROM split_settlements WHERE id = ? AND user_id = ?`)
+              .run(Number(st.id), userId);
+          }
+        }
+
         if (oldExpense.credit_card_id) {
           const card = (await db
             .prepare(`SELECT * FROM credit_cards WHERE id = ? AND user_id = ?`)
@@ -4802,6 +5515,11 @@ ${rawText}
             ).run(refundedBal, now, oldExpense.bank_account_id, userId);
           }
         }
+
+        await db.prepare(`DELETE FROM expense_splits WHERE expense_id = ? AND user_id = ?`).run(
+          expenseId,
+          userId
+        );
 
         await db.prepare(
           `DELETE FROM transaction_ledger WHERE ref_table = 'expense_transactions' AND ref_id = ? AND user_id = ?`
@@ -4844,6 +5562,7 @@ ${rawText}
           cardId: typeof req.query.cardId === 'string' ? req.query.cardId : '',
           paymentMode: typeof req.query.paymentMode === 'string' ? req.query.paymentMode : 'all',
           categoryId: typeof req.query.categoryId === 'string' ? req.query.categoryId : '',
+          trackerId: typeof req.query.trackerId === 'string' ? req.query.trackerId : '',
           search: typeof req.query.search === 'string' ? req.query.search : '',
         },
         true
@@ -4941,9 +5660,9 @@ ${rawText}
           sql: `SELECT ia.category_id, SUM(ia.amount) AS total FROM income_allocations ia JOIN categories c ON c.id = ia.category_id WHERE c.user_id = ? GROUP BY ia.category_id`,
           args: [userId],
         },
-        // 3: spentRows by category
+        // 3: spentRows by category (personal share)
         {
-          sql: `SELECT category_id, SUM(amount) AS total FROM expense_transactions WHERE user_id = ? GROUP BY category_id`,
+          sql: `SELECT category_id, SUM(COALESCE(personal_amount, amount)) AS total FROM expense_transactions WHERE user_id = ? GROUP BY category_id`,
           args: [userId],
         },
         // 4: bankAccounts
@@ -4966,9 +5685,9 @@ ${rawText}
           sql: `SELECT month, COALESCE(SUM(total_amount), 0) AS val FROM income_transactions WHERE user_id = ? GROUP BY month`,
           args: [userId],
         },
-        // 8: expByMonthRows (also gives availableMonths, totalExpenses, prevExp, & monthly trend)
+        // 8: expByMonthRows (personal share)
         {
-          sql: `SELECT month, COALESCE(SUM(amount), 0) AS val FROM expense_transactions WHERE user_id = ? GROUP BY month`,
+          sql: `SELECT month, COALESCE(SUM(COALESCE(personal_amount, amount)), 0) AS val FROM expense_transactions WHERE user_id = ? GROUP BY month`,
           args: [userId],
         },
       ];
@@ -4977,7 +5696,7 @@ ${rawText}
       if (hasPeriod) {
         periodSpentIdx = stmts.length;
         stmts.push({
-          sql: `SELECT category_id, SUM(amount) AS total FROM expense_transactions WHERE user_id = ? AND month = ? GROUP BY category_id`,
+          sql: `SELECT category_id, SUM(COALESCE(personal_amount, amount)) AS total FROM expense_transactions WHERE user_id = ? AND month = ? GROUP BY category_id`,
           args: [userId, requestedMonth],
         });
       }
@@ -4991,12 +5710,20 @@ ${rawText}
 
       const pmIdx = stmts.length;
       stmts.push({
-        sql: `SELECT CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END AS is_card,
-                     COALESCE(SUM(amount), 0) AS total,
+        sql: `SELECT CASE
+                       WHEN payment_method = 'FRIEND_PAID' OR split_mode = 'FRIEND_PAID' THEN 2
+                       WHEN credit_card_id IS NOT NULL THEN 1
+                       ELSE 0
+                     END AS is_card,
+                     COALESCE(SUM(COALESCE(personal_amount, amount)), 0) AS total,
                      COUNT(*) AS cnt
               FROM expense_transactions
               WHERE user_id = ? ${isAll ? '' : 'AND month = ?'}
-              GROUP BY CASE WHEN credit_card_id IS NOT NULL THEN 1 ELSE 0 END`,
+              GROUP BY CASE
+                       WHEN payment_method = 'FRIEND_PAID' OR split_mode = 'FRIEND_PAID' THEN 2
+                       WHEN credit_card_id IS NOT NULL THEN 1
+                       ELSE 0
+                     END`,
         args: isAll ? [userId] : [userId, requestedMonth],
       });
 
@@ -5030,7 +5757,7 @@ ${rawText}
       const topExpIdx = stmts.length;
       stmts.push({
         sql: `SELECT e.id, e.tx_code, e.description, COALESCE(e.subcategory, '') AS subcategory,
-                     e.amount, e.expense_date, c.name AS category_name,
+                     COALESCE(e.personal_amount, e.amount) AS amount, e.expense_date, c.name AS category_name,
                      COALESCE(b.bank_name, '') AS bank_name,
                      COALESCE(cc.card_name, '') AS card_name,
                      COALESCE(cc.last4, '') AS card_last4,
@@ -5040,8 +5767,22 @@ ${rawText}
               LEFT JOIN bank_accounts b ON b.id = e.bank_account_id
               LEFT JOIN credit_cards cc ON cc.id = e.credit_card_id
               WHERE e.user_id = ? ${isAll ? '' : 'AND e.month = ?'}
-              ORDER BY e.amount DESC, e.expense_date DESC, e.id DESC
+              ORDER BY COALESCE(e.personal_amount, e.amount) DESC, e.expense_date DESC, e.id DESC
               LIMIT 5`,
+        args: isAll ? [userId] : [userId, requestedMonth],
+      });
+
+      const trackerPeriodIdx = stmts.length;
+      stmts.push({
+        sql: `SELECT t.id, t.name, t.kind, t.status, t.budget_amount,
+                     COALESCE(SUM(COALESCE(e.personal_amount, e.amount)), 0) AS spent_in_period,
+                     COALESCE(SUM(e.amount), 0) AS total_paid_in_period,
+                     COUNT(e.id) AS expense_count
+              FROM expense_trackers t
+              JOIN expense_transactions e ON e.tracker_id = t.id AND e.user_id = t.user_id
+              WHERE t.user_id = ? ${isAll ? '' : 'AND e.month = ?'}
+              GROUP BY t.id
+              ORDER BY spent_in_period DESC`,
         args: isAll ? [userId] : [userId, requestedMonth],
       });
 
@@ -5308,9 +6049,10 @@ ${rawText}
         };
       }
 
-      // Credit Cards & Payment Mode Breakdown hydrated from unified readBatch above
       const bankPm = pmRows.find((r) => Number(r.is_card) === 0);
       const cardPm = pmRows.find((r) => Number(r.is_card) === 1);
+      const friendPm = pmRows.find((r) => Number(r.is_card) === 2);
+      const trackerPeriodRows = (results[trackerPeriodIdx] || []) as any[];
       const cardSpentMap = new Map(cardSpentRows.map((r) => [Number(r.credit_card_id), roundMoney(Number(r.spent || 0))]));
       const cardPaidMap = new Map(cardPaidRows.map((r) => [Number(r.card_id), roundMoney(Number(r.paid || 0))]));
 
@@ -5350,9 +6092,21 @@ ${rawText}
         paymentModeBreakdown: {
           bankAndCash: roundMoney(Number(bankPm?.total || 0)),
           creditCard: roundMoney(Number(cardPm?.total || 0)),
+          paidByFriend: roundMoney(Number(friendPm?.total || 0)),
           bankCount: Number(bankPm?.cnt || 0),
           cardCount: Number(cardPm?.cnt || 0),
+          friendPaidCount: Number(friendPm?.cnt || 0),
         },
+        trackerBreakdown: trackerPeriodRows.map((t) => ({
+          id: Number(t.id),
+          name: String(t.name),
+          kind: t.kind,
+          status: t.status,
+          budget_amount: roundMoney(Number(t.budget_amount || 0)),
+          spent_in_period: roundMoney(Number(t.spent_in_period || 0)),
+          total_paid_in_period: roundMoney(Number(t.total_paid_in_period || 0)),
+          expense_count: Number(t.expense_count || 0),
+        })),
         creditCardBreakdown: cardData.creditCards.map((c) => ({
           id: c.id,
           card_name: c.card_name,
@@ -5419,12 +6173,20 @@ ${rawText}
       ...txs.map((t) =>
         [
           csvEscape(t.tx_code),
-          t.tx_type === 'income' ? 'INCOME' : t.tx_type === 'cc_payment' ? 'CC_PAYMENT' : 'EXPENSE',
+          t.tx_type === 'income'
+            ? 'INCOME'
+            : t.tx_type === 'cc_payment'
+            ? 'CC_PAYMENT'
+            : t.tx_type === 'split_settlement'
+            ? 'SPLIT_SETTLEMENT'
+            : 'EXPENSE',
           csvEscape(t.date),
           csvEscape(t.month),
           csvEscape(
             t.tx_type === 'cc_payment'
               ? `${t.bank_name} -> ${t.card_name || 'Card'}`
+              : t.payment_method === 'FRIEND_PAID'
+              ? 'Paid by Friend'
               : t.credit_card_id
               ? `${t.card_name || 'Credit Card'} (Card)`
               : t.bank_name
@@ -5433,9 +6195,9 @@ ${rawText}
           csvEscape(
             t.tx_type === 'income'
               ? (t.allocations ?? []).map((a) => `${a.category_name}: ${a.amount}`).join('; ')
-              : t.subcategory || ''
+              : [t.subcategory, t.tracker_name ? `Tracker: ${t.tracker_name}` : ''].filter(Boolean).join(' | ')
           ),
-          t.amount.toFixed(2),
+          (t.tx_type === 'expense' ? (t.personal_amount ?? t.amount) : t.amount).toFixed(2),
           t.tx_type === 'income' ? (t.unallocated_amount ?? 0).toFixed(2) : '',
           csvEscape(
             t.tx_type === 'income' ? `Income (${t.source})` : t.description || ''
@@ -5474,12 +6236,20 @@ ${rawText}
       ...txs.map((t) =>
         [
           csvEscape(t.tx_code),
-          t.tx_type === 'income' ? 'INCOME' : t.tx_type === 'cc_payment' ? 'CC_PAYMENT' : 'EXPENSE',
+          t.tx_type === 'income'
+            ? 'INCOME'
+            : t.tx_type === 'cc_payment'
+            ? 'CC_PAYMENT'
+            : t.tx_type === 'split_settlement'
+            ? 'SPLIT_SETTLEMENT'
+            : 'EXPENSE',
           csvEscape(t.date),
           csvEscape(t.month),
           csvEscape(
             t.tx_type === 'cc_payment'
               ? `${t.bank_name} -> ${t.card_name || 'Card'}`
+              : t.payment_method === 'FRIEND_PAID'
+              ? 'Paid by Friend'
               : t.credit_card_id
               ? `${t.card_name || 'Credit Card'} (Card)`
               : t.bank_name
@@ -5488,9 +6258,9 @@ ${rawText}
           csvEscape(
             t.tx_type === 'income'
               ? (t.allocations ?? []).map((a) => `${a.category_name}: ${a.amount}`).join('; ')
-              : t.subcategory || ''
+              : [t.subcategory, t.tracker_name ? `Tracker: ${t.tracker_name}` : ''].filter(Boolean).join(' | ')
           ),
-          t.amount.toFixed(2),
+          (t.tx_type === 'expense' ? (t.personal_amount ?? t.amount) : t.amount).toFixed(2),
           t.tx_type === 'income' ? (t.unallocated_amount ?? 0).toFixed(2) : '',
           csvEscape(
             t.tx_type === 'income' ? `Income (${t.source})` : t.description || ''
@@ -5553,8 +6323,17 @@ ${rawText}
           `SELECT ia.* FROM income_allocations ia JOIN income_transactions i ON i.id = ia.income_id WHERE i.user_id = ? ORDER BY ia.id ASC`
         )
         .all(userId),
+      expense_trackers: await db
+        .prepare(`SELECT * FROM expense_trackers WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId),
       expense_transactions: await db
         .prepare(`SELECT * FROM expense_transactions WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId),
+      expense_splits: await db
+        .prepare(`SELECT * FROM expense_splits WHERE user_id = ? ORDER BY id ASC`)
+        .all(userId),
+      split_settlements: await db
+        .prepare(`SELECT * FROM split_settlements WHERE user_id = ? ORDER BY id ASC`)
         .all(userId),
       transaction_ledger: await db
         .prepare(`SELECT * FROM transaction_ledger WHERE user_id = ? ORDER BY id ASC`)
@@ -5732,11 +6511,14 @@ ${rawText}
         // Delete only records belonging to the authenticated user
         await db.prepare(`DELETE FROM audit_logs WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM transaction_ledger WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM split_settlements WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM expense_splits WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM credit_card_payments WHERE user_id = ?`).run(userId);
         await db.prepare(
           `DELETE FROM income_allocations WHERE income_id IN (SELECT id FROM income_transactions WHERE user_id = ?)`
         ).run(userId);
         await db.prepare(`DELETE FROM expense_transactions WHERE user_id = ?`).run(userId);
+        await db.prepare(`DELETE FROM expense_trackers WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM income_transactions WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM credit_cards WHERE user_id = ?`).run(userId);
         await db.prepare(`DELETE FROM categories WHERE user_id = ?`).run(userId);
@@ -5788,11 +6570,42 @@ ${rawText}
 
         const catIdMap = new Map<number, number>();
         const insCat = db.prepare(
-          `INSERT INTO categories (user_id, name, is_default, notes, created_at) VALUES (?, ?, ?, ?, ?)`
+          `INSERT INTO categories (user_id, name, is_default, notes, monthly_budget, created_at) VALUES (?, ?, ?, ?, ?, ?)`
         );
         for (const c of data.categories) {
-          const r = await insCat.run(userId, c.name, c.is_default ? 1 : 0, c.notes || '', c.created_at);
+          const r = await insCat.run(
+            userId,
+            c.name,
+            c.is_default ? 1 : 0,
+            c.notes || '',
+            roundMoney(Number(c.monthly_budget || 0)),
+            c.created_at
+          );
           catIdMap.set(Number(c.id), Number(r.lastInsertRowid));
+        }
+
+        const trackerIdMap = new Map<number, number>();
+        if (Array.isArray(data.expense_trackers)) {
+          const insTracker = db.prepare(
+            `INSERT INTO expense_trackers (user_id, name, kind, budget_amount, start_date, end_date, status, color, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const tr of data.expense_trackers) {
+            const r = await insTracker.run(
+              userId,
+              tr.name,
+              tr.kind || 'trip',
+              roundMoney(Number(tr.budget_amount || 0)),
+              tr.start_date || '',
+              tr.end_date || '',
+              tr.status || 'active',
+              tr.color || 'indigo',
+              tr.notes || '',
+              tr.created_at,
+              tr.updated_at || tr.created_at
+            );
+            trackerIdMap.set(Number(tr.id), Number(r.lastInsertRowid));
+          }
         }
 
         const incIdMap = new Map<number, number>();
@@ -5830,14 +6643,16 @@ ${rawText}
 
         const expIdMap = new Map<number, number>();
         const insExp = db.prepare(
-          `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, personal_amount, split_mode, tracker_id, bank_account_id, credit_card_id, payment_method, description, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         );
         for (const e of data.expense_transactions) {
           const mappedCatId = catIdMap.get(Number(e.category_id));
           const mappedBankId = e.bank_account_id ? bankIdMap.get(Number(e.bank_account_id)) ?? null : null;
           const mappedCardId = e.credit_card_id ? cardIdMap.get(Number(e.credit_card_id)) ?? null : null;
-          if (!mappedCatId || (!mappedBankId && !mappedCardId)) continue;
+          const mappedTrackerId = e.tracker_id ? trackerIdMap.get(Number(e.tracker_id)) ?? null : null;
+          const isFriendPaid = e.payment_method === 'FRIEND_PAID' || e.split_mode === 'FRIEND_PAID';
+          if (!mappedCatId || (!isFriendPaid && !mappedBankId && !mappedCardId)) continue;
           const r = await insExp.run(
             userId,
             e.tx_code,
@@ -5846,15 +6661,73 @@ ${rawText}
             mappedCatId,
             e.subcategory || '',
             roundMoney(Number(e.amount)),
+            e.personal_amount !== undefined && e.personal_amount !== null
+              ? roundMoney(Number(e.personal_amount))
+              : roundMoney(Number(e.amount)),
+            e.split_mode || 'NONE',
+            mappedTrackerId,
             mappedBankId,
             mappedCardId,
-            mappedCardId ? 'CREDIT_CARD' : 'BANK',
+            isFriendPaid ? 'FRIEND_PAID' : mappedCardId ? 'CREDIT_CARD' : 'BANK',
             e.description,
             e.notes || '',
             e.created_at,
             e.updated_at
           );
           expIdMap.set(Number(e.id), Number(r.lastInsertRowid));
+        }
+
+        const splitIdMap = new Map<number, number>();
+        if (Array.isArray(data.expense_splits)) {
+          const insSplit = db.prepare(
+            `INSERT INTO expense_splits (user_id, expense_id, direction, person_name, split_amount, settled_amount, status, notes, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const sp of data.expense_splits) {
+            const mappedExpId = expIdMap.get(Number(sp.expense_id));
+            if (!mappedExpId) continue;
+            const r = await insSplit.run(
+              userId,
+              mappedExpId,
+              sp.direction || 'RECEIVABLE',
+              sp.person_name,
+              roundMoney(Number(sp.split_amount)),
+              roundMoney(Number(sp.settled_amount || 0)),
+              sp.status || 'PENDING',
+              sp.notes || '',
+              sp.created_at,
+              sp.updated_at || sp.created_at
+            );
+            splitIdMap.set(Number(sp.id), Number(r.lastInsertRowid));
+          }
+        }
+
+        if (Array.isArray(data.split_settlements)) {
+          const insStl = db.prepare(
+            `INSERT INTO split_settlements (user_id, split_id, direction, bank_account_id, credit_card_id, payment_method, amount, settlement_date, month, tx_code, batch_ref, notes, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          );
+          for (const st of data.split_settlements) {
+            const mappedSplitId = splitIdMap.get(Number(st.split_id));
+            if (!mappedSplitId) continue;
+            const mappedBankId = st.bank_account_id ? bankIdMap.get(Number(st.bank_account_id)) ?? null : null;
+            const mappedCardId = st.credit_card_id ? cardIdMap.get(Number(st.credit_card_id)) ?? null : null;
+            await insStl.run(
+              userId,
+              mappedSplitId,
+              st.direction || 'RECEIVABLE',
+              mappedBankId,
+              mappedCardId,
+              st.payment_method || 'BANK',
+              roundMoney(Number(st.amount)),
+              st.settlement_date,
+              st.month,
+              st.tx_code,
+              st.batch_ref || '',
+              st.notes || '',
+              st.created_at
+            );
+          }
         }
 
         if (Array.isArray(data.credit_card_payments)) {

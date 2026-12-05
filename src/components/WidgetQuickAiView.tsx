@@ -119,7 +119,16 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
         category_id: it.category_id,
         subcategory: it.subcategory,
         amount: it.amount,
-        payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
+        personal_amount: it.personal_amount,
+        split_mode: it.split_mode,
+        splits: it.splits,
+        tracker_id: it.tracker_id ?? null,
+        payment_method:
+          it.payment_method === 'FRIEND_PAID'
+            ? 'FRIEND_PAID'
+            : it.credit_card_id
+            ? 'CREDIT_CARD'
+            : 'BANK',
         bank_account_id: it.bank_account_id,
         credit_card_id: it.credit_card_id ?? null,
         description: it.description,
@@ -165,7 +174,16 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
           category_id: it.category_id,
           subcategory: it.subcategory,
           amount: it.amount,
-          payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
+          personal_amount: it.personal_amount,
+          split_mode: it.split_mode,
+          splits: it.splits,
+          tracker_id: it.tracker_id ?? null,
+          payment_method:
+            it.payment_method === 'FRIEND_PAID'
+              ? 'FRIEND_PAID'
+              : it.credit_card_id
+              ? 'CREDIT_CARD'
+              : 'BANK',
           bank_account_id: it.bank_account_id,
           credit_card_id: it.credit_card_id ?? null,
           description: it.description,
@@ -353,8 +371,24 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
                             <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate mt-0.5 flex-wrap">
                               <span className="flex items-center gap-0.5">
                                 <Building2 className="w-2.5 h-2.5" />
-                                {item.bank_name}
+                                {item.payment_method === 'FRIEND_PAID'
+                                  ? `Paid by ${item.splits?.[0]?.person_name || 'Friend'}`
+                                  : item.credit_card_id
+                                  ? item.card_name
+                                  : item.bank_name}
                               </span>
+                              {item.tracker_name && (
+                                <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-semibold">
+                                  {item.tracker_name}
+                                </span>
+                              )}
+                              {item.split_mode && item.split_mode !== 'NONE' && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-semibold">
+                                  {item.split_mode === 'FRIEND_PAID'
+                                    ? 'You owe'
+                                    : `Yours ${formatINR(item.personal_amount ?? item.amount)}`}
+                                </span>
+                              )}
                               <span>•</span>
                               <span className="flex items-center gap-0.5">
                                 <Tag className="w-2.5 h-2.5" />

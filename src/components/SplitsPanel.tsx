@@ -1,0 +1,767 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Users,
+  ArrowUpRight,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  RotateCcw,
+  X,
+  ChevronDown,
+  ChevronUp,
+  Building2,
+  CreditCard as CreditCardIcon,
+} from 'lucide-react';
+import type {
+  BankAccount,
+  CreditCard,
+  ExpenseSplitItem,
+  SplitDirection,
+  SplitOverviewSummary,
+  SplitPersonSummary,
+  SplitSettlementItem,
+} from '../types';
+import { apiFetch, formatDateShort, formatINR, roundMoney, todayISO } from '../lib/format';
+import { useBackHandler } from '../lib/backNav';
+import { hapticSuccess } from '../lib/haptics';
+import { BottomSheetModal } from './BottomSheetModal';
+import { AppSelect, type AppSelectGroup } from './AppSelect';
+
+interface SplitsPanelProps {
+  bankAccounts: BankAccount[];
+  creditCards?: CreditCard[];
+  onRefresh: () => Promise<void>;
+}
+
+interface SplitsApiResponse {
+  summary: SplitOverviewSummary;
+  people: SplitPersonSummary[];
+  items: ExpenseSplitItem[];
+  settlements: SplitSettlementItem[];
+}
+
+export const SplitsPanel: React.FC<SplitsPanelProps> = ({
+  bankAccounts,
+  creditCards = [],
+  onRefresh,
+}) => {
+  const [data, setData] = useState<SplitsApiResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<'people' | 'items' | 'history'>('people');
+  const [expandedPerson, setExpandedPerson] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Settle Modal (supports single split OR per-person FIFO settle)
+  const [settleModal, setSettleModal] = useState<{
+    mode: 'split' | 'person';
+    splitId?: number;
+    personName: string;
+    direction: SplitDirection;
+    maxAmount: number;
+    title: string;
+  } | null>(null);
+  const [settleAmount, setSettleAmount] = useState('');
+  const [settleAccountKey, setSettleAccountKey] = useState<string>(() =>
+    bankAccounts[0] ? `bank:${bankAccounts[0].id}` : ''
+  );
+  const [settleDate, setSettleDate] = useState(todayISO());
+  const [settleNotes, setSettleNotes] = useState('');
+
+  useBackHandler(Boolean(settleModal), () => setSettleModal(null));
+
+  const loadSplits = useCallback(async () => {
+    setLoading((prev) => (data ? prev : true));
+    try {
+      const res = await apiFetch<SplitsApiResponse>('/api/splits');
+      setData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load splits.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSplits();
+  }, [loadSplits]);
+
+  useEffect(() => {
+    if (!settleAccountKey && bankAccounts[0]) {
+      setSettleAccountKey(`bank:${bankAccounts[0].id}`);
+    }
+  }, [bankAccounts, settleAccountKey]);
+
+  const openSettleSplit = (item: ExpenseSplitItem) => {
+    setSettleModal({
+      mode: 'split',
+      splitId: item.id,
+      personName: item.person_name,
+      direction: item.direction,
+      maxAmount: item.remaining_amount,
+      title:
+        item.direction === 'RECEIVABLE'
+          ? `Receive from ${item.person_name}`
+          : `Pay back ${item.person_name}`,
+    });
+    setSettleAmount(String(item.remaining_amount));
+    setSettleAccountKey(bankAccounts[0] ? `bank:${bankAccounts[0].id}` : '');
+    setSettleDate(todayISO());
+    setSettleNotes(item.description ? `For ${item.description}` : '');
+    setError(null);
+  };
+
+  const openSettlePerson = (person: SplitPersonSummary, direction: SplitDirection) => {
+    const maxAmt =
+      direction === 'RECEIVABLE' ? person.receivable_pending : person.payable_pending;
+    setSettleModal({
+      mode: 'person',
+      personName: person.person_name,
+      direction,
+      maxAmount: maxAmt,
+      title:
+        direction === 'RECEIVABLE'
+          ? `Receive from ${person.person_name}`
+          : `Pay back ${person.person_name}`,
+    });
+    setSettleAmount(String(maxAmt));
+    setSettleAccountKey(bankAccounts[0] ? `bank:${bankAccounts[0].id}` : '');
+    setSettleDate(todayISO());
+    setSettleNotes('');
+    setError(null);
+  };
+
+  const handleConfirmSettle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleModal) return;
+    const amt = roundMoney(Number(settleAmount));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setError('Please enter a valid positive settlement amount.');
+      return;
+    }
+    const isCard = settleAccountKey.startsWith('card:');
+    const targetId = Number(settleAccountKey.split(':')[1] || 0);
+    if (!targetId) {
+      setError('Please choose an account.');
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const endpoint =
+        settleModal.mode === 'split'
+          ? `/api/splits/${settleModal.splitId}/settle`
+          : '/api/splits/settle-person';
+      await apiFetch(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(settleModal.mode === 'person'
+            ? { person_name: settleModal.personName, direction: settleModal.direction }
+            : {}),
+          amount: amt,
+          bank_account_id: isCard ? null : targetId,
+          credit_card_id: isCard ? targetId : null,
+          settlement_date: settleDate,
+          notes: settleNotes.trim(),
+        }),
+      });
+      hapticSuccess();
+      setSettleModal(null);
+      setSuccess(
+        settleModal.direction === 'RECEIVABLE'
+          ? `Recorded ${formatINR(amt)} received from ${settleModal.personName}.`
+          : `Recorded ${formatINR(amt)} paid to ${settleModal.personName}.`
+      );
+      await Promise.all([loadSplits(), onRefresh()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to record settlement.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleNetPerson = async (person: SplitPersonSummary) => {
+    const offset = roundMoney(Math.min(person.receivable_pending, person.payable_pending));
+    if (offset <= 0) return;
+    if (
+      !window.confirm(
+        `Net off ${formatINR(offset)} between what ${person.person_name} owes you and what you owe ${person.person_name}?`
+      )
+    ) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch('/api/splits/net-person', {
+        method: 'POST',
+        body: JSON.stringify({
+          person_name: person.person_name,
+          settlement_date: todayISO(),
+        }),
+      });
+      hapticSuccess();
+      setSuccess(`Netted off ${formatINR(offset)} with ${person.person_name}.`);
+      await Promise.all([loadSplits(), onRefresh()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to net balances.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleWriteOff = async (item: ExpenseSplitItem) => {
+    const msg =
+      item.direction === 'RECEIVABLE'
+        ? `Write off ${formatINR(item.remaining_amount)} from ${item.person_name}? This will count it as your own personal expense.`
+        : `Mark ${formatINR(item.remaining_amount)} owed to ${item.person_name} as waived/forgiven?`;
+    if (!window.confirm(msg)) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/splits/${item.id}/write-off`, { method: 'POST' });
+      setSuccess(`Closed split with ${item.person_name}.`);
+      await Promise.all([loadSplits(), onRefresh()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to write off split.');
+    }
+  };
+
+  const handleReverseSettlement = async (st: SplitSettlementItem) => {
+    if (!window.confirm(`Reverse settlement ${st.tx_code} (${formatINR(st.amount)})?`)) return;
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiFetch(`/api/splits/settlements/${st.id}/reverse`, { method: 'POST' });
+      setSuccess(`Reversed settlement ${st.tx_code}.`);
+      await Promise.all([loadSplits(), onRefresh()]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reverse settlement.');
+    }
+  };
+
+  const summary = data?.summary ?? {
+    totalReceivablePending: 0,
+    totalPayablePending: 0,
+    netBalance: 0,
+    peopleCount: 0,
+  };
+  const people = data?.people ?? [];
+  const openItems = (data?.items ?? []).filter(
+    (i) => i.status === 'PENDING' || i.status === 'PARTIAL'
+  );
+  const settlements = data?.settlements ?? [];
+
+  if (loading && !data) {
+    return (
+      <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        <span>Loading splits & balances...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* 2-Way Summary Cards */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+        <div className="p-3 sm:p-4 rounded-2xl bg-emerald-100/60 dark:bg-emerald-950/25 border border-emerald-300/70 dark:border-emerald-900/50">
+          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+            <span>Owed to You</span>
+          </div>
+          <div className="mt-1 text-base sm:text-xl font-black font-mono-num text-emerald-700 dark:text-emerald-400 truncate">
+            {formatINR(summary.totalReceivablePending)}
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-4 rounded-2xl bg-amber-100/60 dark:bg-amber-950/25 border border-amber-300/70 dark:border-amber-900/50">
+          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+            <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+            <span>You Owe</span>
+          </div>
+          <div className="mt-1 text-base sm:text-xl font-black font-mono-num text-amber-700 dark:text-amber-400 truncate">
+            {formatINR(summary.totalPayablePending)}
+          </div>
+        </div>
+
+        <div className="p-3 sm:p-4 rounded-2xl bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08]">
+          <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+            Net Balance
+          </div>
+          <div
+            className={`mt-1 text-base sm:text-xl font-black font-mono-num truncate ${
+              summary.netBalance >= 0
+                ? 'text-slate-900 dark:text-white'
+                : 'text-amber-700 dark:text-amber-400'
+            }`}
+          >
+            {summary.netBalance >= 0 ? '+' : ''}
+            {formatINR(summary.netBalance)}
+          </div>
+        </div>
+      </div>
+
+      {/* View Mode Switcher */}
+      <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex items-center w-full sm:w-auto sm:inline-flex text-xs font-bold">
+        <button
+          type="button"
+          onClick={() => setViewMode('people')}
+          className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl transition-all ${
+            viewMode === 'people'
+              ? 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          By Person ({people.filter((p) => p.pending_count > 0).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('items')}
+          className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl transition-all ${
+            viewMode === 'items'
+              ? 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          Open Items ({openItems.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('history')}
+          className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl transition-all ${
+            viewMode === 'history'
+              ? 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          Settlements ({settlements.length})
+        </button>
+      </div>
+
+      {error && (
+        <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{success}</span>
+        </div>
+      )}
+
+      {/* VIEW: BY PERSON */}
+      {viewMode === 'people' && (
+        people.length === 0 ? (
+          <div className="p-8 text-center bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl space-y-2">
+            <Users className="w-7 h-7 mx-auto text-indigo-500 opacity-80" />
+            <div className="text-sm font-bold text-slate-900 dark:text-white">
+              No split expenses yet
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+              When recording an expense, enable "Split / Paid for Others" to share a bill, pay for friends, or log what a friend paid for you.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {people.map((p) => {
+              const isExpanded = expandedPerson === p.person_name;
+              const canNet = p.receivable_pending > 0 && p.payable_pending > 0;
+              return (
+                <div
+                  key={p.person_name}
+                  className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs"
+                >
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedPerson(isExpanded ? null : p.person_name)}
+                      className="flex items-center gap-3 text-left min-w-0 flex-1"
+                    >
+                      <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-sm shrink-0">
+                        {p.person_name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                            {p.person_name}
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-2">
+                          {p.receivable_pending > 0 && (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                              Owes you {formatINR(p.receivable_pending)}
+                            </span>
+                          )}
+                          {p.payable_pending > 0 && (
+                            <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                              You owe {formatINR(p.payable_pending)}
+                            </span>
+                          )}
+                          {p.pending_count === 0 && <span>All settled</span>}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {canNet && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleNetPerson(p)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-xl"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          <span>
+                            Net {formatINR(Math.min(p.receivable_pending, p.payable_pending))}
+                          </span>
+                        </button>
+                      )}
+                      {p.receivable_pending > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openSettlePerson(p, 'RECEIVABLE')}
+                          className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl active:scale-95"
+                        >
+                          Receive {formatINR(p.receivable_pending)}
+                        </button>
+                      )}
+                      {p.payable_pending > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openSettlePerson(p, 'PAYABLE')}
+                          className="px-3 py-1.5 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl active:scale-95"
+                        >
+                          Pay {formatINR(p.payable_pending)}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="border-t border-slate-200/80 dark:border-white/[0.06] divide-y divide-slate-200/80 dark:divide-white/[0.06] bg-[#ede9df]/35 dark:bg-slate-900/40">
+                      {p.items.map((item) => {
+                        const isOpen = item.status === 'PENDING' || item.status === 'PARTIAL';
+                        return (
+                          <div
+                            key={item.id}
+                            className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                    item.direction === 'PAYABLE'
+                                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                      : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  }`}
+                                >
+                                  {item.direction === 'PAYABLE' ? 'You Owe' : 'Owes You'}
+                                </span>
+                                <span className="truncate">{item.description}</span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                {formatDateShort(item.expense_date || '')} • {item.category_name}
+                                {item.tracker_name ? ` • ${item.tracker_name}` : ''}
+                                {item.settled_amount > 0
+                                  ? ` • Settled ${formatINR(item.settled_amount)} of ${formatINR(item.split_amount)}`
+                                  : ''}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono-num font-bold text-slate-900 dark:text-white">
+                                {formatINR(isOpen ? item.remaining_amount : item.split_amount)}
+                              </span>
+                              {isOpen ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openSettleSplit(item)}
+                                    className="px-2.5 py-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 rounded-lg"
+                                  >
+                                    Settle
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleWriteOff(item)}
+                                    className="px-2 py-1 text-[10px] font-semibold text-slate-500 hover:text-rose-600 rounded-lg"
+                                    title="Write off"
+                                  >
+                                    Waive
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                  {item.status === 'WRITTEN_OFF' ? 'Waived' : 'Settled'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )
+      )}
+
+      {/* VIEW: ALL OPEN ITEMS */}
+      {viewMode === 'items' && (
+        openItems.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl">
+            All split balances are settled.
+          </div>
+        ) : (
+          <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+            {openItems.map((item) => (
+              <div key={item.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        item.direction === 'PAYABLE'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      }`}
+                    >
+                      {item.direction === 'PAYABLE' ? `Pay ${item.person_name}` : `${item.person_name} owes`}
+                    </span>
+                    <span className="truncate">{item.description}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    {formatDateShort(item.expense_date || '')} • {item.category_name}
+                    {item.tracker_name ? ` • ${item.tracker_name}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono-num font-bold text-sm text-slate-900 dark:text-white">
+                    {formatINR(item.remaining_amount)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openSettleSplit(item)}
+                    className="px-3 py-1.5 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
+                  >
+                    Settle
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* VIEW: SETTLEMENTS HISTORY */}
+      {viewMode === 'history' && (
+        settlements.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl">
+            No settlements recorded yet.
+          </div>
+        ) : (
+          <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+            {settlements.map((st) => (
+              <div key={st.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 dark:text-white truncate">
+                    {st.payment_method === 'NET_OFFSET'
+                      ? `Netted off with ${st.person_name}`
+                      : st.direction === 'PAYABLE'
+                      ? `Paid ${st.person_name}`
+                      : `Received from ${st.person_name}`}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {formatDateShort(st.settlement_date)} •{' '}
+                    {st.payment_method === 'NET_OFFSET'
+                      ? 'Mutual Net-Off'
+                      : st.payment_method === 'CREDIT_CARD'
+                      ? st.card_name
+                      : st.bank_name}
+                    {st.expense_description ? ` • ${st.expense_description}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
+                    <div
+                      className={`font-mono-num font-bold ${
+                        st.payment_method === 'NET_OFFSET'
+                          ? 'text-indigo-600 dark:text-indigo-400'
+                          : st.direction === 'PAYABLE'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {st.payment_method === 'NET_OFFSET'
+                        ? ''
+                        : st.direction === 'PAYABLE'
+                        ? '-'
+                        : '+'}
+                      {formatINR(st.amount)}
+                    </div>
+                    <div className="text-[10px] font-mono-num text-slate-400">{st.tx_code}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleReverseSettlement(st)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                    title="Reverse settlement"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* Settle Modal */}
+      {settleModal && (
+        <BottomSheetModal
+          onClose={() => setSettleModal(null)}
+          maxWidthClass="sm:max-w-md"
+          panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
+          ariaLabel={settleModal.title}
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {settleModal.title}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Pending: <strong className="font-mono-num">{formatINR(settleModal.maxAmount)}</strong>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSettleModal(null)}
+              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleConfirmSettle} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Amount (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  max={settleModal.maxAmount}
+                  required
+                  value={settleAmount}
+                  onChange={(e) => setSettleAmount(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono-num font-bold bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Date *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={settleDate}
+                  onChange={(e) => setSettleDate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono-num bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {settleModal.direction === 'RECEIVABLE'
+                  ? 'Deposit Received Into'
+                  : 'Pay From Account / Card'}
+              </label>
+              <AppSelect
+                title="Select Account"
+                value={settleAccountKey}
+                onChange={(val) => setSettleAccountKey(val)}
+                groups={
+                  [
+                    {
+                      label: 'Bank & Cash Accounts',
+                      options: bankAccounts.map((b) => ({
+                        value: `bank:${b.id}`,
+                        label: `${b.bank_name}${b.nickname ? ` (${b.nickname})` : ''}`,
+                        hint: formatINR(b.current_balance),
+                      })),
+                    },
+                    ...(settleModal.direction === 'PAYABLE' && creditCards.length > 0
+                      ? [
+                          {
+                            label: 'Credit Cards',
+                            options: creditCards.map((c) => ({
+                              value: `card:${c.id}`,
+                              label: `${c.card_name}${c.last4 ? ` ••${c.last4}` : ''}`,
+                              hint: `Avail ${formatINR(c.available_credit)}`,
+                            })),
+                          },
+                        ]
+                      : []),
+                  ] satisfies AppSelectGroup[]
+                }
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Notes (optional)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g., Paid via GPay / Cash"
+                value={settleNotes}
+                onChange={(e) => setSettleNotes(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSettleModal(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className={`px-5 py-2 text-xs font-bold text-white rounded-xl ${
+                  settleModal.direction === 'RECEIVABLE'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-amber-600 hover:bg-amber-700'
+                }`}
+              >
+                {submitting ? 'Saving...' : 'Confirm Settlement'}
+              </button>
+            </div>
+          </form>
+        </BottomSheetModal>
+      )}
+    </div>
+  );
+};

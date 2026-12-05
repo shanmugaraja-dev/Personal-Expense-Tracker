@@ -1,16 +1,27 @@
 import React, { useState } from 'react';
 import { X, Calendar, Building2, Tag, FileText, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { AppSelect, type AppSelectGroup } from './AppSelect';
-import type { BankAccount, CategorySummary, CreditCard, UnifiedTransaction } from '../types';
+import type {
+  BankAccount,
+  CategorySummary,
+  CreditCard,
+  ExpenseSplitInput,
+  ExpenseTracker,
+  SplitMode,
+  UnifiedTransaction,
+} from '../types';
 import { apiFetch, formatINR, roundMoney } from '../lib/format';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
+import { SplitExpenseBuilder } from './SplitExpenseBuilder';
 
 interface EditExpenseModalProps {
   expense: UnifiedTransaction;
   bankAccounts: BankAccount[];
   creditCards?: CreditCard[];
   categories: CategorySummary[];
+  trackers?: ExpenseTracker[];
+  splitContacts?: string[];
   onClose: () => void;
   onSuccess: () => Promise<void>;
 }
@@ -20,6 +31,8 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
   bankAccounts,
   creditCards = [],
   categories,
+  trackers = [],
+  splitContacts = [],
   onClose,
   onSuccess,
 }) => {
@@ -35,6 +48,21 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
   const [description, setDescription] = useState(expense.description || '');
   const [subcategory, setSubcategory] = useState(expense.subcategory || '');
   const [notes, setNotes] = useState(expense.notes || '');
+  const [trackerId, setTrackerId] = useState<number | null>(expense.tracker_id ?? null);
+  const [splitMode, setSplitMode] = useState<SplitMode>(expense.split_mode || 'NONE');
+  const [personalAmount, setPersonalAmount] = useState<number>(
+    expense.personal_amount ?? expense.amount
+  );
+  const [splits, setSplits] = useState<ExpenseSplitInput[]>(() =>
+    (expense.splits || []).map((s) => ({
+      person_name: s.person_name,
+      split_amount: s.split_amount,
+      notes: s.notes,
+    }))
+  );
+  const hasSettledSplits = Boolean(
+    (expense.splits || []).some((s) => (s.settled_amount || 0) > 0)
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,8 +88,16 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
 
     setSubmitting(true);
     setError(null);
-    const isCard = accountKey.startsWith('card:');
+    const isFriendPaid = splitMode === 'FRIEND_PAID';
+    const isCard = !isFriendPaid && accountKey.startsWith('card:');
     const parsedId = Number(accountKey.split(':')[1] || 0);
+    const totalAmt = roundMoney(num);
+    const effectivePersonal =
+      splitMode === 'NONE' || splitMode === 'FRIEND_PAID'
+        ? totalAmt
+        : splitMode === 'FOR_OTHERS'
+        ? 0
+        : personalAmount;
     try {
       await apiFetch(`/api/expenses/${expense.id}`, {
         method: 'PUT',
@@ -70,10 +106,18 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
           month,
           category_id: categoryId,
           subcategory: subcategory.trim() || undefined,
-          payment_method: isCard ? 'CREDIT_CARD' : 'BANK',
-          bank_account_id: isCard ? null : parsedId,
-          credit_card_id: isCard ? parsedId : null,
-          amount: roundMoney(num),
+          tracker_id: trackerId,
+          payment_method: isFriendPaid ? 'FRIEND_PAID' : isCard ? 'CREDIT_CARD' : 'BANK',
+          bank_account_id: isFriendPaid || isCard ? null : parsedId,
+          credit_card_id: !isFriendPaid && isCard ? parsedId : null,
+          amount: totalAmt,
+          ...(hasSettledSplits
+            ? {}
+            : {
+                personal_amount: effectivePersonal,
+                split_mode: splitMode,
+                splits: splitMode === 'NONE' ? [] : splits,
+              }),
           description: description.trim(),
           notes: notes.trim(),
         }),
@@ -178,6 +222,11 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Paid From Account / Card
               </label>
+              {splitMode === 'FRIEND_PAID' ? (
+                <div className="px-3 py-2 text-xs rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200">
+                  Paid by {splits[0]?.person_name || 'Friend'}
+                </div>
+              ) : (
               <AppSelect
                 title="Paid From Account / Card"
                 value={accountKey}
@@ -207,8 +256,44 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
                   ] satisfies AppSelectGroup[]
                 }
               />
+              )}
             </div>
           </div>
+
+          {trackers.length > 0 && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Trip / Event Tracker (Optional)
+              </label>
+              <AppSelect
+                title="Trip / Event Tracker"
+                value={trackerId ? String(trackerId) : ''}
+                onChange={(val) => setTrackerId(val ? Number(val) : null)}
+                options={[
+                  { value: '', label: 'None' },
+                  ...trackers.map((t) => ({
+                    value: String(t.id),
+                    label: t.name,
+                    hint: t.status !== 'active' ? t.status : undefined,
+                  })),
+                ]}
+              />
+            </div>
+          )}
+
+          <SplitExpenseBuilder
+            totalAmount={roundMoney(Number(amount) || 0)}
+            splitMode={splitMode}
+            splits={splits}
+            contacts={splitContacts}
+            hasSettledSplits={hasSettledSplits}
+            onChange={({ splitMode: nextMode, personalAmount: nextPers, splits: nextSplits }) => {
+              setSplitMode(nextMode);
+              setPersonalAmount(nextPers);
+              setSplits(nextSplits);
+            }}
+            onApplyShareAmount={(amt) => setAmount(String(amt))}
+          />
 
           {/* Date & Subcategory */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

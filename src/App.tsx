@@ -133,8 +133,10 @@ export default function App() {
   const [preselectedCategoryId, setPreselectedCategoryId] = useState<number | undefined>(
     undefined
   );
+  const [preselectedTrackerId, setPreselectedTrackerId] = useState<number | null>(null);
+  const [vaultTrackerId, setVaultTrackerId] = useState<number | null>(null);
   const [vaultInitialTab, setVaultInitialTab] = useState<
-    'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'
+    'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits'
   >('accounts');
 
   // Quick Add Modal state
@@ -965,6 +967,17 @@ export default function App() {
                 setActivePage('vault');
                 pushRouteState({ page: 'vault', vaultTab: 'cards' });
               }}
+              onOpenTrackers={(trackerId?: number) => {
+                setVaultTrackerId(trackerId ?? null);
+                setVaultInitialTab('trackers');
+                setActivePage('vault');
+                pushRouteState({ page: 'vault', vaultTab: 'trackers' });
+              }}
+              onOpenSplits={() => {
+                setVaultInitialTab('splits');
+                setActivePage('vault');
+                pushRouteState({ page: 'vault', vaultTab: 'splits' });
+              }}
               onMonthChange={(m) => { void loadBootstrap(m); }}
               onRefresh={loadBootstrap}
             />
@@ -985,14 +998,22 @@ export default function App() {
                 creditCardPayments={bootstrap.creditCardPayments ?? []}
                 categories={bootstrap.categories}
                 incomeCategories={bootstrap.incomeCategories}
+                trackers={bootstrap.trackers ?? []}
                 totalBankBalance={bootstrap.totals.totalBankBalance}
                 initialSubTab={vaultInitialTab}
+                initialTrackerId={vaultTrackerId}
                 onSubTabChange={(nextTab) => {
                   setVaultInitialTab(nextTab);
+                  if (nextTab !== 'trackers') setVaultTrackerId(null);
                   pushRouteState({ page: 'vault', vaultTab: nextTab });
                 }}
                 onRefresh={loadBootstrap}
                 onOpenTransfer={() => openQuickAdd('transfer')}
+                onAddExpenseToTracker={(tid) => {
+                  setPreselectedTrackerId(tid);
+                  setQuickAddTab('expense');
+                  setQuickAddOpen(true);
+                }}
               />
             )}
             {activePage === 'history' && (
@@ -1001,6 +1022,8 @@ export default function App() {
                 bankAccounts={bootstrap.bankAccounts}
                 creditCards={bootstrap.creditCards ?? []}
                 categories={bootstrap.categories}
+                trackers={bootstrap.trackers ?? []}
+                splitContacts={bootstrap.splitContacts ?? []}
                 refreshNonce={refreshNonce}
                 onRefreshBootstrap={loadBootstrap}
               />
@@ -1035,13 +1058,19 @@ export default function App() {
         <Suspense fallback={null}>
           <QuickAddModal
             isOpen={quickAddOpen}
-            onClose={() => setQuickAddOpen(false)}
+            onClose={() => {
+              setQuickAddOpen(false);
+              setPreselectedTrackerId(null);
+            }}
             bankAccounts={bootstrap.bankAccounts}
             creditCards={bootstrap.creditCards ?? []}
             creditCardSummary={bootstrap.creditCardSummary}
             categories={bootstrap.categories}
             incomeCategories={bootstrap.incomeCategories}
+            trackers={bootstrap.trackers ?? []}
+            splitContacts={bootstrap.splitContacts ?? []}
             preselectedCategoryId={preselectedCategoryId}
+            preselectedTrackerId={preselectedTrackerId}
             initialTab={quickAddTab}
             onSuccess={loadBootstrap}
           />

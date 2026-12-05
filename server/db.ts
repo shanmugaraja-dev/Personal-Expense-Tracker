@@ -236,9 +236,9 @@ async function hasColumn(db: AppDb, table: string, column: string): Promise<bool
 export async function initializeSchema(db: AppDb): Promise<void> {
   try {
     const check = await db.get<{ cnt: number }>(
-      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_push_user', 'idx_income_categories_user', 'idx_cc_user', 'idx_cc_pay_user', 'idx_expense_cc')`
+      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_push_user', 'idx_income_categories_user', 'idx_cc_user', 'idx_cc_pay_user', 'idx_expense_cc', 'idx_trackers_user_status', 'idx_splits_user_status', 'idx_settlements_user')`
     );
-    if (check && Number(check.cnt) === 7) {
+    if (check && Number(check.cnt) === 10) {
       return;
     }
   } catch {
@@ -529,6 +529,79 @@ export async function initializeSchema(db: AppDb): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_expense_category ON expense_transactions(category_id);
     CREATE INDEX IF NOT EXISTS idx_expense_cc ON expense_transactions(credit_card_id, user_id);
   `);
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS expense_trackers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'trip',
+      budget_amount REAL NOT NULL DEFAULT 0,
+      start_date TEXT DEFAULT '',
+      end_date TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      color TEXT DEFAULT 'indigo',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS expense_splits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expense_id INTEGER NOT NULL REFERENCES expense_transactions(id) ON DELETE CASCADE,
+      direction TEXT NOT NULL DEFAULT 'RECEIVABLE',
+      person_name TEXT NOT NULL,
+      split_amount REAL NOT NULL,
+      settled_amount REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS split_settlements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      split_id INTEGER NOT NULL REFERENCES expense_splits(id) ON DELETE CASCADE,
+      direction TEXT NOT NULL DEFAULT 'RECEIVABLE',
+      bank_account_id INTEGER REFERENCES bank_accounts(id),
+      credit_card_id INTEGER REFERENCES credit_cards(id),
+      payment_method TEXT NOT NULL DEFAULT 'BANK',
+      amount REAL NOT NULL,
+      settlement_date TEXT NOT NULL,
+      month TEXT NOT NULL,
+      tx_code TEXT NOT NULL,
+      batch_ref TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_trackers_user_status ON expense_trackers(user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_splits_user_status ON expense_splits(user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_splits_expense ON expense_splits(expense_id);
+    CREATE INDEX IF NOT EXISTS idx_splits_person ON expense_splits(user_id, person_name);
+    CREATE INDEX IF NOT EXISTS idx_settlements_split ON split_settlements(split_id);
+    CREATE INDEX IF NOT EXISTS idx_settlements_user ON split_settlements(user_id, settlement_date DESC);
+  `);
+
+  if (!(await hasColumn(db, 'expense_transactions', 'tracker_id'))) {
+    await db.exec(
+      `ALTER TABLE expense_transactions ADD COLUMN tracker_id INTEGER REFERENCES expense_trackers(id) ON DELETE SET NULL;`
+    );
+  }
+  if (!(await hasColumn(db, 'expense_transactions', 'personal_amount'))) {
+    await db.exec(`ALTER TABLE expense_transactions ADD COLUMN personal_amount REAL;`);
+  }
+  if (!(await hasColumn(db, 'expense_transactions', 'split_mode'))) {
+    await db.exec(
+      `ALTER TABLE expense_transactions ADD COLUMN split_mode TEXT NOT NULL DEFAULT 'NONE';`
+    );
+  }
+  await db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_expense_tracker ON expense_transactions(user_id, tracker_id);`
+  );
 }
 
 const seededCategoriesUsers = new Set<number>();
@@ -674,13 +747,15 @@ export async function claimLegacyRowsForFirstUser(db: AppDb, userId: number): Pr
 export async function generateTxCode(
   db: AppDb,
   userId: number,
-  prefix: 'INC' | 'EXP' | 'CCP'
+  prefix: 'INC' | 'EXP' | 'CCP' | 'STL'
 ): Promise<string> {
   const table =
     prefix === 'INC'
       ? 'income_transactions'
       : prefix === 'CCP'
       ? 'credit_card_payments'
+      : prefix === 'STL'
+      ? 'split_settlements'
       : 'expense_transactions';
   const row = (await db.get<{ cnt: number }>(
     `SELECT COUNT(*) as cnt FROM ${table} WHERE user_id = ?`,
@@ -765,7 +840,7 @@ export async function getCategorySummaries(
       args: [userId],
     },
     {
-      sql: `SELECT category_id, SUM(amount) AS total
+      sql: `SELECT category_id, SUM(COALESCE(personal_amount, amount)) AS total
             FROM expense_transactions
             WHERE user_id = ?
             GROUP BY category_id`,
@@ -774,7 +849,7 @@ export async function getCategorySummaries(
   ];
   if (hasPeriod) {
     stmts.push({
-      sql: `SELECT category_id, SUM(amount) AS total
+      sql: `SELECT category_id, SUM(COALESCE(personal_amount, amount)) AS total
             FROM expense_transactions
             WHERE user_id = ? AND month = ?
             GROUP BY category_id`,
@@ -810,7 +885,7 @@ export async function getCategoryBalance(
       c.id,
       c.name,
       COALESCE((SELECT SUM(ia.amount) FROM income_allocations ia WHERE ia.category_id = c.id), 0) AS allocated,
-      COALESCE((SELECT SUM(et.amount) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent
+      COALESCE((SELECT SUM(COALESCE(et.personal_amount, et.amount)) FROM expense_transactions et WHERE et.category_id = c.id AND et.user_id = ?), 0) AS spent
     FROM categories c
     WHERE c.id = ? AND c.user_id = ?
   `,

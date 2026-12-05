@@ -43,10 +43,111 @@ export interface CreditCard {
   updated_at: string;
 }
 
+export type TrackerKind = 'trip' | 'medical' | 'event' | 'project' | 'custom';
+export type TrackerStatus = 'active' | 'completed' | 'archived';
+
+export interface ExpenseTracker {
+  id: number;
+  name: string;
+  kind: TrackerKind;
+  budget_amount: number;
+  start_date: string;
+  end_date: string;
+  status: TrackerStatus;
+  color: string;
+  notes: string;
+  total_paid: number;
+  personal_spent: number;
+  expense_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrackerDetailSummary {
+  tracker: ExpenseTracker;
+  categoryBreakdown: Array<{
+    category_id: number;
+    category_name: string;
+    total_paid: number;
+    personal_spent: number;
+    count: number;
+  }>;
+  expenses: UnifiedTransaction[];
+}
+
+export type SplitMode = 'NONE' | 'SPLIT' | 'FOR_OTHERS' | 'FRIEND_PAID';
+export type SplitDirection = 'RECEIVABLE' | 'PAYABLE';
+export type SplitStatus = 'PENDING' | 'PARTIAL' | 'SETTLED' | 'WRITTEN_OFF';
+
+export interface ExpenseSplitInput {
+  person_name: string;
+  split_amount: number;
+  notes?: string;
+}
+
+export interface ExpenseSplitItem {
+  id: number;
+  expense_id: number;
+  direction: SplitDirection;
+  person_name: string;
+  split_amount: number;
+  settled_amount: number;
+  remaining_amount: number;
+  status: SplitStatus;
+  notes: string;
+  tx_code?: string;
+  expense_date?: string;
+  description?: string;
+  category_name?: string;
+  total_expense_amount?: number;
+  personal_amount?: number;
+  tracker_id?: number | null;
+  tracker_name?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SplitSettlementItem {
+  id: number;
+  split_id: number;
+  direction: SplitDirection;
+  person_name: string;
+  expense_id: number;
+  expense_description: string;
+  bank_account_id: number | null;
+  bank_name: string;
+  credit_card_id: number | null;
+  card_name: string;
+  payment_method: 'BANK' | 'CREDIT_CARD' | 'NET_OFFSET';
+  amount: number;
+  settlement_date: string;
+  month: string;
+  tx_code: string;
+  batch_ref: string;
+  notes: string;
+  created_at: string;
+}
+
+export interface SplitPersonSummary {
+  person_name: string;
+  receivable_pending: number;
+  payable_pending: number;
+  net_balance: number;
+  pending_count: number;
+  items: ExpenseSplitItem[];
+}
+
+export interface SplitOverviewSummary {
+  totalReceivablePending: number;
+  totalPayablePending: number;
+  netBalance: number;
+  peopleCount: number;
+}
+
 export interface BankLedgerItem {
   uid: string;
   id: number;
-  kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out';
+  kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out' | 'split_settlement';
   direction: 'CREDIT' | 'DEBIT';
   tx_code: string;
   date: string;
@@ -73,7 +174,7 @@ export interface BankTransactionsResponse {
 export interface CardLedgerItem {
   uid: string;
   id: number;
-  kind: 'expense' | 'cc_payment';
+  kind: 'expense' | 'cc_payment' | 'split_settlement';
   direction: 'CREDIT' | 'DEBIT';
   credit_card_id: number;
   card_name: string;
@@ -199,18 +300,24 @@ export interface AllocationItem {
 export interface UnifiedTransaction {
   uid: string;
   id: number;
-  tx_type: 'income' | 'expense' | 'cc_payment';
+  tx_type: 'income' | 'expense' | 'cc_payment' | 'split_settlement';
   tx_code: string;
   date: string;
   month: string;
   amount: number;
+  personal_amount?: number;
+  split_mode?: SplitMode;
+  split_direction?: SplitDirection;
+  splits?: ExpenseSplitItem[];
+  tracker_id?: number | null;
+  tracker_name?: string;
   bank_account_id?: number | null;
   bank_name?: string;
   bank_nickname?: string;
   credit_card_id?: number | null;
   card_name?: string;
   card_last4?: string;
-  payment_method?: 'BANK' | 'CREDIT_CARD';
+  payment_method?: 'BANK' | 'CREDIT_CARD' | 'FRIEND_PAID' | 'NET_OFFSET';
   source?: string;
   unallocated_amount?: number;
   allocations?: AllocationItem[];
@@ -221,67 +328,6 @@ export interface UnifiedTransaction {
   notes: string;
   created_at: string;
   updated_at: string;
-}
-
-export interface BankLedgerItem {
-  uid: string;
-  id: number;
-  kind: 'income' | 'expense' | 'cc_payment' | 'transfer_in' | 'transfer_out';
-  direction: 'CREDIT' | 'DEBIT';
-  tx_code: string;
-  date: string;
-  month: string;
-  amount: number;
-  title: string;
-  subtitle: string;
-  notes: string;
-  created_at: string;
-}
-
-export interface BankTransactionsResponse {
-  bank: BankAccount;
-  summary: {
-    totalCredits: number;
-    totalDebits: number;
-    netChange: number;
-    count: number;
-  };
-  months: string[];
-  transactions: BankLedgerItem[];
-}
-
-export interface CardLedgerItem {
-  uid: string;
-  id: number;
-  kind: 'expense' | 'cc_payment';
-  direction: 'CREDIT' | 'DEBIT';
-  credit_card_id: number;
-  card_name: string;
-  card_last4: string;
-  bank_name?: string;
-  tx_code: string;
-  date: string;
-  month: string;
-  amount: number;
-  title: string;
-  subtitle: string;
-  notes: string;
-  created_at: string;
-}
-
-export interface CardTransactionsResponse {
-  card: CreditCard | null;
-  cardsCount: number;
-  summary: {
-    totalLimit: number;
-    totalOutstanding: number;
-    totalSpent: number;
-    totalPayments: number;
-    netChange: number;
-    count: number;
-  };
-  months: string[];
-  transactions: CardLedgerItem[];
 }
 
 export interface AuthUser {
@@ -320,6 +366,9 @@ export interface BootstrapData {
   };
   recentTransactions: UnifiedTransaction[];
   transfers?: AccountTransfer[];
+  trackers?: ExpenseTracker[];
+  splitSummary?: SplitOverviewSummary;
+  splitContacts?: string[];
 }
 
 export interface AuditLogEntry {
@@ -419,9 +468,21 @@ export interface MonthlyReportResponse {
   paymentModeBreakdown?: {
     bankAndCash: number;
     creditCard: number;
+    paidByFriend?: number;
     bankCount: number;
     cardCount: number;
+    friendPaidCount?: number;
   };
+  trackerBreakdown?: Array<{
+    id: number;
+    name: string;
+    kind: TrackerKind;
+    status: TrackerStatus;
+    budget_amount: number;
+    spent_in_period: number;
+    total_paid_in_period: number;
+    expense_count: number;
+  }>;
   creditCardBreakdown?: Array<{
     id: number;
     card_name: string;
@@ -438,12 +499,17 @@ export interface AiParsedExpenseItem {
   type?: 'expense' | 'income';
   description: string;
   amount: number;
+  personal_amount?: number;
+  split_mode?: SplitMode;
+  splits?: ExpenseSplitInput[];
+  tracker_id?: number | null;
+  tracker_name?: string;
   category_id?: number;
   category_name?: string;
   category_remaining?: number;
   source?: string;
   subcategory?: string;
-  payment_method?: 'BANK' | 'CREDIT_CARD';
+  payment_method?: 'BANK' | 'CREDIT_CARD' | 'FRIEND_PAID';
   bank_account_id: number;
   bank_name: string;
   bank_balance: number;
@@ -470,7 +536,11 @@ export interface BatchExpensePayloadItem {
   source?: string;
   subcategory?: string;
   amount: number;
-  payment_method?: 'BANK' | 'CREDIT_CARD';
+  personal_amount?: number;
+  split_mode?: SplitMode;
+  splits?: ExpenseSplitInput[];
+  tracker_id?: number | null;
+  payment_method?: 'BANK' | 'CREDIT_CARD' | 'FRIEND_PAID';
   bank_account_id?: number | null;
   credit_card_id?: number | null;
   description: string;

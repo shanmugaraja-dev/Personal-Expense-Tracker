@@ -15,6 +15,8 @@ import {
   ChevronUp,
   CreditCard as CreditCardIcon,
   AlertTriangle,
+  Tag,
+  Trash2,
 } from 'lucide-react';
 import type {
   BankAccount,
@@ -24,7 +26,11 @@ import type {
   BatchExpensePayloadItem,
   CreditCard,
   CreditCardSummary,
+  ExpenseTracker,
+  ExpenseSplitInput,
+  SplitMode,
 } from '../types';
+import { SplitExpenseBuilder } from './SplitExpenseBuilder';
 import {
   apiFetch,
   currentMonthISO,
@@ -48,6 +54,9 @@ interface QuickAddModalProps {
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
   preselectedCategoryId?: number;
+  preselectedTrackerId?: number | null;
+  trackers?: ExpenseTracker[];
+  splitContacts?: string[];
   initialTab?: 'ai' | 'expense' | 'income' | 'transfer';
   onSuccess: () => Promise<void>;
 }
@@ -67,6 +76,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   categories,
   incomeCategories = [],
   preselectedCategoryId,
+  preselectedTrackerId = null,
+  trackers = [],
+  splitContacts = [],
   initialTab = 'ai',
   onSuccess,
 }) => {
@@ -103,6 +115,47 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [expDescription, setExpDescription] = useState('');
   const [expNotes, setExpNotes] = useState('');
   const [showExpAdvanced, setShowExpAdvanced] = useState(false);
+  const [expTrackerId, setExpTrackerId] = useState<number | null>(preselectedTrackerId ?? null);
+  const [expSplitMode, setExpSplitMode] = useState<SplitMode>('NONE');
+  const [expPersonalAmount, setExpPersonalAmount] = useState<number>(0);
+  const [expSplits, setExpSplits] = useState<ExpenseSplitInput[]>([]);
+  const [creatingQuickTracker, setCreatingQuickTracker] = useState(false);
+  const [quickTrackerName, setQuickTrackerName] = useState('');
+  const [localTrackers, setLocalTrackers] = useState<ExpenseTracker[]>(trackers);
+
+  useEffect(() => {
+    setLocalTrackers(trackers);
+  }, [trackers]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setExpTrackerId(preselectedTrackerId ?? null);
+    }
+  }, [isOpen, preselectedTrackerId]);
+
+  const activeTrackers = useMemo(
+    () => localTrackers.filter((t) => t.status === 'active'),
+    [localTrackers]
+  );
+
+  const handleQuickCreateTracker = async () => {
+    const trimmed = quickTrackerName.trim();
+    if (!trimmed) return;
+    try {
+      const res = await apiFetch<{ tracker: ExpenseTracker | null }>('/api/trackers', {
+        method: 'POST',
+        body: JSON.stringify({ name: trimmed, kind: 'trip' }),
+      });
+      if (res.tracker) {
+        setLocalTrackers((prev) => [res.tracker!, ...prev]);
+        setExpTrackerId(res.tracker.id);
+      }
+      setQuickTrackerName('');
+      setCreatingQuickTracker(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create tracker.');
+    }
+  };
 
   useEffect(() => {
     if (preselectedCategoryId) {
@@ -178,25 +231,54 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setError('Please choose a category.');
       return;
     }
-    const useCard = expPaymentMode === 'card';
-    if (useCard && !expCardId) {
+    const isFriendPaid = expSplitMode === 'FRIEND_PAID';
+    const useCard = !isFriendPaid && expPaymentMode === 'card';
+    if (!isFriendPaid && useCard && !expCardId) {
       setError('Please choose a credit card.');
       return;
     }
-    if (!useCard && !expBankId) {
+    if (!isFriendPaid && !useCard && !expBankId) {
       setError('Please choose a bank account.');
       return;
+    }
+
+    const effectivePersonal =
+      expSplitMode === 'NONE' || expSplitMode === 'FRIEND_PAID'
+        ? parsedExpAmount
+        : expSplitMode === 'FOR_OTHERS'
+        ? 0
+        : expPersonalAmount;
+
+    if (expSplitMode !== 'NONE') {
+      if (expSplits.length === 0) {
+        setError('Please add at least one person for the split.');
+        return;
+      }
+      for (const sp of expSplits) {
+        if (!sp.person_name.trim()) {
+          setError('Please enter a name for each friend in the split.');
+          return;
+        }
+        if (!Number.isFinite(sp.split_amount) || sp.split_amount <= 0) {
+          setError(`Please enter a valid positive split amount for ${sp.person_name}.`);
+          return;
+        }
+      }
     }
 
     const expensePayload = {
       expense_date: expDate,
       month: expDate.slice(0, 7),
       amount: parsedExpAmount,
+      personal_amount: effectivePersonal,
+      split_mode: expSplitMode,
+      splits: expSplitMode === 'NONE' ? [] : expSplits,
+      tracker_id: expTrackerId,
       category_id: expCategoryId,
       subcategory: expSubcategory.trim(),
-      payment_method: useCard ? 'CREDIT_CARD' : 'BANK',
-      bank_account_id: useCard ? null : expBankId,
-      credit_card_id: useCard ? expCardId : null,
+      payment_method: isFriendPaid ? 'FRIEND_PAID' : useCard ? 'CREDIT_CARD' : 'BANK',
+      bank_account_id: isFriendPaid || useCard ? null : expBankId,
+      credit_card_id: !isFriendPaid && useCard ? expCardId : null,
       description: expDescription.trim() || selectedExpCategory?.name || 'Expense',
       notes: expNotes.trim(),
     };
@@ -211,8 +293,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       await applyOptimisticOfflineUpdate({
         kind: 'expense',
         amount: parsedExpAmount,
-        bank_account_id: useCard ? null : expBankId,
-        credit_card_id: useCard ? expCardId : null,
+        personal_amount: effectivePersonal,
+        split_mode: expSplitMode,
+        tracker_id: expTrackerId,
+        payment_method: isFriendPaid ? 'FRIEND_PAID' : useCard ? 'CREDIT_CARD' : 'BANK',
+        bank_account_id: isFriendPaid || useCard ? null : expBankId,
+        credit_card_id: !isFriendPaid && useCard ? expCardId : null,
         category_id: expCategoryId,
         description: expDescription.trim() || selectedExpCategory?.name || 'Expense',
         subcategory: expSubcategory.trim(),
@@ -239,6 +325,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setExpAmount('');
       setExpDescription('');
       setExpNotes('');
+      setExpSplitMode('NONE');
+      setExpPersonalAmount(0);
+      setExpSplits([]);
       hapticSuccess();
       await onSuccess();
       setTimeout(() => {
@@ -427,21 +516,81 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     setError(null);
     setSuccess(null);
 
+    const payload: BatchExpensePayloadItem[] = parsedAiItems.map((it) => ({
+      type: it.type || (it.source ? 'income' : 'expense'),
+      amount: it.amount,
+      personal_amount: it.personal_amount,
+      split_mode: it.split_mode,
+      splits: it.splits,
+      tracker_id: it.tracker_id ?? null,
+      category_id: it.category_id,
+      source: it.source || it.category_name || 'Income',
+      subcategory: it.subcategory || '',
+      payment_method:
+        it.payment_method === 'FRIEND_PAID'
+          ? 'FRIEND_PAID'
+          : it.credit_card_id
+          ? 'CREDIT_CARD'
+          : 'BANK',
+      bank_account_id: it.bank_account_id,
+      credit_card_id: it.credit_card_id ?? null,
+      expense_date: it.expense_date,
+      description: it.description || '',
+      notes: 'AI Quick Entry',
+    }));
+
+    const saveAiOffline = async () => {
+      await enqueueSyncItem({
+        endpoint: '/api/expenses/batch',
+        method: 'POST',
+        body: { items: payload },
+        label: `AI Batch (${payload.length} item${payload.length > 1 ? 's' : ''})`,
+      });
+      for (const it of payload) {
+        if (it.type === 'income') {
+          await applyOptimisticOfflineUpdate({
+            kind: 'income',
+            total_amount: it.amount,
+            bank_account_id: it.bank_account_id || bankAccounts[0]?.id || 0,
+            source: it.source || 'Income',
+            notes: it.notes,
+            income_date: it.expense_date,
+            month: it.expense_date.slice(0, 7),
+          });
+        } else {
+          await applyOptimisticOfflineUpdate({
+            kind: 'expense',
+            amount: it.amount,
+            personal_amount: it.personal_amount,
+            split_mode: it.split_mode,
+            tracker_id: it.tracker_id ?? null,
+            payment_method: it.payment_method,
+            bank_account_id: it.bank_account_id,
+            credit_card_id: it.credit_card_id ?? null,
+            category_id: it.category_id || categories[0]?.id || 1,
+            description: it.description,
+            subcategory: it.subcategory,
+            notes: it.notes,
+            expense_date: it.expense_date,
+            month: it.expense_date.slice(0, 7),
+          });
+        }
+      }
+      await syncManager.updatePendingCount();
+      setSuccess(`Saved ${payload.length} item(s) offline! Will sync automatically when connected.`);
+      setParsedAiItems([]);
+      setAiText('');
+      lastAiParseRef.current = null;
+      hapticSuccess();
+      void onSuccess();
+      setTimeout(() => onClose(), 650);
+    };
+
     try {
-      const payload: BatchExpensePayloadItem[] = parsedAiItems.map((it) => ({
-        type: it.type || (it.source ? 'income' : 'expense'),
-        amount: it.amount,
-        category_id: it.category_id,
-        source: it.source || it.category_name || 'Income',
-        subcategory: it.subcategory || '',
-        payment_method: it.credit_card_id ? 'CREDIT_CARD' : 'BANK',
-        bank_account_id: it.bank_account_id,
-        credit_card_id: it.credit_card_id ?? null,
-        expense_date: it.expense_date,
-        income_date: it.expense_date,
-        description: it.description || '',
-        notes: 'AI Quick Entry',
-      }));
+      if (!navigator.onLine) {
+        await saveAiOffline();
+        return;
+      }
 
       const res = await apiFetch<{
         success: boolean;
@@ -463,7 +612,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         onClose();
       }, 350);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save parsed transactions.');
+      if (isNetworkError(err)) {
+        await saveAiOffline();
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to save parsed transactions.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -759,7 +912,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 </div>
               </div>
 
-              {/* Unified Account & Card Selector */}
+              {/* Unified Account & Card Selector (Hidden when Friend Paid) */}
+              {expSplitMode === 'FRIEND_PAID' ? (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span>
+                    Paid by <strong>{expSplits[0]?.person_name || 'Friend'}</strong> — no bank or card balance deducted now.
+                  </span>
+                </div>
+              ) : (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                   <span>Paid From</span>
@@ -834,6 +994,102 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
+
+              {/* Event / Trip Tracker Chips */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span className="flex items-center gap-1">
+                    <Tag className="w-3.5 h-3.5 text-indigo-500" />
+                    <span>Trip / Event Tracker (Optional)</span>
+                  </span>
+                  {!creatingQuickTracker && (
+                    <button
+                      type="button"
+                      onClick={() => setCreatingQuickTracker(true)}
+                      className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                    >
+                      + New Tracker
+                    </button>
+                  )}
+                </div>
+
+                {creatingQuickTracker && (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      placeholder="e.g. Tirupati Trip, Dental Treatment"
+                      value={quickTrackerName}
+                      onChange={(e) => setQuickTrackerName(e.target.value)}
+                      className="flex-1 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickCreateTracker()}
+                      className="px-3 py-1.5 text-xs font-bold bg-indigo-600 text-white rounded-xl"
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingQuickTracker(false);
+                        setQuickTrackerName('');
+                      }}
+                      className="px-2 py-1.5 text-xs text-slate-500"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                {activeTrackers.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpTrackerId(null)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all shrink-0 ${
+                        expTrackerId === null
+                          ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-transparent'
+                          : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      None
+                    </button>
+                    {activeTrackers.map((tr) => {
+                      const active = expTrackerId === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() => setExpTrackerId(active ? null : tr.id)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all shrink-0 ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800/60 text-indigo-800 dark:text-indigo-200'
+                          }`}
+                        >
+                          {tr.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Split / Paid for Others Builder */}
+              <SplitExpenseBuilder
+                totalAmount={parsedExpAmount}
+                splitMode={expSplitMode}
+                splits={expSplits}
+                contacts={splitContacts}
+                onChange={({ splitMode, personalAmount, splits }) => {
+                  setExpSplitMode(splitMode);
+                  setExpPersonalAmount(personalAmount);
+                  setExpSplits(splits);
+                }}
+                onApplyShareAmount={(amt) => setExpAmount(String(amt))}
+              />
 
               {/* Description & Optional Notes */}
               <div>
@@ -1203,27 +1459,53 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                                   ? `Source: ${item.source || 'General'}`
                                   : item.category_name}{' '}
                                 • via{' '}
-                                {!isIncome && item.credit_card_id
+                                {!isIncome && item.payment_method === 'FRIEND_PAID'
+                                  ? `${item.splits?.[0]?.person_name || 'Friend'} (You owe)`
+                                  : !isIncome && item.credit_card_id
                                   ? `${item.card_name || 'Card'} (Card)`
                                   : item.bank_name}
                               </span>
+                              {!isIncome && item.tracker_name && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-semibold text-[10px]">
+                                  {item.tracker_name}
+                                </span>
+                              )}
+                              {!isIncome && item.split_mode && item.split_mode !== 'NONE' && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-semibold text-[10px]">
+                                  {item.split_mode === 'FRIEND_PAID'
+                                    ? `Owe ${item.splits?.[0]?.person_name || 'Friend'}`
+                                    : `Yours ${formatINR(item.personal_amount ?? item.amount)} • Split`}
+                                </span>
+                              )}
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700/80 text-slate-800 dark:text-slate-200 font-mono-num font-semibold text-[10px]">
                                 <Calendar className="w-2.5 h-2.5 text-blue-500 shrink-0" />
                                 <span>{formatDateShort(item.expense_date || todayISO())}</span>
                               </span>
                             </div>
                           </div>
-                          <div className="text-right shrink-0">
-                            <div
-                              className={`font-bold font-mono-num ${
-                                isIncome
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-rose-600 dark:text-rose-400'
-                              }`}
-                            >
-                              {isIncome ? '+' : '-'}
-                              {formatINR(item.amount)}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="text-right">
+                              <div
+                                className={`font-bold font-mono-num ${
+                                  isIncome
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                                }`}
+                              >
+                                {isIncome ? '+' : '-'}
+                                {formatINR(item.amount)}
+                              </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setParsedAiItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1 text-slate-400 hover:text-rose-600 rounded-lg"
+                              aria-label="Remove parsed item"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       );

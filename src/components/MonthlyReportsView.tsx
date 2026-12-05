@@ -547,6 +547,42 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
             {/* Visual Charts (with Interactive Category Drill-Down) */}
             <ReportCharts report={report} onInspectCategory={openCategorySheet} />
 
+            {/* Trip & Event Trackers Breakdown */}
+            {report.trackerBreakdown && report.trackerBreakdown.length > 0 && (
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Trip &amp; Event Trackers
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Spending grouped by active and completed trackers in{' '}
+                    {report.selectedMonth === 'all' ? 'All Time' : formatMonthLabel(report.selectedMonth)}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {report.trackerBreakdown.map((tr) => (
+                    <div
+                      key={tr.id}
+                      className="p-3 rounded-xl bg-[#ede9df]/60 dark:bg-slate-800/50 border border-[#d9d2c5] dark:border-slate-700/80 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-900 dark:text-white truncate">{tr.name}</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {tr.expense_count} items
+                          {Math.abs(tr.total_paid_in_period - tr.spent_in_period) > 0.01
+                            ? ` • Paid ${formatINR(tr.total_paid_in_period)}`
+                            : ''}
+                        </div>
+                      </div>
+                      <span className="font-mono-num font-extrabold text-indigo-700 dark:text-indigo-300 shrink-0">
+                        {formatINR(tr.spent_in_period)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Top 5 Highest Expenses in Period */}
             {report.topExpenses && report.topExpenses.length > 0 && (
               <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3">

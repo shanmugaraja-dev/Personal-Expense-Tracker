@@ -17,6 +17,8 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   CreditCard as CreditCardIcon,
+  Plane,
+  Users,
 } from 'lucide-react';
 import type {
   BankAccount,
@@ -26,6 +28,7 @@ import type {
   CreditCard,
   CreditCardPayment,
   CreditCardSummary,
+  ExpenseTracker,
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
 import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
@@ -33,6 +36,8 @@ import { useBackHandler } from '../lib/backNav';
 import { CreditCardsView } from './CreditCardsView';
 import { AccountTransactionsSheet } from './AccountTransactionsSheet';
 import { BottomSheetModal } from './BottomSheetModal';
+import { TrackersPanel } from './TrackersPanel';
+import { SplitsPanel } from './SplitsPanel';
 
 interface VaultViewProps {
   userId: number;
@@ -42,11 +47,14 @@ interface VaultViewProps {
   creditCardPayments?: CreditCardPayment[];
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
+  trackers?: ExpenseTracker[];
   totalBankBalance: number;
-  initialSubTab?: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers';
-  onSubTabChange?: (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers') => void;
+  initialSubTab?: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits';
+  initialTrackerId?: number | null;
+  onSubTabChange?: (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits') => void;
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
+  onAddExpenseToTracker?: (trackerId: number) => void;
 }
 
 export const VaultView: React.FC<VaultViewProps> = ({
@@ -57,19 +65,22 @@ export const VaultView: React.FC<VaultViewProps> = ({
   creditCardPayments = [],
   categories,
   incomeCategories = [],
+  trackers = [],
   totalBankBalance,
   initialSubTab = 'accounts',
+  initialTrackerId = null,
   onSubTabChange,
   onRefresh,
   onOpenTransfer,
+  onAddExpenseToTracker,
 }) => {
-  const [subTab, setSubTab] = useState<'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits'>(initialSubTab);
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
 
-  const handleSelectSubTab = (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers') => {
+  const handleSelectSubTab = (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits') => {
     setSubTab(tab);
     onSubTabChange?.(tab);
   };
@@ -426,8 +437,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub Tabs Segmented Control: Accounts | Cards | Categories | Budgets | Transfers */}
-      <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-5 gap-1">
+      {/* Sub Tabs Segmented Control */}
+      <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-7 gap-1">
         <button
           type="button"
           onClick={() => handleSelectSubTab('accounts')}
@@ -491,6 +502,32 @@ export const VaultView: React.FC<VaultViewProps> = ({
         >
           <History className="w-4 h-4 shrink-0" />
           <span className="truncate">Transfers</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectSubTab('trackers')}
+          className={`min-h-[44px] shrink-0 min-w-[74px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+            subTab === 'trackers'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Plane className="w-4 h-4 shrink-0" />
+          <span className="truncate">Trackers</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectSubTab('splits')}
+          className={`min-h-[44px] shrink-0 min-w-[68px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+            subTab === 'splits'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Users className="w-4 h-4 shrink-0" />
+          <span className="truncate">Splits</span>
         </button>
       </div>
 
@@ -1137,6 +1174,26 @@ export const VaultView: React.FC<VaultViewProps> = ({
       )}
 
 
+
+      {/* ================= SUBTAB: TRACKERS ================= */}
+      {subTab === 'trackers' && (
+        <TrackersPanel
+          userId={userId}
+          trackers={trackers}
+          initialSelectedTrackerId={initialTrackerId}
+          onRefresh={onRefresh}
+          onAddExpenseToTracker={(tid) => onAddExpenseToTracker?.(tid)}
+        />
+      )}
+
+      {/* ================= SUBTAB: SPLITS (2-WAY RECEIVABLE / PAYABLE) ================= */}
+      {subTab === 'splits' && (
+        <SplitsPanel
+          bankAccounts={bankAccounts}
+          creditCards={creditCards}
+          onRefresh={onRefresh}
+        />
+      )}
 
       {/* Target Budget Modal (With Already Spent Clarity - Item 3) */}
       {budgetModalCat && (

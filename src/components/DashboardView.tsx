@@ -10,6 +10,8 @@ import {
   PiggyBank,
   CreditCard as CreditCardIcon,
   Loader2,
+  Plane,
+  Users,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
 import type {
@@ -33,6 +35,8 @@ interface DashboardViewProps {
   onNavigate: (page: NavPage, preselectedCategoryId?: number) => void;
   onOpenAiQuickExpense?: () => void;
   onOpenCards?: () => void;
+  onOpenTrackers?: (trackerId?: number) => void;
+  onOpenSplits?: () => void;
   onMonthChange?: (month: string) => void;
   onRefresh?: () => Promise<void>;
 }
@@ -41,6 +45,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   data,
   onNavigate,
   onOpenCards,
+  onOpenTrackers,
+  onOpenSplits,
   onMonthChange,
 }) => {
   // Recent Transactions Filter & Search State
@@ -438,6 +444,84 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         );
       })()}
 
+      {/* ----------------- Active Trackers & Split Balances Watch ----------------- */}
+      {(() => {
+        const activeTrackers = (data.trackers ?? []).filter((t) => t.status === 'active');
+        const splitSum = data.splitSummary;
+        const hasPendingSplits =
+          splitSum && (splitSum.totalReceivablePending > 0 || splitSum.totalPayablePending > 0);
+        if (activeTrackers.length === 0 && !hasPendingSplits) return null;
+
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {hasPendingSplits && splitSum && (
+              <button
+                type="button"
+                onClick={() => onOpenSplits?.()}
+                className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs text-left hover:border-emerald-400 dark:hover:border-emerald-500/40 active:scale-[0.99] transition-all space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                    <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Friends &amp; Splits</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                    Settle →
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Owed to you</div>
+                    <div className="font-extrabold font-mono-num text-emerald-700 dark:text-emerald-400">
+                      +{formatINR(splitSum.totalReceivablePending)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">You owe</div>
+                    <div className="font-extrabold font-mono-num text-amber-700 dark:text-amber-400">
+                      -{formatINR(splitSum.totalPayablePending)}
+                    </div>
+                  </div>
+                </div>
+              </button>
+            )}
+
+            {activeTrackers.length > 0 && (
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                    <Plane className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Active Trackers ({activeTrackers.length})</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenTrackers?.()}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Manage →
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeTrackers.slice(0, 3).map((tr) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() => onOpenTrackers?.(tr.id)}
+                      className="px-2.5 py-1 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 text-[11px] font-semibold text-indigo-900 dark:text-indigo-200 hover:border-indigo-400 flex items-center gap-1.5"
+                    >
+                      <span className="truncate max-w-[120px]">{tr.name}</span>
+                      <span className="font-mono-num font-bold text-indigo-700 dark:text-indigo-300">
+                        {formatINR(tr.personal_spent)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* ----------------- Category Spending Summary ----------------- */}
       <section>
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -626,7 +710,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {filteredTransactions.map((tx) => {
                 const isIncome = tx.tx_type === 'income';
                 const isBillPay = tx.tx_type === 'cc_payment';
+                const isSettlement = tx.tx_type === 'split_settlement';
+                const isSettlementIn = isSettlement && tx.split_direction !== 'PAYABLE';
                 const isCardExp = tx.tx_type === 'expense' && Boolean(tx.credit_card_id);
+                const isFriendPaid = tx.tx_type === 'expense' && tx.payment_method === 'FRIEND_PAID';
+                const hasSplit = tx.tx_type === 'expense' && tx.split_mode && tx.split_mode !== 'NONE';
+                const displayAmt =
+                  tx.tx_type === 'expense' ? tx.personal_amount ?? tx.amount : tx.amount;
                 return (
                 <div
                   key={tx.uid}
@@ -635,14 +725,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isIncome
+                        isIncome || isSettlementIn
                           ? 'bg-emerald-100/85 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
                           : isBillPay
                           ? 'bg-indigo-100/85 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400'
+                          : isSettlement
+                          ? 'bg-amber-100/85 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400'
                           : 'bg-rose-100/85 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400'
                       }`}
                     >
-                      {isIncome ? (
+                      {isIncome || isSettlementIn ? (
                         <ArrowUpRight className="w-4 h-4" />
                       ) : isBillPay ? (
                         <CreditCardIcon className="w-4 h-4" />
@@ -663,14 +755,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             Bill Pay
                           </span>
                         )}
+                        {tx.tracker_name && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold shrink-0">
+                            {tx.tracker_name}
+                          </span>
+                        )}
+                        {hasSplit && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[9px] font-bold uppercase shrink-0">
+                            {isFriendPaid ? 'Friend Paid' : 'Split'}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
                         {formatDateShort(tx.date)} •{' '}
                         {isBillPay
                           ? `${tx.bank_name} → ${tx.card_name}`
+                          : isSettlement
+                          ? `${tx.category_name} • ${tx.credit_card_id ? tx.card_name : tx.bank_name}`
+                          : isFriendPaid
+                          ? `${tx.category_name} • Paid by ${tx.splits?.[0]?.person_name || 'Friend'}`
                           : isCardExp
                           ? `${tx.category_name} • ${tx.card_name}`
                           : `${tx.category_name || tx.source} • ${tx.bank_name}`}
+                        {hasSplit && !isFriendPaid ? ` • Paid ${formatINR(tx.amount)}` : ''}
                       </div>
                     </div>
                   </div>
@@ -678,15 +785,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="text-right shrink-0">
                     <div
                       className={`font-extrabold font-mono-num text-sm ${
-                        isIncome
+                        isIncome || isSettlementIn
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : isBillPay
                           ? 'text-indigo-600 dark:text-indigo-400'
                           : 'text-rose-600 dark:text-rose-400'
                       }`}
                     >
-                      {isIncome ? '+' : isBillPay ? '' : '-'}
-                      {formatINR(tx.amount)}
+                      {isIncome || isSettlementIn ? '+' : isBillPay ? '' : '-'}
+                      {formatINR(displayAmt)}
                     </div>
                     <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
                       {tx.tx_code === 'PENDING' ? 'Pending sync' : tx.tx_code}

@@ -331,6 +331,12 @@ export const AccountTransactionsSheet: React.FC<AccountTransactionsSheetProps> =
             Bill Pay
           </span>
         );
+      case 'split_settlement':
+        return (
+          <span className="px-1.5 py-0.5 rounded bg-teal-100 dark:bg-teal-500/15 text-teal-800 dark:text-teal-300 text-[9px] font-bold uppercase shrink-0">
+            Split
+          </span>
+        );
       case 'transfer_in':
         return (
           <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-500/15 text-blue-800 dark:text-blue-300 text-[9px] font-bold uppercase shrink-0">

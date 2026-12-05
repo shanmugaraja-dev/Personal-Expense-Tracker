@@ -8,7 +8,14 @@ export type AppNavPage =
   | 'banks'
   | 'categories';
 
-export type VaultSubTab = 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers';
+export type VaultSubTab =
+  | 'accounts'
+  | 'cards'
+  | 'categories'
+  | 'budgets'
+  | 'transfers'
+  | 'trackers'
+  | 'splits';
 
 export interface AppRouteState {
   page: AppNavPage;
