@@ -444,7 +444,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         );
       })()}
 
-      {/* ----------------- Active Trackers & Split Balances Watch ----------------- */}
+      {/* ----------------- Collections & Split Balances Watch ----------------- */}
       {(() => {
         const activeTrackers = (data.trackers ?? []).filter((t) => t.status === 'active');
         const splitSum = data.splitSummary;
@@ -452,69 +452,126 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           splitSum && (splitSum.totalReceivablePending > 0 || splitSum.totalPayablePending > 0);
         if (activeTrackers.length === 0 && !hasPendingSplits) return null;
 
+        const bothVisible = activeTrackers.length > 0 && Boolean(hasPendingSplits);
+
         return (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className={`grid grid-cols-1 ${bothVisible ? 'sm:grid-cols-2' : ''} gap-3`}>
             {hasPendingSplits && splitSum && (
               <button
                 type="button"
                 onClick={() => onOpenSplits?.()}
-                className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs text-left hover:border-emerald-400 dark:hover:border-emerald-500/40 active:scale-[0.99] transition-all space-y-2"
+                className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-stone-300/25 dark:shadow-none text-left hover:border-emerald-400 dark:hover:border-emerald-500/40 hover:bg-[#f3efe6] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all space-y-2.5 flex flex-col justify-between"
               >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                    <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <span className="inline-flex items-center gap-2 text-[13px] font-bold text-slate-900 dark:text-white">
+                    <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span>Friends &amp; Splits</span>
                   </span>
-                  <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                  <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                     Settle →
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Owed to you</div>
-                    <div className="font-extrabold font-mono-num text-emerald-700 dark:text-emerald-400">
-                      +{formatINR(splitSum.totalReceivablePending)}
-                    </div>
+
+                <div>
+                  <div
+                    className={`text-lg font-extrabold font-mono-num leading-tight ${
+                      splitSum.netBalance > 0
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : splitSum.netBalance < 0
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    {splitSum.netBalance > 0
+                      ? `+${formatINR(splitSum.netBalance)} net`
+                      : splitSum.netBalance < 0
+                      ? `-${formatINR(Math.abs(splitSum.netBalance))} net`
+                      : 'Balanced'}
                   </div>
-                  <div className="text-right">
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">You owe</div>
-                    <div className="font-extrabold font-mono-num text-amber-700 dark:text-amber-400">
-                      -{formatINR(splitSum.totalPayablePending)}
-                    </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2">
+                    <span>
+                      {splitSum.peopleCount} {splitSum.peopleCount === 1 ? 'person' : 'people'}
+                    </span>
+                    {splitSum.totalReceivablePending > 0 && (
+                      <span className="font-mono-num text-emerald-700 dark:text-emerald-400 font-semibold">
+                        • Owed +{formatINR(splitSum.totalReceivablePending)}
+                      </span>
+                    )}
+                    {splitSum.totalPayablePending > 0 && (
+                      <span className="font-mono-num text-amber-700 dark:text-amber-400 font-semibold">
+                        • You owe -{formatINR(splitSum.totalPayablePending)}
+                      </span>
+                    )}
                   </div>
                 </div>
               </button>
             )}
 
             {activeTrackers.length > 0 && (
-              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                    <FolderKanban className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+              <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-stone-300/25 dark:shadow-none space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 text-[13px] font-bold text-slate-900 dark:text-white">
+                    <FolderKanban className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                     <span>Collections ({activeTrackers.length})</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => onOpenTrackers?.()}
-                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                    className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
                   >
-                    Manage →
+                    View all →
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {activeTrackers.slice(0, 3).map((tr) => (
+
+                <div className="space-y-1.5">
+                  {activeTrackers.slice(0, 3).map((tr) => {
+                    const hasBudget = tr.budget_amount > 0;
+                    const pct = hasBudget
+                      ? Math.min(100, Math.round((tr.personal_spent / tr.budget_amount) * 100))
+                      : 0;
+                    const isOver = hasBudget && tr.personal_spent > tr.budget_amount;
+                    return (
+                      <button
+                        key={tr.id}
+                        type="button"
+                        onClick={() => onOpenTrackers?.(tr.id)}
+                        className="w-full px-3 py-2 rounded-xl bg-[#ede9df]/65 dark:bg-slate-800/60 hover:bg-[#e4dfd3] dark:hover:bg-slate-800 border border-[#d9d2c5]/70 dark:border-white/[0.06] text-left transition-all space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            <span className="font-bold text-slate-900 dark:text-white truncate">
+                              {tr.name}
+                            </span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                              • {tr.expense_count} {tr.expense_count === 1 ? 'item' : 'items'}
+                            </span>
+                          </div>
+                          <span className="font-mono-num font-bold text-indigo-700 dark:text-indigo-300 shrink-0">
+                            {formatINR(tr.personal_spent)}
+                          </span>
+                        </div>
+                        {hasBudget && (
+                          <div className="h-1 w-full bg-[#dcd6c8] dark:bg-slate-700 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                isOver ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-indigo-500'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                  {activeTrackers.length > 3 && (
                     <button
-                      key={tr.id}
                       type="button"
-                      onClick={() => onOpenTrackers?.(tr.id)}
-                      className="px-2.5 py-1 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-800/60 text-[11px] font-semibold text-indigo-900 dark:text-indigo-200 hover:border-indigo-400 flex items-center gap-1.5"
+                      onClick={() => onOpenTrackers?.()}
+                      className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 px-1"
                     >
-                      <span className="truncate max-w-[120px]">{tr.name}</span>
-                      <span className="font-mono-num font-bold text-indigo-700 dark:text-indigo-300">
-                        {formatINR(tr.personal_spent)}
-                      </span>
+                      +{activeTrackers.length - 3} more active collections
                     </button>
-                  ))}
+                  )}
                 </div>
               </div>
             )}

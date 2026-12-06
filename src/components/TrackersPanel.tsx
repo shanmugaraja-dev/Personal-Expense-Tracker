@@ -128,11 +128,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   onAddExpenseToTracker,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'active' | 'completed' | 'all'>('active');
+  const [collectionSearch, setCollectionSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Add / Edit Tracker Modal
+  // Add / Edit Collection Modal
   const [formOpen, setFormOpen] = useState(false);
   const [editingTracker, setEditingTracker] = useState<ExpenseTracker | null>(null);
   const [name, setName] = useState('');
@@ -152,6 +153,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const [allExpenses, setAllExpenses] = useState<UnifiedTransaction[]>([]);
   const [loadingLinkList, setLoadingLinkList] = useState(false);
   const [linkSearch, setLinkSearch] = useState('');
+  const [linkOnlyUnassigned, setLinkOnlyUnassigned] = useState(true);
   const [selectedExpIds, setSelectedExpIds] = useState<Set<number>>(new Set());
 
   // Instant optimistic stats overlay so cards & sheets update at 0ms
@@ -267,9 +269,25 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   }, [detailTrackerId, userId, loadDetail]);
 
   const filteredTrackers = useMemo(() => {
-    if (statusFilter === 'all') return effectiveTrackers;
-    return effectiveTrackers.filter((t) => t.status === statusFilter);
-  }, [effectiveTrackers, statusFilter]);
+    const byStatus =
+      statusFilter === 'all'
+        ? effectiveTrackers
+        : effectiveTrackers.filter((t) => t.status === statusFilter);
+    const q = collectionSearch.trim().toLowerCase();
+    if (!q) return byStatus;
+    return byStatus.filter((t) =>
+      `${t.name} ${t.kind} ${t.notes || ''}`.toLowerCase().includes(q)
+    );
+  }, [effectiveTrackers, statusFilter, collectionSearch]);
+
+  const statusCounts = useMemo(
+    () => ({
+      active: effectiveTrackers.filter((t) => t.status === 'active').length,
+      completed: effectiveTrackers.filter((t) => t.status === 'completed').length,
+      all: effectiveTrackers.length,
+    }),
+    [effectiveTrackers]
+  );
 
   const openCreateModal = () => {
     setEditingTracker(null);
@@ -498,6 +516,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
     const q = linkSearch.trim().toLowerCase();
     return allExpenses
       .filter((tx) => tx.tracker_id !== detailTrackerId)
+      .filter((tx) => (linkOnlyUnassigned ? !tx.tracker_id : true))
       .filter((tx) => {
         if (!q) return true;
         return `${tx.description || ''} ${tx.category_name || ''} ${tx.subcategory || ''} ${tx.amount}`
@@ -505,12 +524,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           .includes(q);
       })
       .slice(0, 60);
-  }, [allExpenses, detailTrackerId, linkSearch]);
+  }, [allExpenses, detailTrackerId, linkSearch, linkOnlyUnassigned]);
 
   return (
     <div className="space-y-4">
       {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex items-center w-full sm:w-auto text-xs font-bold">
           {(['active', 'completed', 'all'] as const).map((tab) => (
             <button
@@ -523,7 +542,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {tab}
+              {tab} ({statusCounts[tab]})
             </button>
           ))}
         </div>
@@ -537,6 +556,19 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           <span>New Collection</span>
         </button>
       </div>
+
+      {effectiveTrackers.length > 4 && (
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            placeholder="Search collections..."
+            value={collectionSearch}
+            onChange={(e) => setCollectionSearch(e.target.value)}
+            className="w-full pl-8 pr-3 py-2 text-xs bg-[#fcfbf8] dark:bg-slate-800/70 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40"
+          />
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
@@ -675,25 +707,32 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                   )}
                 </div>
 
-                <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.06] flex items-center justify-between text-[11px]">
-                  <span
-                    className={`px-2 py-0.5 rounded-full font-bold capitalize ${
-                      t.status === 'active'
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    {t.status}
-                  </span>
+                <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.06] flex items-center justify-between text-[11px]">
+                  {statusFilter === 'all' ? (
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold capitalize ${
+                        t.status === 'active'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {t.status}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                      Tap for breakdown
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onAddExpenseToTracker(t.id);
                     }}
-                    className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                    className="inline-flex items-center gap-1 font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                   >
-                    + Add Expense
+                    <Plus className="w-3 h-3" />
+                    <span>Add Expense</span>
                   </button>
                 </div>
               </div>
@@ -842,42 +881,79 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           ) : detail ? (
             <>
               <div className="flex items-start justify-between gap-3 shrink-0">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <KindIcon kind={detail.tracker.kind} className="w-4 h-4 text-indigo-500 shrink-0" />
+                    <div className="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                      <KindIcon kind={detail.tracker.kind} className="w-3.5 h-3.5" />
+                    </div>
                     <h3 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
                       {detail.tracker.name}
                     </h3>
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     Your Spend:{' '}
                     <strong className="font-mono-num text-slate-900 dark:text-white">
                       {formatINR(detail.tracker.personal_spent)}
                     </strong>
                     {detail.tracker.budget_amount > 0
-                      ? ` of ${formatINR(detail.tracker.budget_amount)} budget`
+                      ? ` of ${formatINR(detail.tracker.budget_amount)}`
                       : ''}
                     {Math.abs(detail.tracker.total_paid - detail.tracker.personal_spent) > 0.01
                       ? ` • Total paid ${formatINR(detail.tracker.total_paid)}`
                       : ''}
                   </p>
+                  {detail.tracker.budget_amount > 0 && (() => {
+                    const bPct = Math.min(
+                      100,
+                      Math.round((detail.tracker.personal_spent / detail.tracker.budget_amount) * 100)
+                    );
+                    const bOver = detail.tracker.personal_spent > detail.tracker.budget_amount;
+                    return (
+                      <div className="mt-2 h-1.5 w-full bg-[#e8e3d8] dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            bOver ? 'bg-rose-500' : bPct >= 80 ? 'bg-amber-500' : 'bg-indigo-500'
+                          }`}
+                          style={{ width: `${bPct}%` }}
+                        />
+                      </div>
+                    );
+                  })()}
                   {detail.tracker.notes && (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 truncate">
                       {detail.tracker.notes}
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDetailTrackerId(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(detail.tracker)}
+                    className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
+                    title="Edit Collection"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteTracker(detail.tracker)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                    title="Delete Collection"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTrackerId(null)}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              {/* Action Strip */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/* Uniform Action Strip */}
+              <div className="grid grid-cols-3 gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -885,18 +961,18 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                     setDetailTrackerId(null);
                     onAddExpenseToTracker(id);
                   }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Expense</span>
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Add</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void openLinkExpenses()}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl"
                 >
-                  <Link2 className="w-3.5 h-3.5 text-indigo-500" />
-                  <span>Link Existing</span>
+                  <Link2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <span className="truncate">Link</span>
                 </button>
                 <button
                   type="button"
@@ -906,9 +982,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                       detail.tracker.status === 'active' ? 'completed' : 'active'
                     )
                   }
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl"
+                  className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl"
                 >
-                  <span>{detail.tracker.status === 'active' ? 'Mark Completed' : 'Reopen'}</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="truncate">
+                    {detail.tracker.status === 'active' ? 'Complete' : 'Reopen'}
+                  </span>
                 </button>
               </div>
 
@@ -1022,15 +1101,59 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
             </button>
           </div>
 
-          <div className="relative shrink-0">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Search description, category, amount..."
-              value={linkSearch}
-              onChange={(e) => setLinkSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
-            />
+          <div className="space-y-2 shrink-0">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Search description, category, amount..."
+                value={linkSearch}
+                onChange={(e) => setLinkSearch(e.target.value)}
+                className="w-full pl-8 pr-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLinkOnlyUnassigned(true)}
+                  className={`px-2.5 py-1 rounded-full font-semibold border transition-colors ${
+                    linkOnlyUnassigned
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-[#fcfbf8] dark:bg-slate-800 border-[#d9d2c5] dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Unlinked only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLinkOnlyUnassigned(false)}
+                  className={`px-2.5 py-1 rounded-full font-semibold border transition-colors ${
+                    !linkOnlyUnassigned
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-[#fcfbf8] dark:bg-slate-800 border-[#d9d2c5] dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  All expenses
+                </button>
+              </div>
+              {linkCandidates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedExpIds.size > 0) {
+                      setSelectedExpIds(new Set());
+                    } else {
+                      setSelectedExpIds(new Set(linkCandidates.map((tx) => tx.id)));
+                    }
+                  }}
+                  className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  {selectedExpIds.size > 0 ? 'Clear' : 'Select all'}
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">

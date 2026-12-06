@@ -432,6 +432,8 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     }
   };
 
+  const [showSettledPeople, setShowSettledPeople] = useState(false);
+
   const summary = data?.summary ?? {
     totalReceivablePending: 0,
     totalPayablePending: 0,
@@ -439,6 +441,8 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     peopleCount: 0,
   };
   const people = data?.people ?? [];
+  const pendingPeople = people.filter((p) => p.pending_count > 0);
+  const settledPeople = people.filter((p) => p.pending_count === 0);
   const openItems = (data?.items ?? []).filter(
     (i) => i.status === 'PENDING' || i.status === 'PARTIAL'
   );
@@ -455,41 +459,50 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* 2-Way Summary Cards */}
-      <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-        <div className="p-3 sm:p-4 rounded-2xl bg-emerald-100/60 dark:bg-emerald-950/25 border border-emerald-300/70 dark:border-emerald-900/50">
-          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-            <span>Owed to You</span>
+      {/* 2-Tier Clean Summary */}
+      <div className="rounded-2xl bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Net Position
+            </div>
+            <div
+              className={`mt-0.5 text-2xl font-black font-mono-num tracking-tight ${
+                summary.netBalance > 0
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : summary.netBalance < 0
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-slate-900 dark:text-white'
+              }`}
+            >
+              {summary.netBalance > 0 ? '+' : ''}
+              {formatINR(summary.netBalance)}
+            </div>
           </div>
-          <div className="mt-1 text-base sm:text-xl font-black font-mono-num text-emerald-700 dark:text-emerald-400 truncate">
-            {formatINR(summary.totalReceivablePending)}
-          </div>
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-300 shrink-0">
+            {summary.peopleCount} {summary.peopleCount === 1 ? 'person' : 'people'} active
+          </span>
         </div>
 
-        <div className="p-3 sm:p-4 rounded-2xl bg-amber-100/60 dark:bg-amber-950/25 border border-amber-300/70 dark:border-amber-900/50">
-          <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-            <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>You Owe</span>
+        <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-200/70 dark:border-white/[0.06]">
+          <div className="p-2.5 rounded-xl bg-emerald-100/50 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/50">
+            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+              <span>Owed to You</span>
+            </div>
+            <div className="mt-0.5 text-base font-black font-mono-num text-emerald-700 dark:text-emerald-400">
+              {formatINR(summary.totalReceivablePending)}
+            </div>
           </div>
-          <div className="mt-1 text-base sm:text-xl font-black font-mono-num text-amber-700 dark:text-amber-400 truncate">
-            {formatINR(summary.totalPayablePending)}
-          </div>
-        </div>
 
-        <div className="p-3 sm:p-4 rounded-2xl bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08]">
-          <div className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
-            Net Balance
-          </div>
-          <div
-            className={`mt-1 text-base sm:text-xl font-black font-mono-num truncate ${
-              summary.netBalance >= 0
-                ? 'text-slate-900 dark:text-white'
-                : 'text-amber-700 dark:text-amber-400'
-            }`}
-          >
-            {summary.netBalance >= 0 ? '+' : ''}
-            {formatINR(summary.netBalance)}
+          <div className="p-2.5 rounded-xl bg-amber-100/50 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/50">
+            <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              <ArrowDownLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>You Owe</span>
+            </div>
+            <div className="mt-0.5 text-base font-black font-mono-num text-amber-700 dark:text-amber-400">
+              {formatINR(summary.totalPayablePending)}
+            </div>
           </div>
         </div>
       </div>
@@ -554,12 +567,18 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
               No split expenses yet
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              Turn on "Split / Paid for Others" while adding an expense to track shared bills and balances.
+              Tap "+ Split Bill" when adding an expense to track shared bills and balances.
             </p>
           </div>
         ) : (
           <div className="space-y-3">
-            {people.map((p) => {
+            {pendingPeople.length === 0 && (
+              <div className="p-5 text-center bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl text-xs text-slate-500 dark:text-slate-400">
+                All split balances are settled.
+              </div>
+            )}
+
+            {pendingPeople.map((p) => {
               const isExpanded = expandedPerson === p.person_name;
               const canNet = p.receivable_pending > 0 && p.payable_pending > 0;
               return (
@@ -567,59 +586,57 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                   key={p.person_name}
                   className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl overflow-hidden shadow-xs"
                 >
-                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="p-4 space-y-3">
                     <button
                       type="button"
                       onClick={() => setExpandedPerson(isExpanded ? null : p.person_name)}
-                      className="flex items-center gap-3 text-left min-w-0 flex-1"
+                      className="w-full flex items-center justify-between gap-3 text-left"
                     >
-                      <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-sm shrink-0">
-                        {p.person_name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                            {p.person_name}
-                          </span>
-                          {p.pending_count > 0 && Math.abs(p.net_balance) > 0.01 ? (
-                            <span
-                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono-num shrink-0 ${
-                                p.net_balance > 0
-                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              }`}
-                            >
-                              Net {p.net_balance > 0 ? '+' : '-'}
-                              {formatINR(Math.abs(p.net_balance))}
-                            </span>
-                          ) : p.pending_count === 0 ? (
-                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400 shrink-0">
-                              Settled
-                            </span>
-                          ) : null}
-                          {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                          )}
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-sm shrink-0">
+                          {p.person_name.charAt(0).toUpperCase()}
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-2">
-                          {p.receivable_pending > 0 && (
-                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                              Owes you {formatINR(p.receivable_pending)}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                              {p.person_name}
                             </span>
-                          )}
-                          {p.payable_pending > 0 && (
-                            <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                              You owe {formatINR(p.payable_pending)}
-                            </span>
-                          )}
-                          {p.pending_count === 0 && <span>All settled</span>}
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-x-2">
+                            {p.receivable_pending > 0 && (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                Owes you {formatINR(p.receivable_pending)}
+                              </span>
+                            )}
+                            {p.payable_pending > 0 && (
+                              <span className="text-amber-700 dark:text-amber-400 font-medium">
+                                You owe {formatINR(p.payable_pending)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
+
+                      {Math.abs(p.net_balance) > 0.01 && (
+                        <div
+                          className={`text-sm font-black font-mono-num shrink-0 ${
+                            p.net_balance > 0
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {p.net_balance > 0 ? '+' : '-'}
+                          {formatINR(Math.abs(p.net_balance))}
+                        </div>
+                      )}
                     </button>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
                       {canNet && (
                         <button
                           type="button"
@@ -666,7 +683,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                             <div className="min-w-0">
                               <div className="font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
                                 <span
-                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
                                     item.direction === 'PAYABLE'
                                       ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                                       : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
@@ -685,8 +702,8 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="font-mono-num font-bold text-slate-900 dark:text-white">
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-mono-num font-bold text-slate-900 dark:text-white mr-0.5">
                                 {formatINR(isOpen ? item.remaining_amount : item.split_amount)}
                               </span>
                               {isOpen ? (
@@ -721,6 +738,65 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                 </div>
               );
             })}
+
+            {settledPeople.length > 0 && (
+              <div className="pt-1 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSettledPeople((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                >
+                  <span>Settled contacts ({settledPeople.length})</span>
+                  {showSettledPeople ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+
+                {showSettledPeople && (
+                  <div className="space-y-2">
+                    {settledPeople.map((p) => {
+                      const isExpanded = expandedPerson === p.person_name;
+                      return (
+                        <div
+                          key={p.person_name}
+                          className="bg-[#fcfbf8]/75 dark:bg-[#111827]/70 border border-[#d9d2c5]/80 dark:border-white/[0.06] rounded-2xl overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setExpandedPerson(isExpanded ? null : p.person_name)}
+                            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center font-bold text-xs shrink-0">
+                                {p.person_name.charAt(0).toUpperCase()}
+                              </div>
+                              <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
+                                {p.person_name}
+                              </span>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                              Settled
+                            </span>
+                          </button>
+                          {isExpanded && (
+                            <div className="border-t border-slate-200/70 dark:border-white/[0.06] divide-y divide-slate-200/70 dark:divide-white/[0.06] bg-[#ede9df]/25 dark:bg-slate-900/30">
+                              {p.items.map((item) => (
+                                <div key={item.id} className="px-4 py-2 flex items-center justify-between gap-2 text-xs">
+                                  <div className="min-w-0 truncate text-slate-600 dark:text-slate-300">
+                                    {item.description} • {formatDateShort(item.expense_date || '')}
+                                  </div>
+                                  <span className="font-mono-num font-semibold text-slate-500 shrink-0">
+                                    {formatINR(item.split_amount)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )
       )}
@@ -753,8 +829,8 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                     {item.tracker_name ? ` • ${item.tracker_name}` : ''}
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono-num font-bold text-sm text-slate-900 dark:text-white">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="font-mono-num font-bold text-sm text-slate-900 dark:text-white mr-0.5">
                     {formatINR(item.remaining_amount)}
                   </span>
                   <button
@@ -763,6 +839,14 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                     className="px-3 py-1.5 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
                   >
                     Settle
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleWriteOff(item)}
+                    className="px-2 py-1.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 rounded-lg"
+                    title="Write off"
+                  >
+                    Waive
                   </button>
                 </div>
               </div>

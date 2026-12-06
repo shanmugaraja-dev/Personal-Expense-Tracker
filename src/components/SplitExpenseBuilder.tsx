@@ -251,33 +251,33 @@ export const SplitExpenseBuilder: React.FC<SplitExpenseBuilderProps> = ({
       : subStyle;
 
   return (
-    <div className="rounded-2xl border border-[#d9d2c5] dark:border-slate-700/80 bg-[#ede9df]/60 dark:bg-slate-800/40 overflow-hidden">
-      <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+    <div className="rounded-2xl border border-[#d9d2c5] dark:border-slate-700/80 bg-[#fcfbf8] dark:bg-slate-800/40 overflow-hidden">
+      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={handleToggleOpen}
           disabled={hasSettledSplits}
-          className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 disabled:opacity-60 text-left flex-1"
+          className="flex items-center gap-2.5 text-xs font-bold text-slate-800 dark:text-slate-200 disabled:opacity-60 text-left flex-1 min-w-0"
         >
           <div
-            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+            className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
               expanded
                 ? 'bg-indigo-600 text-white'
-                : 'bg-[#fcfbf8] dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                : 'bg-[#ede9df] dark:bg-slate-700 text-slate-600 dark:text-slate-300'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
           </div>
           <div className="min-w-0">
-            <div className="truncate">Split / Paid for Others</div>
-            <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400 truncate">
+            <div className="truncate">Split / Shared Expense</div>
+            <div className="text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate">
               {hasSettledSplits
-                ? 'Settlements recorded — reverse them before changing splits'
+                ? 'Settlements recorded — reverse them before editing'
                 : expanded
                 ? splitMode === 'FRIEND_PAID'
                   ? `You owe ${splits[0]?.person_name || 'friend'} ${formatINR(totalAmount)}`
-                  : `Your share: ${formatINR(personalShare)} • Owed: ${formatINR(splitsTotal)}`
-                : 'Share a bill, pay for a friend, or log what a friend paid'}
+                  : `Yours ${formatINR(personalShare)} • Owed ${formatINR(splitsTotal)}`
+                : 'Split equally, custom, or log what a friend paid'}
             </div>
           </div>
         </button>
@@ -286,38 +286,38 @@ export const SplitExpenseBuilder: React.FC<SplitExpenseBuilderProps> = ({
           <button
             type="button"
             onClick={handleToggleOpen}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-colors shrink-0 ${
               expanded
-                ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                ? 'bg-[#ede9df] dark:bg-slate-700 text-slate-700 dark:text-slate-200'
                 : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
             }`}
           >
-            {expanded ? 'Off' : 'Enable'}
+            {expanded ? 'Remove' : 'Enable'}
           </button>
         )}
       </div>
 
       {expanded && (
-        <div className="px-3 pb-3 pt-1 space-y-3 border-t border-[#d9d2c5]/70 dark:border-slate-700/70">
-          {/* 4-Mode Selector */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-[#e4dfd3] dark:bg-slate-800 rounded-xl text-[11px] font-semibold">
+        <div className="px-3.5 pb-3.5 pt-2.5 space-y-3 border-t border-[#d9d2c5]/70 dark:border-slate-700/70 bg-[#ede9df]/35 dark:bg-slate-900/20">
+          {/* Clean 4-Mode Selector */}
+          <div className="grid grid-cols-4 gap-1 p-1 bg-[#e4dfd3] dark:bg-slate-800 rounded-xl text-[11px] font-semibold">
             <button
               type="button"
               disabled={hasSettledSplits}
               onClick={() => selectMode('equal')}
-              className={`py-1.5 px-2 rounded-lg transition-all ${
+              className={`py-1.5 px-1.5 rounded-lg transition-all truncate ${
                 activePill === 'equal'
                   ? 'bg-[#fcfbf8] dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              Equal Split
+              Equal
             </button>
             <button
               type="button"
               disabled={hasSettledSplits}
               onClick={() => selectMode('custom')}
-              className={`py-1.5 px-2 rounded-lg transition-all ${
+              className={`py-1.5 px-1.5 rounded-lg transition-all truncate ${
                 activePill === 'custom'
                   ? 'bg-[#fcfbf8] dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
@@ -329,66 +329,58 @@ export const SplitExpenseBuilder: React.FC<SplitExpenseBuilderProps> = ({
               type="button"
               disabled={hasSettledSplits}
               onClick={() => selectMode('for_others')}
-              className={`py-1.5 px-2 rounded-lg transition-all ${
+              className={`py-1.5 px-1.5 rounded-lg transition-all truncate ${
                 activePill === 'for_others'
                   ? 'bg-[#fcfbf8] dark:bg-slate-700 text-emerald-700 dark:text-emerald-300 shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              100% Others
+              Paid Full
             </button>
             <button
               type="button"
               disabled={hasSettledSplits}
               onClick={() => selectMode('friend_paid')}
-              className={`py-1.5 px-2 rounded-lg transition-all ${
+              className={`py-1.5 px-1.5 rounded-lg transition-all truncate ${
                 activePill === 'friend_paid'
                   ? 'bg-[#fcfbf8] dark:bg-slate-700 text-amber-700 dark:text-amber-300 shadow-xs font-bold'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              Friend Paid
+              Owe Friend
             </button>
           </div>
 
-          {/* Equal Split Controls */}
+          {/* Clean Equal Stepper */}
           {activePill === 'equal' && (
             <div className="flex items-center justify-between gap-2 bg-[#fcfbf8] dark:bg-slate-900/70 px-3 py-2 rounded-xl border border-[#d9d2c5]/80 dark:border-slate-700/70">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Total People (incl. you)
-              </span>
-              <div className="flex items-center gap-1.5">
-                {[2, 3, 4].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    disabled={hasSettledSplits}
-                    onClick={() => handlePeopleStep(n)}
-                    className={`w-7 h-7 rounded-lg text-xs font-bold transition-all ${
-                      peopleCount === n
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
+              <div>
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Split between
+                </div>
+                {totalAmount > 0 && (
+                  <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+                    ~{formatINR(roundMoney(totalAmount / Math.max(2, peopleCount)))} per person
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={hasSettledSplits || peopleCount <= 2}
                   onClick={() => handlePeopleStep(peopleCount - 1)}
-                  className="w-7 h-7 rounded-lg bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold disabled:opacity-40"
+                  className="w-7 h-7 rounded-lg bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold disabled:opacity-40"
                 >
                   -
                 </button>
-                <span className="w-6 text-center text-xs font-mono-num font-bold text-slate-900 dark:text-white">
-                  {peopleCount}
+                <span className="min-w-[52px] text-center text-xs font-mono-num font-bold text-slate-900 dark:text-white">
+                  {peopleCount} people
                 </span>
                 <button
                   type="button"
                   disabled={hasSettledSplits}
                   onClick={() => handlePeopleStep(peopleCount + 1)}
-                  className="w-7 h-7 rounded-lg bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold"
+                  className="w-7 h-7 rounded-lg bg-[#ede9df] dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold"
                 >
                   +
                 </button>

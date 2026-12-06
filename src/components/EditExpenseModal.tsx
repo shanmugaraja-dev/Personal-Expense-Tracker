@@ -167,41 +167,51 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Amount Input */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Amount (₹)
-            </label>
-            <div className="relative">
-              <span className="absolute left-3 top-2.5 text-base font-bold text-slate-400">₹</span>
+          {/* Minimal Hero Amount & Date */}
+          <div className="pt-1 pb-2 text-center space-y-2 border-b border-[#d9d2c5]/60 dark:border-slate-800">
+            <div className="inline-flex items-center justify-center">
+              <span className="text-3xl font-bold text-rose-500 mr-1.5 select-none">₹</span>
               <input
                 type="number"
                 step="any"
+                min="0.01"
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder="0.00"
-                className="w-full pl-8 pr-4 py-2 text-lg font-bold font-mono-num bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-2xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500"
+                placeholder="0"
+                className="w-44 text-center text-4xl font-black text-slate-900 dark:text-white bg-transparent outline-none font-mono-num tabular-nums tracking-tight"
               />
+            </div>
+            <div className="flex items-center justify-center">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                <Calendar className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                <input
+                  type="date"
+                  required
+                  value={expenseDate}
+                  onChange={(e) => handleDateChange(e.target.value)}
+                  className="bg-transparent outline-none font-mono-num text-xs cursor-pointer"
+                />
+              </label>
             </div>
           </div>
 
           {/* Description */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Description / Title
+              What was this for?
             </label>
             <input
               type="text"
               required
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="e.g. Grocery shopping, Petrol, Electricity bill"
-              className="w-full px-3.5 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500"
+              placeholder="e.g., Swiggy, Metro, Groceries"
+              className="w-full px-3.5 py-2.5 text-xs sm:text-sm bg-[#fcfbf8] dark:bg-slate-800/70 border border-[#d9d2c5] dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500/40"
             />
           </div>
 
-          {/* Category & Bank Account Row */}
+          {/* Category & Account Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -220,42 +230,42 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Paid From Account / Card
+                Paid From
               </label>
               {splitMode === 'FRIEND_PAID' ? (
                 <div className="px-3 py-2 text-xs rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-200">
                   Paid by {splits[0]?.person_name || 'Friend'}
                 </div>
               ) : (
-              <AppSelect
-                title="Paid From Account / Card"
-                value={accountKey}
-                onChange={(val) => setAccountKey(val)}
-                groups={
-                  [
-                    {
-                      label: 'Bank & Cash Accounts',
-                      options: bankAccounts.map((b) => ({
-                        value: `bank:${b.id}`,
-                        label: `${b.bank_name}${b.nickname ? ` (${b.nickname})` : ''}`,
-                        hint: formatINR(b.current_balance),
-                      })),
-                    },
-                    ...(creditCards.length > 0
-                      ? [
-                          {
-                            label: 'Credit Cards',
-                            options: creditCards.map((c) => ({
-                              value: `card:${c.id}`,
-                              label: `${c.card_name}${c.last4 ? ` ••${c.last4}` : ''}`,
-                              hint: `Avail ${formatINR(c.available_credit)}`,
-                            })),
-                          },
-                        ]
-                      : []),
-                  ] satisfies AppSelectGroup[]
-                }
-              />
+                <AppSelect
+                  title="Paid From"
+                  value={accountKey}
+                  onChange={(val) => setAccountKey(val)}
+                  groups={
+                    [
+                      {
+                        label: 'Bank & Cash Accounts',
+                        options: bankAccounts.map((b) => ({
+                          value: `bank:${b.id}`,
+                          label: `${b.bank_name}${b.nickname ? ` (${b.nickname})` : ''}`,
+                          hint: formatINR(b.current_balance),
+                        })),
+                      },
+                      ...(creditCards.length > 0
+                        ? [
+                            {
+                              label: 'Credit Cards',
+                              options: creditCards.map((c) => ({
+                                value: `card:${c.id}`,
+                                label: `${c.card_name}${c.last4 ? ` ••${c.last4}` : ''}`,
+                                hint: `Avail ${formatINR(c.available_credit)}`,
+                              })),
+                            },
+                          ]
+                        : []),
+                    ] satisfies AppSelectGroup[]
+                  }
+                />
               )}
             </div>
           </div>
@@ -295,21 +305,8 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
             onApplyShareAmount={(amt) => setAmount(String(amt))}
           />
 
-          {/* Date & Subcategory */}
+          {/* Subcategory & Notes */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Expense Date
-              </label>
-              <input
-                type="date"
-                required
-                value={expenseDate}
-                onChange={(e) => handleDateChange(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono-num bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500"
-              />
-            </div>
-
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                 Subcategory (Optional)
@@ -318,32 +315,31 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
                 type="text"
                 value={subcategory}
                 onChange={(e) => setSubcategory(e.target.value)}
-                placeholder="e.g. Vegetables, Fuel, Wifi"
-                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500"
+                placeholder="e.g., Dinner, Fuel"
+                className="w-full px-3 py-2 text-xs bg-[#fcfbf8] dark:bg-slate-800/70 border border-[#d9d2c5] dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500/40"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Notes (Optional)
+              </label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Additional details..."
+                className="w-full px-3 py-2 text-xs bg-[#fcfbf8] dark:bg-slate-800/70 border border-[#d9d2c5] dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500/40"
               />
             </div>
           </div>
 
-          {/* Notes */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Notes (Optional)
-            </label>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Additional details..."
-              className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-rose-500"
-            />
-          </div>
-
           {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[#d9d2c5]/60 dark:border-slate-800/80">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+              className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-[#ede9df] dark:hover:bg-slate-800 rounded-xl transition-colors"
             >
               Cancel
             </button>
