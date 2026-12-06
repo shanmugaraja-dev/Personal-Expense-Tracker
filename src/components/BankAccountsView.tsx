@@ -17,6 +17,7 @@ import { AppSelect } from './AppSelect';
 import type { BankAccount, AccountTransfer } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO } from '../lib/format';
 import { useBackHandler } from '../lib/backNav';
+import { useFeedback } from './AppFeedback';
 
 interface BankAccountsViewProps {
   bankAccounts: BankAccount[];
@@ -29,6 +30,7 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
   totalBankBalance,
   onRefresh,
 }) => {
+  const { confirm } = useFeedback();
   const [showAddForm, setShowAddForm] = useState(false);
   const [bankName, setBankName] = useState('');
   const [openingBalance, setOpeningBalance] = useState('');
@@ -240,9 +242,13 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
   };
 
   const handleReverseTransfer = async (t: AccountTransfer) => {
-    if (!window.confirm(`Reverse transfer of ${formatINR(t.amount)} from ${t.to_bank_name} back to ${t.from_bank_name}?`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Reverse transfer?',
+      message: `Reverse ${formatINR(t.amount)} from ${t.to_bank_name} back to ${t.from_bank_name}?`,
+      confirmLabel: 'Reverse Transfer',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setReversingId(t.id);
     setError(null);
     setSuccess(null);
@@ -503,7 +509,6 @@ export const BankAccountsView: React.FC<BankAccountsViewProps> = ({
                   <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2">
                     <span>{formatDateShort(t.transfer_date)}</span>
                     {t.notes && <span>• {t.notes}</span>}
-                    <span className="font-mono text-slate-400">({t.tx_code})</span>
                   </div>
                 </div>
 

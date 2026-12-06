@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
 import { BottomSheetModal } from './BottomSheetModal';
+import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 import type {
   CardLedgerItem,
   CardTransactionsResponse,
@@ -636,9 +637,6 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
                             {isBillPay ? '+' : '-'}
                             {formatINR(row.amount)}
                           </div>
-                          <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
-                            {row.tx_code}
-                          </div>
                         </div>
                       </div>
                     );
@@ -647,17 +645,12 @@ export const CardTransactionsSheet: React.FC<CardTransactionsSheetProps> = ({
               </div>
             ))}
 
-            {filteredItems.length > visibleLimit && (
-              <div className="pt-1 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setVisibleLimit((prev) => prev + 80)}
-                  className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-full hover:bg-[#e5dfd2] dark:hover:bg-slate-700 transition-colors"
-                >
-                  Show more ({filteredItems.length - visibleLimit} remaining)
-                </button>
-              </div>
-            )}
+            <InfiniteScrollTrigger
+              visibleCount={visibleLimit}
+              totalCount={filteredItems.length}
+              onLoadMore={() => setVisibleLimit((prev) => prev + 60)}
+              label="entries"
+            />
           </>
         )}
       </div>

@@ -1,11 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Plane,
-  Stethoscope,
-  Sparkles,
-  Briefcase,
   Tag,
-  FolderKanban,
   Plus,
   Pencil,
   Trash2,
@@ -21,7 +16,6 @@ import {
 import type {
   ExpenseTracker,
   TrackerDetailSummary,
-  TrackerKind,
   TrackerStatus,
   UnifiedTransaction,
 } from '../types';
@@ -36,25 +30,21 @@ import {
 import { useBackHandler } from '../lib/backNav';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
-import { AppSelect } from './AppSelect';
+import { useFeedback } from './AppFeedback';
+import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 
 interface TrackersPanelProps {
   userId: number;
   trackers: ExpenseTracker[];
   initialSelectedTrackerId?: number | null;
+  modalOnly?: boolean;
+  onCloseModalOnly?: () => void;
+  onOpenAllTags?: () => void;
   onRefresh: () => Promise<void>;
   onAddExpenseToTracker: (trackerId: number) => void;
 }
 
-const KIND_OPTIONS: Array<{ value: TrackerKind; label: string }> = [
-  { value: 'trip', label: 'Trip / Vacation' },
-  { value: 'medical', label: 'Medical / Care' },
-  { value: 'event', label: 'Event / Occasion' },
-  { value: 'project', label: 'Home / Project' },
-  { value: 'custom', label: 'Other / Custom' },
-];
-
-function computeDetailSummary(
+export function computeTrackerDetailSummary(
   baseTracker: ExpenseTracker,
   expenses: UnifiedTransaction[]
 ): TrackerDetailSummary {
@@ -105,48 +95,34 @@ function computeDetailSummary(
   };
 }
 
-function KindIcon({ kind, className = 'w-4 h-4' }: { kind: TrackerKind; className?: string }) {
-  switch (kind) {
-    case 'trip':
-      return <Plane className={className} />;
-    case 'medical':
-      return <Stethoscope className={className} />;
-    case 'event':
-      return <Sparkles className={className} />;
-    case 'project':
-      return <Briefcase className={className} />;
-    default:
-      return <Tag className={className} />;
-  }
-}
-
 export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   userId,
   trackers,
   initialSelectedTrackerId = null,
+  modalOnly = false,
+  onCloseModalOnly,
+  onOpenAllTags,
   onRefresh,
   onAddExpenseToTracker,
 }) => {
+  const { showToast, confirm } = useFeedback();
   const [statusFilter, setStatusFilter] = useState<'active' | 'completed' | 'all'>('active');
   const [collectionSearch, setCollectionSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Add / Edit Collection Modal
+  // Add / Edit Tag Modal (minimal: Name, optional Budget Cap, optional Notes)
   const [formOpen, setFormOpen] = useState(false);
   const [editingTracker, setEditingTracker] = useState<ExpenseTracker | null>(null);
   const [name, setName] = useState('');
-  const [kind, setKind] = useState<TrackerKind>('trip');
   const [budgetAmount, setBudgetAmount] = useState('');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
   const [notes, setNotes] = useState('');
 
   // Detail Sheet
   const [detailTrackerId, setDetailTrackerId] = useState<number | null>(initialSelectedTrackerId);
   const [detail, setDetail] = useState<TrackerDetailSummary | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailExpLimit, setDetailExpLimit] = useState(40);
 
   // Link Existing Expenses Modal
   const [linkOpen, setLinkOpen] = useState(false);
@@ -155,6 +131,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const [linkSearch, setLinkSearch] = useState('');
   const [linkOnlyUnassigned, setLinkOnlyUnassigned] = useState(true);
   const [selectedExpIds, setSelectedExpIds] = useState<Set<number>>(new Set());
+  const [linkListLimit, setLinkListLimit] = useState(40);
 
   // Instant optimistic stats overlay so cards & sheets update at 0ms
   const [optimisticStats, setOptimisticStats] = useState<
@@ -163,9 +140,14 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const trackersRef = useRef(trackers);
   trackersRef.current = trackers;
 
+  const closeDetailSheet = useCallback(() => {
+    setDetailTrackerId(null);
+    if (onCloseModalOnly) onCloseModalOnly();
+  }, [onCloseModalOnly]);
+
   useBackHandler(formOpen, () => setFormOpen(false));
   useBackHandler(linkOpen, () => setLinkOpen(false));
-  useBackHandler(Boolean(detailTrackerId) && !linkOpen, () => setDetailTrackerId(null));
+  useBackHandler(Boolean(detailTrackerId) && !linkOpen && !modalOnly, closeDetailSheet);
 
   const effectiveTrackers = useMemo(
     () =>
@@ -182,10 +164,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   }, [trackers]);
 
   useEffect(() => {
-    if (initialSelectedTrackerId) {
+    if (modalOnly) {
+      setDetailTrackerId(initialSelectedTrackerId ?? null);
+    } else if (initialSelectedTrackerId) {
       setDetailTrackerId(initialSelectedTrackerId);
     }
-  }, [initialSelectedTrackerId]);
+  }, [initialSelectedTrackerId, modalOnly]);
 
   const loadDetail = useCallback(
     async (id: number, background = false) => {
@@ -196,7 +180,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         setDetail((prev) => (prev && prev.tracker.id !== id ? prev : res));
       } catch (err) {
         if (!background) {
-          setError(err instanceof Error ? err.message : 'Failed to load collection details.');
+          setError(err instanceof Error ? err.message : 'Failed to load tag details.');
         }
       } finally {
         if (!background) setLoadingDetail(false);
@@ -253,7 +237,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
       const matched = cachedTxs.transactions.filter(
         (tx) => tx.tx_type === 'expense' && tx.tracker_id === detailTrackerId
       );
-      const derived = computeDetailSummary(tracker, matched);
+      const derived = computeTrackerDetailSummary(tracker, matched);
       setCachedTrackerDetail(userId, detailTrackerId, derived);
       setDetail(derived);
       setLoadingDetail(false);
@@ -289,13 +273,18 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
     [effectiveTrackers]
   );
 
+  useEffect(() => {
+    setDetailExpLimit(40);
+  }, [detailTrackerId]);
+
+  useEffect(() => {
+    setLinkListLimit(40);
+  }, [linkSearch, linkOnlyUnassigned]);
+
   const openCreateModal = () => {
     setEditingTracker(null);
     setName('');
-    setKind('trip');
     setBudgetAmount('');
-    setStartDate('');
-    setEndDate('');
     setNotes('');
     setError(null);
     setFormOpen(true);
@@ -304,10 +293,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const openEditModal = (t: ExpenseTracker) => {
     setEditingTracker(t);
     setName(t.name);
-    setKind(t.kind);
     setBudgetAmount(t.budget_amount > 0 ? String(t.budget_amount) : '');
-    setStartDate(t.start_date || '');
-    setEndDate(t.end_date || '');
     setNotes(t.notes || '');
     setError(null);
     setFormOpen(true);
@@ -316,19 +302,16 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
   const handleSaveTracker = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      setError('Collection name is required.');
+      setError('Tag name is required.');
       return;
     }
     setSubmitting(true);
     setError(null);
-    setSuccess(null);
     try {
       const payload = {
         name: name.trim(),
-        kind,
+        kind: editingTracker?.kind || 'custom',
         budget_amount: budgetAmount === '' ? 0 : Number(budgetAmount),
-        start_date: startDate,
-        end_date: endDate,
         notes: notes.trim(),
       };
       if (editingTracker) {
@@ -336,19 +319,19 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        setSuccess(`Updated "${payload.name}".`);
+        showToast(`Updated "${payload.name}"`);
       } else {
         await apiFetch('/api/trackers', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setSuccess(`Created "${payload.name}".`);
+        showToast(`Created tag "${payload.name}"`);
       }
       hapticSuccess();
       setFormOpen(false);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save collection.');
+      setError(err instanceof Error ? err.message : 'Failed to save tag.');
     } finally {
       setSubmitting(false);
     }
@@ -365,7 +348,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         ? { ...prev, tracker: { ...prev.tracker, status: nextStatus } }
         : prev
     );
-    setSuccess(`Marked "${t.name}" as ${nextStatus}.`);
+    showToast(`Marked "${t.name}" as ${nextStatus}`);
     try {
       await apiFetch(`/api/trackers/${t.id}`, {
         method: 'PUT',
@@ -378,22 +361,26 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         delete next[t.id];
         return next;
       });
-      setError(err instanceof Error ? err.message : 'Failed to update status.');
+      showToast(err instanceof Error ? err.message : 'Failed to update status.', 'error');
     }
   };
 
   const handleDeleteTracker = async (t: ExpenseTracker) => {
-    if (!window.confirm(`Delete "${t.name}"? Your expenses will remain in Activity.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: `Delete "${t.name}"?`,
+      message: 'Your linked expenses will remain safely in Activity without this tag.',
+      confirmLabel: 'Delete Tag',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setError(null);
     try {
       await apiFetch(`/api/trackers/${t.id}`, { method: 'DELETE' });
       if (detailTrackerId === t.id) setDetailTrackerId(null);
-      setSuccess(`Deleted "${t.name}".`);
+      showToast(`Deleted "${t.name}"`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete collection.');
+      showToast(err instanceof Error ? err.message : 'Failed to delete tag.', 'error');
     }
   };
 
@@ -436,7 +423,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
       .filter((tx) => idSet.has(tx.id) && !existingIds.has(tx.id))
       .map((tx) => ({ ...tx, tracker_id: trackerId, tracker_name: detail.tracker.name }));
 
-    const nextDetail = computeDetailSummary(detail.tracker, [...detail.expenses, ...newlyLinked]);
+    const nextDetail = computeTrackerDetailSummary(detail.tracker, [...detail.expenses, ...newlyLinked]);
     setDetail(nextDetail);
     setCachedTrackerDetail(userId, trackerId, nextDetail);
     setAllExpenses((prev) =>
@@ -457,7 +444,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
     hapticSuccess();
     setLinkOpen(false);
     setSelectedExpIds(new Set());
-    setSuccess(`Added ${ids.length} ${ids.length === 1 ? 'expense' : 'expenses'} to ${detail.tracker.name}.`);
+    showToast(`Added ${ids.length} ${ids.length === 1 ? 'expense' : 'expenses'} to ${detail.tracker.name}`);
 
     void apiFetch(`/api/trackers/${trackerId}/link-expenses`, {
       method: 'POST',
@@ -480,7 +467,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
     const prevDetail = detail;
 
     const nextExpenses = detail.expenses.filter((tx) => tx.id !== expenseId);
-    const nextDetail = computeDetailSummary(detail.tracker, nextExpenses);
+    const nextDetail = computeTrackerDetailSummary(detail.tracker, nextExpenses);
     setDetail(nextDetail);
     setCachedTrackerDetail(userId, trackerId, nextDetail);
     patchCachedTransactionTrackers(userId, [expenseId], null, '');
@@ -522,13 +509,14 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         return `${tx.description || ''} ${tx.category_name || ''} ${tx.subcategory || ''} ${tx.amount}`
           .toLowerCase()
           .includes(q);
-      })
-      .slice(0, 60);
+      });
   }, [allExpenses, detailTrackerId, linkSearch, linkOnlyUnassigned]);
 
   return (
-    <div className="space-y-4">
-      {/* Header Row */}
+    <div className={modalOnly ? '' : 'space-y-4'}>
+      {!modalOnly && (
+        <>
+          {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex items-center w-full sm:w-auto text-xs font-bold">
           {(['active', 'completed', 'all'] as const).map((tab) => (
@@ -550,10 +538,10 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         <button
           type="button"
           onClick={openCreateModal}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs active:scale-95 transition-all"
+          className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs active:scale-95 transition-all"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>New Collection</span>
+          <span>New Tag</span>
         </button>
       </div>
 
@@ -562,7 +550,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
           <input
             type="text"
-            placeholder="Search collections..."
+            placeholder="Search tags..."
             value={collectionSearch}
             onChange={(e) => setCollectionSearch(e.target.value)}
             className="w-full pl-8 pr-3 py-2 text-xs bg-[#fcfbf8] dark:bg-slate-800/70 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500/40"
@@ -577,21 +565,14 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
         </div>
       )}
 
-      {success && (
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{success}</span>
-        </div>
-      )}
-
       {filteredTrackers.length === 0 ? (
         <div className="p-8 text-center bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl space-y-2">
-          <FolderKanban className="w-7 h-7 mx-auto text-indigo-500 opacity-80" />
+          <Tag className="w-7 h-7 mx-auto text-indigo-500 opacity-80" />
           <div className="text-sm font-bold text-slate-900 dark:text-white">
-            No {statusFilter === 'all' ? '' : statusFilter} collections yet
+            No {statusFilter === 'all' ? '' : statusFilter} tags yet
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-            Group expenses for a trip, project, or special occasion while keeping your category totals intact.
+            Group expenses for a trip, project, or event under one tag while keeping your category totals accurate.
           </p>
         </div>
       ) : (
@@ -601,12 +582,6 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
             const pct = hasBudget ? Math.min(100, Math.round((t.personal_spent / t.budget_amount) * 100)) : 0;
             const isOver = hasBudget && t.personal_spent > t.budget_amount;
             const hasOutOfPocketDiff = Math.abs(t.total_paid - t.personal_spent) > 0.01;
-            const dateLabel =
-              t.start_date && t.end_date
-                ? `${formatDateShort(t.start_date)} – ${formatDateShort(t.end_date)}`
-                : t.start_date
-                ? `From ${formatDateShort(t.start_date)}`
-                : '';
 
             return (
               <div
@@ -626,22 +601,14 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0">
-                        <KindIcon kind={t.kind} />
+                        <Tag className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
                         <div className="text-[13px] font-bold text-slate-900 dark:text-white truncate">
                           {t.name}
                         </div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 truncate">
-                          <span className="capitalize">{t.kind}</span>
-                          <span>•</span>
-                          <span>{t.expense_count} {t.expense_count === 1 ? 'item' : 'items'}</span>
-                          {dateLabel && (
-                            <>
-                              <span>•</span>
-                              <span className="truncate">{dateLabel}</span>
-                            </>
-                          )}
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {t.expense_count} {t.expense_count === 1 ? 'expense' : 'expenses'}
                         </div>
                       </div>
                     </div>
@@ -654,7 +621,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                           openEditModal(t);
                         }}
                         className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
-                        title="Edit Collection"
+                        title="Edit Tag"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -665,7 +632,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                           void handleDeleteTracker(t);
                         }}
                         className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                        title="Delete Collection"
+                        title="Delete Tag"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -740,18 +707,20 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           })}
         </div>
       )}
+        </>
+      )}
 
-      {/* Create / Edit Collection Modal */}
+      {/* Create / Edit Tag Modal (Clean 3-field layout) */}
       {formOpen && (
         <BottomSheetModal
           onClose={() => setFormOpen(false)}
           maxWidthClass="sm:max-w-md"
           panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
-          ariaLabel={editingTracker ? 'Edit Collection' : 'New Collection'}
+          ariaLabel={editingTracker ? 'Edit Tag' : 'New Tag'}
         >
           <div className="flex items-center justify-between">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              {editingTracker ? 'Edit Collection' : 'New Collection'}
+              {editingTracker ? 'Edit Tag' : 'New Tag'}
             </h3>
             <button
               type="button"
@@ -765,7 +734,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
           <form onSubmit={handleSaveTracker} className="space-y-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Collection Name *
+                Tag Name *
               </label>
               <input
                 type="text"
@@ -773,61 +742,23 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                 placeholder="e.g., Goa Trip, Home Repair, Wedding"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Type
-                </label>
-                <AppSelect
-                  title="Collection Type"
-                  value={kind}
-                  onChange={(v) => setKind(v as TrackerKind)}
-                  options={KIND_OPTIONS}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Budget Cap (₹, optional)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g., 15000"
-                  value={budgetAmount}
-                  onChange={(e) => setBudgetAmount(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono-num bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Start Date (optional)
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono-num bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  End Date (optional)
-                </label>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono-num bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Budget Cap (₹, optional)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                placeholder="e.g., 15000"
+                value={budgetAmount}
+                onChange={(e) => setBudgetAmount(e.target.value)}
+                className="w-full px-3.5 py-2 text-xs font-mono-num bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+              />
             </div>
 
             <div>
@@ -839,7 +770,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                 placeholder="Optional notes or details"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                className="w-full px-3.5 py-2 text-xs bg-[#fcfbf8] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
               />
             </div>
 
@@ -856,27 +787,27 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                 disabled={submitting}
                 className="px-5 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl"
               >
-                {submitting ? 'Saving...' : editingTracker ? 'Save Changes' : 'Create Collection'}
+                {submitting ? 'Saving...' : editingTracker ? 'Save Changes' : 'Create Tag'}
               </button>
             </div>
           </form>
         </BottomSheetModal>
       )}
 
-      {/* Collection Detail Sheet */}
+      {/* Tag Detail Sheet */}
       {detailTrackerId && (
         <BottomSheetModal
-          onClose={() => setDetailTrackerId(null)}
+          onClose={closeDetailSheet}
           maxWidthClass="sm:max-w-lg"
           maxHeightClass="max-h-[88dvh]"
           scrollableBody={false}
           panelClassName="p-5 pt-1 sm:pt-5 space-y-4"
-          ariaLabel="Collection Breakdown"
+          ariaLabel="Tag Breakdown"
         >
           {loadingDetail && !detail ? (
             <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Loading collection...</span>
+              <span>Loading tag...</span>
             </div>
           ) : detail ? (
             <>
@@ -884,7 +815,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <div className="w-7 h-7 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
-                      <KindIcon kind={detail.tracker.kind} className="w-3.5 h-3.5" />
+                      <Tag className="w-3.5 h-3.5" />
                     </div>
                     <h3 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
                       {detail.tracker.name}
@@ -930,7 +861,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                     type="button"
                     onClick={() => openEditModal(detail.tracker)}
                     className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg"
-                    title="Edit Collection"
+                    title="Edit Tag"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
@@ -938,19 +869,30 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                     type="button"
                     onClick={() => void handleDeleteTracker(detail.tracker)}
                     className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                    title="Delete Collection"
+                    title="Delete Tag"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTrackerId(null)}
+                    onClick={closeDetailSheet}
                     className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
+              {onOpenAllTags && (
+                <div className="flex justify-end -mt-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onOpenAllTags}
+                    className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Manage all tags in Vault →
+                  </button>
+                </div>
+              )}
 
               {/* Uniform Action Strip */}
               <div className="grid grid-cols-3 gap-2 shrink-0">
@@ -1038,30 +980,36 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-200/80 dark:divide-white/[0.06] bg-[#fcfbf8] dark:bg-slate-900/40 rounded-2xl border border-[#d9d2c5] dark:border-white/[0.06]">
-                      {detail.expenses.map((tx) => {
+                      {detail.expenses.slice(0, detailExpLimit).map((tx) => {
                         const personal = tx.personal_amount ?? tx.amount;
                         const isSplit = tx.split_mode && tx.split_mode !== 'NONE';
                         return (
                           <div key={tx.uid} className="p-3 flex items-center justify-between gap-2 text-xs">
                             <div className="min-w-0">
-                              <div className="font-bold text-slate-900 dark:text-white truncate">
+                              <div className="font-bold text-slate-900 dark:text-white truncate text-[13px]">
                                 {tx.description}
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                 {formatDateShort(tx.date)} • {tx.category_name}
                                 {tx.subcategory ? ` • ${tx.subcategory}` : ''}
-                                {isSplit ? ` • Paid ${formatINR(tx.amount)}` : ''}
                               </div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                              <span className="font-mono-num font-bold text-rose-600 dark:text-rose-400">
-                                -{formatINR(personal)}
-                              </span>
+                              <div className="text-right">
+                                <div className="font-mono-num font-bold text-rose-600 dark:text-rose-400">
+                                  -{formatINR(personal)}
+                                </div>
+                                {isSplit && Math.abs(tx.amount - personal) > 0.01 && (
+                                  <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+                                    of {formatINR(tx.amount)}
+                                  </div>
+                                )}
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => handleUnlinkExpense(tx.id)}
                                 className="p-1 text-slate-400 hover:text-amber-600 rounded-lg"
-                                title="Remove from collection"
+                                title="Remove from tag"
                               >
                                 <Unlink className="w-3.5 h-3.5" />
                               </button>
@@ -1071,6 +1019,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                       })}
                     </div>
                   )}
+                  <InfiniteScrollTrigger
+                    visibleCount={detailExpLimit}
+                    totalCount={detail.expenses.length}
+                    onLoadMore={() => setDetailExpLimit((p) => p + 40)}
+                    label="expenses"
+                  />
                 </div>
               </div>
             </>
@@ -1162,7 +1116,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
             ) : linkCandidates.length === 0 ? (
               <div className="py-8 text-center text-xs text-slate-500">No matching expenses found.</div>
             ) : (
-              linkCandidates.map((tx) => {
+              linkCandidates.slice(0, linkListLimit).map((tx) => {
                 const checked = selectedExpIds.has(tx.id);
                 return (
                   <button
@@ -1198,7 +1152,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                         </div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                           {formatDateShort(tx.date)} • {tx.category_name}
-                          {tx.tracker_name ? ` • In: ${tx.tracker_name}` : ''}
+                          {tx.tracker_name ? ` • Tag: ${tx.tracker_name}` : ''}
                         </div>
                       </div>
                     </div>
@@ -1209,6 +1163,12 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
                 );
               })
             )}
+            <InfiniteScrollTrigger
+              visibleCount={linkListLimit}
+              totalCount={linkCandidates.length}
+              onLoadMore={() => setLinkListLimit((p) => p + 40)}
+              label="expenses"
+            />
           </div>
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800 shrink-0">
@@ -1219,7 +1179,7 @@ export const TrackersPanel: React.FC<TrackersPanelProps> = ({
               onClick={handleLinkSelected}
               className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-xl"
             >
-              Add to Collection{selectedExpIds.size > 0 ? ` (${selectedExpIds.size})` : ''}
+              Add to Tag{selectedExpIds.size > 0 ? ` (${selectedExpIds.size})` : ''}
             </button>
           </div>
         </BottomSheetModal>

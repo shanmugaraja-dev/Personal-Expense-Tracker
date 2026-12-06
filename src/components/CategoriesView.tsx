@@ -483,9 +483,6 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                         {historyData.allocations.map((a) => (
                           <div key={a.id} className="flex items-center justify-between px-3 py-2">
                             <div>
-                              <span className="font-mono-num text-slate-500 mr-2">
-                                {a.tx_code}
-                              </span>
                               <span className="font-medium text-slate-900">
                                 {a.source} ({a.bank_name})
                               </span>
@@ -513,9 +510,6 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                         {historyData.expenses.map((ex) => (
                           <div key={ex.id} className="flex items-center justify-between px-3 py-2">
                             <div>
-                              <span className="font-mono-num text-slate-500 mr-2">
-                                {ex.tx_code}
-                              </span>
                               <span className="font-medium text-slate-900">
                                 {ex.description}
                               </span>

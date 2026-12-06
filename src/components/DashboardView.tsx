@@ -10,7 +10,7 @@ import {
   PiggyBank,
   CreditCard as CreditCardIcon,
   Loader2,
-  FolderKanban,
+  Tag,
   Users,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
@@ -29,6 +29,9 @@ import {
 import { useBackHandler } from '../lib/backNav';
 import { BottomSheetModal } from './BottomSheetModal';
 import { CardTransactionsSheet } from './CardTransactionsSheet';
+import { SplitsPanel } from './SplitsPanel';
+import { TrackersPanel } from './TrackersPanel';
+import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 
 interface DashboardViewProps {
   data: BootstrapData;
@@ -37,6 +40,7 @@ interface DashboardViewProps {
   onOpenCards?: () => void;
   onOpenTrackers?: (trackerId?: number) => void;
   onOpenSplits?: () => void;
+  onAddExpenseToTag?: (tagId: number) => void;
   onMonthChange?: (month: string) => void;
   onRefresh?: () => Promise<void>;
 }
@@ -47,18 +51,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenCards,
   onOpenTrackers,
   onOpenSplits,
+  onAddExpenseToTag,
   onMonthChange,
+  onRefresh,
 }) => {
   // Recent Transactions Filter & Search State
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'ai'>('all');
   const [txSearchQuery, setTxSearchQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
 
-  // Category Spends Sheet State
+  // Home Quick Popups (Categories, Cards, Splits, Tags)
   const [categorySheetCat, setCategorySheetCat] = useState<CategorySummary | null>(null);
+  const [categorySheetLimit, setCategorySheetLimit] = useState(40);
   useBackHandler(Boolean(categorySheetCat), () => setCategorySheetCat(null));
   const [allCardsSheetOpen, setAllCardsSheetOpen] = useState(false);
   useBackHandler(allCardsSheetOpen, () => setAllCardsSheetOpen(false));
+  const [homeSplitsOpen, setHomeSplitsOpen] = useState(false);
+  useBackHandler(homeSplitsOpen, () => setHomeSplitsOpen(false));
+  const [homeTagId, setHomeTagId] = useState<number | null>(null);
+  useBackHandler(Boolean(homeTagId), () => setHomeTagId(null));
   const [categorySheetItems, setCategorySheetItems] = useState<
     Array<{
       id: number;
@@ -160,6 +171,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const openCategorySpends = async (cat: CategorySummary) => {
     setCategorySheetCat(cat);
+    setCategorySheetLimit(40);
 
     // Pre-populate instantly from cached transactions or recentTransactions if available
     const fullCache = getCachedTransactions(data.user.id);
@@ -459,7 +471,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {hasPendingSplits && splitSum && (
               <button
                 type="button"
-                onClick={() => onOpenSplits?.()}
+                onClick={() => setHomeSplitsOpen(true)}
                 className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-stone-300/25 dark:shadow-none text-left hover:border-emerald-400 dark:hover:border-emerald-500/40 hover:bg-[#f3efe6] dark:hover:bg-[#161f33] active:scale-[0.99] transition-all space-y-2.5 flex flex-col justify-between"
               >
                 <div className="flex items-center justify-between gap-2 w-full">
@@ -468,7 +480,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span>Friends &amp; Splits</span>
                   </span>
                   <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    Settle →
+                    View &amp; Settle →
                   </span>
                 </div>
 
@@ -511,8 +523,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-sm shadow-stone-300/25 dark:shadow-none space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-[13px] font-bold text-slate-900 dark:text-white">
-                    <FolderKanban className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span>Collections ({activeTrackers.length})</span>
+                    <Tag className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Tags ({activeTrackers.length})</span>
                   </span>
                   <button
                     type="button"
@@ -534,7 +546,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <button
                         key={tr.id}
                         type="button"
-                        onClick={() => onOpenTrackers?.(tr.id)}
+                        onClick={() => setHomeTagId(tr.id)}
                         className="w-full px-3 py-2 rounded-xl bg-[#ede9df]/65 dark:bg-slate-800/60 hover:bg-[#e4dfd3] dark:hover:bg-slate-800 border border-[#d9d2c5]/70 dark:border-white/[0.06] text-left transition-all space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2 text-xs">
@@ -569,7 +581,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       onClick={() => onOpenTrackers?.()}
                       className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 px-1"
                     >
-                      +{activeTrackers.length - 3} more active collections
+                      +{activeTrackers.length - 3} more active tags
                     </button>
                   )}
                 </div>
@@ -802,39 +814,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="min-w-0">
                       <div className="font-bold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
                         <span className="truncate">{tx.description || tx.source}</span>
-                        {isCardExp && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
-                            Card
-                          </span>
-                        )}
-                        {isBillPay && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
-                            Bill Pay
-                          </span>
-                        )}
                         {tx.tracker_name && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold shrink-0">
+                          <span className="px-1.5 py-0.5 rounded-md bg-indigo-100/90 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold shrink-0">
                             {tx.tracker_name}
                           </span>
                         )}
-                        {hasSplit && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[9px] font-bold uppercase shrink-0">
-                            {isFriendPaid ? 'Friend Paid' : 'Split'}
-                          </span>
-                        )}
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         {formatDateShort(tx.date)} •{' '}
                         {isBillPay
                           ? `${tx.bank_name} → ${tx.card_name}`
                           : isSettlement
                           ? `${tx.category_name} • ${tx.credit_card_id ? tx.card_name : tx.bank_name}`
                           : isFriendPaid
-                          ? `${tx.category_name} • Paid by ${tx.splits?.[0]?.person_name || 'Friend'}`
+                          ? `${tx.category_name} • ${tx.splits?.[0]?.person_name || 'Friend'} paid`
                           : isCardExp
-                          ? `${tx.category_name} • ${tx.card_name}`
+                          ? `${tx.category_name} • ${tx.card_name}${tx.card_last4 ? ` ••${tx.card_last4}` : ''}`
                           : `${tx.category_name || tx.source} • ${tx.bank_name}`}
-                        {hasSplit && !isFriendPaid ? ` • Paid ${formatINR(tx.amount)}` : ''}
+                        {tx.subcategory ? ` • ${tx.subcategory}` : ''}
                       </div>
                     </div>
                   </div>
@@ -852,9 +849,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {isIncome || isSettlementIn ? '+' : isBillPay ? '' : '-'}
                       {formatINR(displayAmt)}
                     </div>
-                    <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
-                      {tx.tx_code === 'PENDING' ? 'Pending sync' : tx.tx_code}
-                    </div>
+                    {tx.tx_code === 'PENDING' ? (
+                      <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">
+                        Pending sync
+                      </div>
+                    ) : hasSplit && !isFriendPaid && Math.abs(tx.amount - displayAmt) > 0.01 ? (
+                      <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+                        of {formatINR(tx.amount)}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
                 );
@@ -914,8 +917,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   No expenses recorded in {categorySheetCat.name} for {monthLabel}.
                 </div>
               ) : (
+                <>
                 <div className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                  {categorySheetItems.map((item) => {
+                  {categorySheetItems.slice(0, categorySheetLimit).map((item) => {
                     const isCard = Boolean(item.credit_card_id);
                     const accountText = isCard
                       ? `${item.card_name || 'Card'}${item.card_last4 ? ` ••${item.card_last4}` : ''}`
@@ -923,34 +927,111 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     return (
                       <div key={item.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 dark:text-white truncate text-[13px] flex items-center gap-1.5">
-                            <span className="truncate">{item.description || categorySheetCat.name}</span>
-                            {isCard && (
-                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
-                                Card
-                              </span>
-                            )}
+                          <div className="font-semibold text-slate-900 dark:text-white truncate text-[13px]">
+                            {item.description || categorySheetCat.name}
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                             {formatDateShort(item.expense_date)} • {accountText}
                             {item.subcategory ? ` • ${item.subcategory}` : ''}
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <div className="font-bold font-mono-num text-rose-600 dark:text-rose-400 text-sm">
-                            -{formatINR(item.amount)}
-                          </div>
-                          <div className="text-[11px] font-mono-num text-slate-400">
-                            {item.tx_code}
-                          </div>
+                        <div className="font-bold font-mono-num text-rose-600 dark:text-rose-400 text-sm shrink-0">
+                          -{formatINR(item.amount)}
                         </div>
                       </div>
                     );
                   })}
                 </div>
+                <InfiniteScrollTrigger
+                  visibleCount={categorySheetLimit}
+                  totalCount={categorySheetItems.length}
+                  onLoadMore={() => setCategorySheetLimit((p) => p + 40)}
+                  label="expenses"
+                />
+                </>
               )}
             </div>
         </BottomSheetModal>
+      )}
+
+      {/* Friends & Splits Quick Popup on Home */}
+      {homeSplitsOpen && (
+        <BottomSheetModal
+          onClose={() => setHomeSplitsOpen(false)}
+          maxWidthClass="sm:max-w-lg"
+          maxHeightClass="max-h-[90dvh]"
+          scrollableBody={false}
+          panelClassName="p-5 pt-1 sm:pt-5 space-y-3"
+          ariaLabel="Friends & Splits"
+        >
+          <div className="flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                Friends &amp; Splits
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              {onOpenSplits && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHomeSplitsOpen(false);
+                    onOpenSplits();
+                  }}
+                  className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  Open in Vault →
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setHomeSplitsOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pr-1">
+            <SplitsPanel
+              userId={data.user.id}
+              bankAccounts={data.bankAccounts}
+              creditCards={data.creditCards ?? []}
+              onRefresh={async () => {
+                if (onRefresh) await onRefresh();
+              }}
+            />
+          </div>
+        </BottomSheetModal>
+      )}
+
+      {/* Tag Breakdown Popup on Home */}
+      {homeTagId !== null && (
+        <TrackersPanel
+          userId={data.user.id}
+          trackers={data.trackers ?? []}
+          initialSelectedTrackerId={homeTagId}
+          modalOnly
+          onCloseModalOnly={() => setHomeTagId(null)}
+          onOpenAllTags={() => {
+            setHomeTagId(null);
+            onOpenTrackers?.();
+          }}
+          onRefresh={async () => {
+            if (onRefresh) await onRefresh();
+          }}
+          onAddExpenseToTracker={(tid) => {
+            setHomeTagId(null);
+            if (onAddExpenseToTag) {
+              onAddExpenseToTag(tid);
+            } else {
+              onOpenTrackers?.(tid);
+            }
+          }}
+        />
       )}
 
       {/* All Credit Cards Statement Sheet (Home Period Scoped) */}

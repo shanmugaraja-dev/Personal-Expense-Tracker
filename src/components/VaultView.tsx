@@ -8,7 +8,6 @@ import {
   Trash2,
   Wallet,
   AlertCircle,
-  CheckCircle2,
   Loader2,
   X,
   RotateCcw,
@@ -17,7 +16,7 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   CreditCard as CreditCardIcon,
-  FolderKanban,
+  Tag,
   Users,
 } from 'lucide-react';
 import type {
@@ -38,6 +37,8 @@ import { AccountTransactionsSheet } from './AccountTransactionsSheet';
 import { BottomSheetModal } from './BottomSheetModal';
 import { TrackersPanel } from './TrackersPanel';
 import { SplitsPanel } from './SplitsPanel';
+import { useFeedback } from './AppFeedback';
+import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 
 interface VaultViewProps {
   userId: number;
@@ -133,9 +134,10 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const [reversingId, setReversingId] = useState<number | null>(null);
 
   // Common UI State
+  const { showToast, confirm } = useFeedback();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
+  const [transfersLimit, setTransfersLimit] = useState(40);
 
   const hasCashAccount = bankAccounts.some(
     (b) =>
@@ -174,7 +176,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const handleAddBank = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
     if (!bankName.trim()) {
       setError('Account name is required.');
       return;
@@ -199,7 +200,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       setOpeningBalance('');
       setNickname('');
       setShowAddBank(false);
-      setSuccess('Account added successfully.');
+      showToast('Account added successfully');
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add bank account.');
@@ -212,7 +213,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
     e.preventDefault();
     if (!editingBank) return;
     setError(null);
-    setSuccess(null);
     if (!editName.trim()) {
       setError('Account name is required.');
       return;
@@ -234,7 +234,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         }),
       });
       setEditingBank(null);
-      setSuccess('Account updated successfully.');
+      showToast('Account updated');
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update account.');
@@ -244,34 +244,37 @@ export const VaultView: React.FC<VaultViewProps> = ({
   };
 
   const handleDeleteBank = async (bank: BankAccount) => {
-    if (!confirm(`Are you sure you want to delete ${bank.bank_name}?`)) return;
+    const ok = await confirm({
+      title: `Delete ${bank.bank_name}?`,
+      message: 'Accounts with existing transactions cannot be removed until cleared.',
+      confirmLabel: 'Delete Account',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setError(null);
-    setSuccess(null);
     try {
       await apiFetch(`/api/banks/${bank.id}`, { method: 'DELETE' });
-      setSuccess(`Removed "${bank.bank_name}".`);
+      showToast(`Removed "${bank.bank_name}"`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete bank account.');
+      showToast(err instanceof Error ? err.message : 'Failed to delete bank account.', 'error');
     }
   };
 
   const handleAddCashWallet = async () => {
     setError(null);
-    setSuccess(null);
     try {
       await apiFetch('/api/banks/seed-cash', { method: 'POST' });
-      setSuccess('Cash in Hand wallet added.');
+      showToast('Cash in Hand wallet added');
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create cash wallet.');
+      showToast(err instanceof Error ? err.message : 'Failed to create cash wallet.', 'error');
     }
   };
 
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
     if (!newCatName.trim()) {
       setError('Category name is required.');
       return;
@@ -285,7 +288,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       setNewCatName('');
       setNewCatNotes('');
       setShowAddCat(false);
-      setSuccess('Custom category created.');
+      showToast('Custom category created');
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create category.');
@@ -297,7 +300,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
   const handleAddIncomeCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
     if (!newIncomeCatName.trim()) {
       setError('Income category name is required.');
       return;
@@ -310,7 +312,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       });
       setNewIncomeCatName('');
       setShowAddIncomeCat(false);
-      setSuccess('Income category created.');
+      showToast('Income category created');
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create income category.');
@@ -320,30 +322,38 @@ export const VaultView: React.FC<VaultViewProps> = ({
   };
 
   const handleDeleteIncomeCategory = async (id: number, name: string) => {
-    if (!confirm(`Delete income category "${name}"?`)) return;
+    const ok = await confirm({
+      title: `Delete "${name}"?`,
+      message: 'Remove this income category source.',
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setError(null);
-    setSuccess(null);
     try {
       await apiFetch(`/api/income-categories/${id}`, { method: 'DELETE' });
-      setSuccess(`Deleted income category "${name}".`);
+      showToast(`Deleted "${name}"`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete income category.');
+      showToast(err instanceof Error ? err.message : 'Failed to delete income category.', 'error');
     }
   };
 
   const handleDeleteCategory = async (cat: CategorySummary) => {
-    if (!confirm(`Delete expense category "${cat.name}"? If there are transactions linked to it, delete or reassign them first.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: `Delete "${cat.name}"?`,
+      message: 'If there are transactions linked to it, delete or reassign them first.',
+      confirmLabel: 'Delete Category',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setError(null);
-    setSuccess(null);
     try {
       await apiFetch(`/api/categories/${cat.id}`, { method: 'DELETE' });
-      setSuccess(`Deleted expense category "${cat.name}".`);
+      showToast(`Deleted "${cat.name}"`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete category.');
+      showToast(err instanceof Error ? err.message : 'Failed to delete category.', 'error');
     }
   };
 
@@ -360,7 +370,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           notes: editCatNotes.trim(),
         }),
       });
-      setSuccess(`Updated category "${editCatName}".`);
+      showToast(`Updated "${editCatName.trim()}"`);
       setEditingCat(null);
       await onRefresh();
     } catch (err) {
@@ -382,7 +392,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           name: editIncomeCatName.trim(),
         }),
       });
-      setSuccess(`Updated income category "${editIncomeCatName}".`);
+      showToast(`Updated "${editIncomeCatName.trim()}"`);
       setEditingIncomeCat(null);
       await onRefresh();
     } catch (err) {
@@ -408,7 +418,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         method: 'PUT',
         body: JSON.stringify({ monthly_budget: roundMoney(num) }),
       });
-      setSuccess(`Updated monthly budget target for ${budgetModalCat.name}.`);
+      showToast(`Updated budget cap for ${budgetModalCat.name}`);
       setBudgetModalCat(null);
       await onRefresh();
     } catch (err) {
@@ -419,17 +429,22 @@ export const VaultView: React.FC<VaultViewProps> = ({
   };
 
   const handleReverseTransfer = async (transferId: number) => {
-    if (!confirm('Reverse this transfer? This will restore balances in both accounts.')) return;
+    const ok = await confirm({
+      title: 'Reverse transfer?',
+      message: 'This will restore balances in both bank accounts.',
+      confirmLabel: 'Reverse Transfer',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setReversingId(transferId);
     setError(null);
-    setSuccess(null);
     try {
       await apiFetch(`/api/transfers/${transferId}/reverse`, { method: 'POST' });
-      setSuccess('Transfer reversed.');
+      showToast('Transfer reversed');
       await onRefresh();
       await fetchTransfers(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reverse transfer.');
+      showToast(err instanceof Error ? err.message : 'Failed to reverse transfer.', 'error');
     } finally {
       setReversingId(null);
     }
@@ -437,12 +452,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub Tabs Segmented Control */}
-      <div className="p-1 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl flex overflow-x-auto sm:grid sm:grid-cols-7 gap-1">
+      {/* Sub Tabs Wrap Grid (Mobile-First 4+3 zero-scroll -> Desktop 7-col) */}
+      <div className="p-1.5 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl grid grid-cols-4 sm:grid-cols-7 gap-1">
         <button
           type="button"
           onClick={() => handleSelectSubTab('accounts')}
-          className={`min-h-[44px] shrink-0 min-w-[74px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'accounts'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -455,7 +470,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => handleSelectSubTab('cards')}
-          className={`min-h-[44px] shrink-0 min-w-[70px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'cards'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -468,7 +483,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => handleSelectSubTab('categories')}
-          className={`min-h-[44px] shrink-0 min-w-[78px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'categories'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -481,7 +496,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => handleSelectSubTab('budgets')}
-          className={`min-h-[44px] shrink-0 min-w-[72px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'budgets'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -494,7 +509,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => handleSelectSubTab('transfers')}
-          className={`min-h-[44px] shrink-0 min-w-[76px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'transfers'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -507,20 +522,20 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <button
           type="button"
           onClick={() => handleSelectSubTab('trackers')}
-          className={`min-h-[44px] shrink-0 min-w-[74px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'trackers'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <FolderKanban className="w-4 h-4 shrink-0" />
-          <span className="truncate">Collections</span>
+          <Tag className="w-4 h-4 shrink-0" />
+          <span className="truncate">Tags</span>
         </button>
 
         <button
           type="button"
           onClick={() => handleSelectSubTab('splits')}
-          className={`min-h-[44px] shrink-0 min-w-[68px] flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 touch-target ${
+          className={`min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
             subTab === 'splits'
               ? 'bg-[#fcfbf8] dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -535,13 +550,6 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{success}</span>
         </div>
       )}
 
@@ -598,7 +606,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           </div>
 
           {showAddBank && (
-            <form onSubmit={handleAddBank} className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+            <form onSubmit={handleAddBank} className="p-4 bg-[#fcfbf8] dark:bg-[#111827] rounded-2xl border border-[#d9d2c5] dark:border-white/[0.08] space-y-3 shadow-xs">
               <div className="text-xs font-bold text-slate-900 dark:text-white">New Account</div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input
@@ -607,14 +615,14 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   placeholder="Bank Name (e.g. HDFC, SBI)"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
-                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                 />
                 <input
                   type="text"
                   placeholder="Nickname (e.g. Salary, Savings)"
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
-                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                 />
                 <input
                   type="number"
@@ -622,7 +630,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   placeholder="Opening Balance (₹)"
                   value={openingBalance}
                   onChange={(e) => setOpeningBalance(e.target.value)}
-                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono-num"
+                  className="px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono-num outline-none"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-1">
@@ -636,7 +644,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
                 >
                   Save Account
                 </button>
@@ -840,7 +848,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
           {/* Form to add Expense Category */}
           {catSection === 'expense' && showAddCat && (
-            <form onSubmit={handleAddCategory} className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+            <form onSubmit={handleAddCategory} className="p-4 bg-[#fcfbf8] dark:bg-[#111827] rounded-2xl border border-[#d9d2c5] dark:border-white/[0.08] space-y-3 shadow-xs">
               <div className="text-xs font-bold text-slate-900 dark:text-white">Create Expense Category</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
@@ -849,14 +857,14 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   placeholder="Category Name (e.g. Travel, Gym, Books)"
                   value={newCatName}
                   onChange={(e) => setNewCatName(e.target.value)}
-                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                 />
                 <input
                   type="text"
                   placeholder="Notes / Description"
                   value={newCatNotes}
                   onChange={(e) => setNewCatNotes(e.target.value)}
-                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-1">
@@ -870,7 +878,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg"
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl"
                 >
                   Create Category
                 </button>
@@ -880,7 +888,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
           {/* Form to add Income Category */}
           {catSection === 'income' && showAddIncomeCat && (
-            <form onSubmit={handleAddIncomeCategory} className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+            <form onSubmit={handleAddIncomeCategory} className="p-4 bg-[#fcfbf8] dark:bg-[#111827] rounded-2xl border border-[#d9d2c5] dark:border-white/[0.08] space-y-3 shadow-xs">
               <div className="text-xs font-bold text-slate-900 dark:text-white">Create Income Category / Source</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input
@@ -889,7 +897,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   placeholder="Category Name (e.g. Consulting, Rental, Dividends)"
                   value={newIncomeCatName}
                   onChange={(e) => setNewIncomeCatName(e.target.value)}
-                  className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  className="px-3 py-2 text-xs bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-1">
@@ -903,7 +911,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
+                  className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl"
                 >
                   Create Income Category
                 </button>
@@ -1114,14 +1122,19 @@ export const VaultView: React.FC<VaultViewProps> = ({
       {/* ================= SUBTAB: TRANSFERS ================= */}
       {subTab === 'transfers' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              Inter-Account Transfer History
-            </h3>
+          <div className="flex items-center justify-between gap-3 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-4 shadow-xs">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Account Transfers
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {transfers.length} {transfers.length === 1 ? 'transfer' : 'transfers'} recorded
+              </p>
+            </div>
             <button
               type="button"
               onClick={onOpenTransfer}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 rounded-lg transition-colors"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs active:scale-95 transition-all"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
               <span>New Transfer</span>
@@ -1131,28 +1144,29 @@ export const VaultView: React.FC<VaultViewProps> = ({
           {loadingTransfers ? (
             <div className="p-8 text-center text-xs text-slate-500">Loading transfers...</div>
           ) : transfers.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-400 bg-[#fcfbf8] dark:bg-slate-800/40 rounded-2xl border border-[#d9d2c5] dark:border-slate-800">
+            <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-400 bg-[#fcfbf8] dark:bg-[#111827] rounded-2xl border border-[#d9d2c5] dark:border-white/[0.08]">
               No transfers recorded yet.
             </div>
           ) : (
             <div className="space-y-2.5">
-              {transfers.map((t) => (
+              {transfers.slice(0, transfersLimit).map((t) => (
                 <div
                   key={t.id}
-                  className="p-3.5 bg-[#fcfbf8] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-slate-700/80 rounded-2xl flex items-center justify-between gap-3 text-xs"
+                  className="p-3.5 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl flex items-center justify-between gap-3 text-xs shadow-xs"
                 >
-                  <div>
-                    <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <span>{t.from_bank_name}</span>
-                      <span className="text-slate-400">→</span>
-                      <span>{t.to_bank_name}</span>
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5 text-[13px]">
+                      <span className="truncate">{t.from_bank_name}</span>
+                      <span className="text-slate-400 shrink-0">→</span>
+                      <span className="truncate">{t.to_bank_name}</span>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {formatDateShort(t.transfer_date)} {t.notes ? `• ${t.notes}` : ''}
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      {formatDateShort(t.transfer_date)}
+                      {t.notes ? ` • ${t.notes}` : ''}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="font-bold text-blue-600 dark:text-blue-400 font-mono-num text-sm">
                       {formatINR(t.amount)}
                     </span>
@@ -1168,6 +1182,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
                   </div>
                 </div>
               ))}
+              <InfiniteScrollTrigger
+                visibleCount={transfersLimit}
+                totalCount={transfers.length}
+                onLoadMore={() => setTransfersLimit((p) => p + 40)}
+                label="transfers"
+              />
             </div>
           )}
         </div>

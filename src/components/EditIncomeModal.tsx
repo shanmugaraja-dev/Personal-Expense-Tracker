@@ -86,9 +86,6 @@ export const EditIncomeModal: React.FC<EditIncomeModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
           <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 font-mono-num">
-              {income.tx_code}
-            </span>
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Edit Income
             </h3>

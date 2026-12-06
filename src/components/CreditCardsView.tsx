@@ -38,6 +38,7 @@ import { useBackHandler } from '../lib/backNav';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
 import { CardTransactionsSheet } from './CardTransactionsSheet';
+import { useFeedback } from './AppFeedback';
 
 interface CreditCardsViewProps {
   userId: number;
@@ -60,8 +61,8 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   totalBankBalance,
   onRefresh,
 }) => {
+  const { showToast, confirm } = useFeedback();
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Overall Monthly CC Cap Modal
@@ -144,7 +145,6 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   const handleSaveCap = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
     const val = Number(capInput || 0);
     if (!Number.isFinite(val) || val < 0) {
       setError('Monthly credit card budget must be zero or positive.');
@@ -158,10 +158,10 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         body: JSON.stringify({ monthly_budget: roundMoney(val) }),
       });
       setCapModalOpen(false);
-      setSuccess(
+      showToast(
         val > 0
-          ? `Overall credit card monthly cap set to ${formatINR(val)}.`
-          : 'Overall credit card monthly cap cleared.'
+          ? `Overall credit card monthly cap set to ${formatINR(val)}`
+          : 'Overall credit card monthly cap cleared'
       );
       await onRefresh();
     } catch (err) {
@@ -174,7 +174,6 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   const handleSaveCard = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
 
     const payload = {
       card_name: cardName.trim(),
@@ -195,13 +194,13 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
           method: 'PUT',
           body: JSON.stringify(payload),
         });
-        setSuccess(`Updated ${payload.card_name}.`);
+        showToast(`Updated ${payload.card_name}`);
       } else {
         await apiFetch('/api/credit-cards', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        setSuccess(`Added ${payload.card_name} credit card.`);
+        showToast(`Added ${payload.card_name}`);
       }
       setCardModalOpen(false);
       await onRefresh();
@@ -213,16 +212,21 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   };
 
   const handleDeleteCard = async (card: CreditCard) => {
-    if (!window.confirm(`Delete credit card "${card.card_name}"?`)) return;
+    const ok = await confirm({
+      title: `Delete "${card.card_name}"?`,
+      message: 'Remove this credit card from your Vault.',
+      confirmLabel: 'Delete Card',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setError(null);
-    setSuccess(null);
     try {
       setSubmitting(true);
       await apiFetch(`/api/credit-cards/${card.id}`, { method: 'DELETE' });
-      setSuccess(`Deleted ${card.card_name}.`);
+      showToast(`Deleted ${card.card_name}`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete credit card.');
+      showToast(err instanceof Error ? err.message : 'Failed to delete credit card.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -232,7 +236,6 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
     e.preventDefault();
     if (!payCard) return;
     setError(null);
-    setSuccess(null);
 
     const amount = roundMoney(Number(payAmount));
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -282,7 +285,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         notes: payNotes.trim(),
       });
       setPayCard(null);
-      setSuccess(`Saved offline! Payment of ${formatINR(amount)} will sync when back online.`);
+      showToast(`Saved offline! Payment of ${formatINR(amount)} will sync when connected`);
       await onRefresh();
       await syncManager.updatePendingCount();
     };
@@ -306,7 +309,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         body: JSON.stringify(payload),
       });
       setPayCard(null);
-      setSuccess(`Paid ${formatINR(amount)} towards ${payCard.card_name}.`);
+      showToast(`Paid ${formatINR(amount)} towards ${payCard.card_name}`);
       hapticSuccess();
       await onRefresh();
     } catch (err) {
@@ -326,24 +329,23 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
   };
 
   const handleReversePayment = async (payment: CreditCardPayment) => {
-    if (
-      !window.confirm(
-        `Reverse payment of ${formatINR(payment.amount)} for ${payment.card_name}? This restores the bank balance and card outstanding.`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Reverse card payment?',
+      message: `Reverse payment of ${formatINR(payment.amount)} for ${payment.card_name}? This restores bank balance and card outstanding.`,
+      confirmLabel: 'Reverse Payment',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setError(null);
-    setSuccess(null);
     try {
       setReversingPayId(payment.id);
       await apiFetch(`/api/credit-cards/payments/${payment.id}/reverse`, {
         method: 'POST',
       });
-      setSuccess(`Reversed payment ${payment.tx_code} (${formatINR(payment.amount)}).`);
+      showToast(`Reversed payment (${formatINR(payment.amount)})`);
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to reverse bill payment.');
+      showToast(err instanceof Error ? err.message : 'Failed to reverse bill payment.', 'error');
     } finally {
       setReversingPayId(null);
     }
@@ -359,13 +361,6 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{success}</span>
         </div>
       )}
 
@@ -780,7 +775,7 @@ export const CreditCardsView: React.FC<CreditCardsViewProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 truncate">
-                    {formatDateShort(p.payment_date)} • {p.tx_code}
+                    {formatDateShort(p.payment_date)}
                     {p.notes ? ` • ${p.notes}` : ''}
                   </div>
                 </div>

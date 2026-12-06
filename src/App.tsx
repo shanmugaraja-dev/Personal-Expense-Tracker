@@ -21,6 +21,7 @@ import {
   apiFetch,
   formatINR,
   getAuthToken,
+  roundMoney,
   setAuthToken,
   setUnauthorizedHandler,
 } from './lib/format';
@@ -338,6 +339,135 @@ export default function App() {
     }
   }, [applyBootstrapData]);
 
+  const handleMutationRefresh = useCallback(async (): Promise<void> => {
+    invalidateDataCaches();
+    setRefreshNonce((n) => n + 1);
+    await loadBootstrap(undefined, true);
+  }, [loadBootstrap]);
+
+  // 0ms Cash Flow period switch using cached transactions (or lightweight /api/period-summary fallback)
+  const switchDashboardMonth = useCallback(
+    async (monthParam: string): Promise<void> => {
+      const current = bootstrapRef.current;
+      const userId = current?.user?.id;
+      if (!current || !userId) {
+        await loadBootstrap(monthParam);
+        return;
+      }
+
+      setSelectedDashboardMonth(monthParam);
+      selectedDashboardMonthRef.current = monthParam;
+
+      const monthCached = getCachedBootstrapMonth(userId, monthParam);
+      if (monthCached) {
+        setBootstrap(monthCached);
+        bootstrapRef.current = monthCached;
+        return;
+      }
+
+      const fullTxCache = getCachedTransactions(userId);
+      if (fullTxCache) {
+        const isAll = monthParam === 'all';
+        const periodTxs = fullTxCache.transactions.filter((tx) => isAll || tx.month === monthParam);
+        let periodIncome = 0;
+        let periodExpenses = 0;
+        const catTotals = new Map<number, number>();
+        let ccMonthSpent = 0;
+        const targetCcMonth = isAll ? new Date().toISOString().slice(0, 7) : monthParam;
+
+        for (const tx of fullTxCache.transactions) {
+          if (isAll || tx.month === monthParam) {
+            if (tx.tx_type === 'income') {
+              periodIncome = roundMoney(periodIncome + Number(tx.amount || 0));
+            } else if (tx.tx_type === 'expense') {
+              const pers = Number(tx.personal_amount ?? tx.amount ?? 0);
+              periodExpenses = roundMoney(periodExpenses + pers);
+              if (tx.category_id) {
+                catTotals.set(tx.category_id, roundMoney((catTotals.get(tx.category_id) || 0) + pers));
+              }
+            }
+          }
+          if (tx.tx_type === 'expense' && tx.credit_card_id && tx.month === targetCcMonth) {
+            ccMonthSpent = roundMoney(ccMonthSpent + Number(tx.amount || 0));
+          }
+        }
+
+        const periodNet = roundMoney(periodIncome - periodExpenses);
+        const savingsRate =
+          periodIncome > 0 ? Math.round(((periodIncome - periodExpenses) / periodIncome) * 100) : 0;
+
+        const nextData: BootstrapData = {
+          ...current,
+          categories: current.categories.map((c) => ({
+            ...c,
+            spent_in_period: isAll ? c.spent_amount : catTotals.get(c.id) || 0,
+          })),
+          creditCardSummary: current.creditCardSummary
+            ? {
+                ...current.creditCardSummary,
+                overallMonthSpent: ccMonthSpent,
+                overallBudgetRemaining: roundMoney(
+                  current.creditCardSummary.overallMonthlyBudget - ccMonthSpent
+                ),
+                overallBudgetPct:
+                  current.creditCardSummary.overallMonthlyBudget > 0
+                    ? Math.round((ccMonthSpent / current.creditCardSummary.overallMonthlyBudget) * 100)
+                    : 0,
+              }
+            : undefined,
+          periodSummary: {
+            selectedMonth: monthParam,
+            availableMonths: current.periodSummary?.availableMonths || fullTxCache.months || [],
+            periodIncome,
+            periodExpenses,
+            periodNet,
+            savingsRate,
+          },
+          recentTransactions: periodTxs.slice(0, 15),
+        };
+        setCachedBootstrapMonth(userId, monthParam, nextData);
+        setBootstrap(nextData);
+        bootstrapRef.current = nextData;
+        return;
+      }
+
+      try {
+        const res = await apiFetch<{
+          selectedMonth: string;
+          periodIncome: number;
+          periodExpenses: number;
+          periodNet: number;
+          savingsRate: number;
+          categoryTotals: Record<number, number>;
+        }>(`/api/period-summary?month=${encodeURIComponent(monthParam)}`);
+        const latest = bootstrapRef.current;
+        if (!latest || selectedDashboardMonthRef.current !== monthParam) return;
+        const isAll = res.selectedMonth === 'all';
+        const nextData: BootstrapData = {
+          ...latest,
+          categories: latest.categories.map((c) => ({
+            ...c,
+            spent_in_period: isAll ? c.spent_amount : res.categoryTotals[c.id] || 0,
+          })),
+          periodSummary: {
+            selectedMonth: res.selectedMonth,
+            availableMonths: latest.periodSummary?.availableMonths || [],
+            periodIncome: res.periodIncome,
+            periodExpenses: res.periodExpenses,
+            periodNet: res.periodNet,
+            savingsRate: res.savingsRate,
+          },
+        };
+        setCachedBootstrapMonth(userId, res.selectedMonth, nextData);
+        setBootstrap(nextData);
+        bootstrapRef.current = nextData;
+      } catch {
+        await loadBootstrap(monthParam, true);
+      }
+    },
+    [loadBootstrap]
+  );
+
   // Background Network Sync & Offline Status
   const {
     isOnline,
@@ -348,7 +478,7 @@ export default function App() {
     syncNow,
     discardSyncItem,
     discardAllSyncItems,
-  } = useNetworkSync(loadBootstrap);
+  } = useNetworkSync(handleMutationRefresh);
 
   const handleSyncButtonClick = async () => {
     await syncNow();
@@ -453,7 +583,7 @@ export default function App() {
       void import('./components/TransactionHistoryView');
       void import('./components/MonthlyReportsView');
       void import('./components/QuickAddModal');
-    }, 50);
+    }, 20);
     return () => window.clearTimeout(timer);
   }, [token, bootstrap, widgetMode, isOnline]);
 
@@ -1011,8 +1141,13 @@ export default function App() {
                 setActivePage('vault');
                 pushRouteState({ page: 'vault', vaultTab: 'splits' });
               }}
-              onMonthChange={(m) => { void loadBootstrap(m); }}
-              onRefresh={loadBootstrap}
+              onAddExpenseToTag={(tid) => {
+                setPreselectedTrackerId(tid);
+                setQuickAddTab('expense');
+                setQuickAddOpen(true);
+              }}
+              onMonthChange={(m) => { void switchDashboardMonth(m); }}
+              onRefresh={handleMutationRefresh}
             />
           )}
           <Suspense
@@ -1040,7 +1175,7 @@ export default function App() {
                   if (nextTab !== 'trackers') setVaultTrackerId(null);
                   pushRouteState({ page: 'vault', vaultTab: nextTab });
                 }}
-                onRefresh={loadBootstrap}
+                onRefresh={handleMutationRefresh}
                 onOpenTransfer={() => openQuickAdd('transfer')}
                 onAddExpenseToTracker={(tid) => {
                   setPreselectedTrackerId(tid);
@@ -1058,14 +1193,14 @@ export default function App() {
                 trackers={bootstrap.trackers ?? []}
                 splitContacts={bootstrap.splitContacts ?? []}
                 refreshNonce={refreshNonce}
-                onRefreshBootstrap={loadBootstrap}
+                onRefreshBootstrap={handleMutationRefresh}
               />
             )}
             {activePage === 'reports' && (
               <MonthlyReportsView
                 userId={bootstrap.user.id}
                 refreshNonce={refreshNonce}
-                onRefreshBootstrap={loadBootstrap}
+                onRefreshBootstrap={handleMutationRefresh}
               />
             )}
             {/* Backward compatibility */}
@@ -1073,13 +1208,13 @@ export default function App() {
               <BankAccountsView
                 bankAccounts={bootstrap.bankAccounts}
                 totalBankBalance={bootstrap.totals.totalBankBalance}
-                onRefresh={loadBootstrap}
+                onRefresh={handleMutationRefresh}
               />
             )}
             {activePage === 'categories' && (
               <CategoriesView
                 categories={bootstrap.categories}
-                onRefresh={loadBootstrap}
+                onRefresh={handleMutationRefresh}
               />
             )}
           </Suspense>
@@ -1105,7 +1240,7 @@ export default function App() {
             preselectedCategoryId={preselectedCategoryId}
             preselectedTrackerId={preselectedTrackerId}
             initialTab={quickAddTab}
-            onSuccess={loadBootstrap}
+            onSuccess={handleMutationRefresh}
           />
         </Suspense>
       )}

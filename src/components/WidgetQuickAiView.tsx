@@ -133,7 +133,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
         credit_card_id: it.credit_card_id ?? null,
         description: it.description,
         source: it.source,
-        notes: 'Recorded via Mobile AI Widget',
+        notes: it.notes || '',
       }));
 
       const expCount = parsedItems.filter((i) => i.type !== 'income').length;
@@ -188,7 +188,7 @@ export const WidgetQuickAiView: React.FC<WidgetQuickAiViewProps> = ({
           credit_card_id: it.credit_card_id ?? null,
           description: it.description,
           source: it.source,
-          notes: 'Recorded via Mobile AI Widget',
+          notes: it.notes || '',
         }));
         await enqueueSyncItem({
           endpoint: '/api/expenses/batch',

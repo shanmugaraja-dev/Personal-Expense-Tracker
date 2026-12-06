@@ -233,7 +233,7 @@ export const AddMoneyView: React.FC<AddMoneyViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            {editingIncome ? `Edit Income (${editingIncome.tx_code})` : 'Add Money (Income & Allocation)'}
+            {editingIncome ? 'Edit Income' : 'Add Money (Income & Allocation)'}
           </h2>
           <p className="text-sm text-slate-500">
             Record incoming money to a bank account and distribute across your spending or savings categories.

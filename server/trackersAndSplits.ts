@@ -1442,4 +1442,33 @@ export function registerTrackerAndSplitRoutes(
 
   app.delete('/api/splits/settlements/:id', requireAuth, handleReverseSettlement);
   app.post('/api/splits/settlements/:id/reverse', requireAuth, handleReverseSettlement);
+
+  // Rename or merge a friend contact across all split & settlement records
+  app.post('/api/splits/rename-person', requireAuth, async (req: AuthReq, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const oldName = typeof req.body.old_name === 'string' ? req.body.old_name.trim() : '';
+      const newName = typeof req.body.new_name === 'string' ? req.body.new_name.trim() : '';
+      if (!oldName || !newName) {
+        throw new RouteHttpError(400, 'Both old_name and new_name are required.');
+      }
+      if (newName.length > 60) {
+        throw new RouteHttpError(400, 'Friend name cannot exceed 60 characters.');
+      }
+      const now = new Date().toISOString();
+      const r = await db.run(
+        `UPDATE expense_splits
+         SET person_name = ?, updated_at = ?
+         WHERE user_id = ? AND LOWER(TRIM(person_name)) = LOWER(TRIM(?))`,
+        newName,
+        now,
+        userId,
+        oldName
+      );
+      res.json({ success: true, updatedCount: Number(r.changes || 0) });
+    } catch (err) {
+      handleRouteErr(res, err, 'Failed to update friend name.');
+    }
+  });
 }

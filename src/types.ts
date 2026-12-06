@@ -496,11 +496,12 @@ export interface MonthlyReportResponse {
 
 export interface AiParsedExpenseItem {
   id: string;
-  type?: 'expense' | 'income';
+  type?: 'expense' | 'income' | 'settlement';
   description: string;
   amount: number;
   personal_amount?: number;
   split_mode?: SplitMode;
+  split_direction?: SplitDirection;
   splits?: ExpenseSplitInput[];
   tracker_id?: number | null;
   tracker_name?: string;
@@ -509,6 +510,7 @@ export interface AiParsedExpenseItem {
   category_remaining?: number;
   source?: string;
   subcategory?: string;
+  notes?: string;
   payment_method?: 'BANK' | 'CREDIT_CARD' | 'FRIEND_PAID';
   bank_account_id: number;
   bank_name: string;

@@ -182,7 +182,7 @@ export const AddExpenseView: React.FC<AddExpenseViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">
-            {editingExpense ? `Edit Expense (${editingExpense.tx_code})` : 'Add Expense'}
+            {editingExpense ? 'Edit Expense' : 'Add Expense'}
           </h2>
           <p className="text-sm text-slate-500">
             Spending deducts from both the selected category balance and the selected bank account balance.

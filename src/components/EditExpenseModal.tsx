@@ -142,14 +142,9 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
     >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 text-[11px] font-bold rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 font-mono-num">
-              {expense.tx_code}
-            </span>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Edit Expense
-            </h3>
-          </div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+            Edit Expense
+          </h3>
           <button
             type="button"
             onClick={onClose}
@@ -273,10 +268,10 @@ export const EditExpenseModal: React.FC<EditExpenseModalProps> = ({
           {trackers.length > 0 && (
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Collection (Optional)
+                Tag (Optional)
               </label>
               <AppSelect
-                title="Collection"
+                title="Tag"
                 value={trackerId ? String(trackerId) : ''}
                 onChange={(val) => setTrackerId(val ? Number(val) : null)}
                 options={[

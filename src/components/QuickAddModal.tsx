@@ -6,7 +6,6 @@ import {
   Sparkles,
   ArrowLeftRight,
   AlertCircle,
-  CheckCircle2,
   Loader2,
   Calendar,
   Building2,
@@ -20,9 +19,9 @@ import {
   Pencil,
   Users,
   ArrowDownUp,
-  FolderKanban,
 } from 'lucide-react';
 import { AppSelect, type AppSelectGroup } from './AppSelect';
+import { useFeedback } from './AppFeedback';
 import type {
   BankAccount,
   CategorySummary,
@@ -87,20 +86,19 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   initialTab = 'ai',
   onSuccess,
 }) => {
+  const { showToast } = useFeedback();
   const [activeTab, setActiveTab] = useState<'ai' | 'expense' | 'income' | 'transfer'>(initialTab);
 
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
       setError(null);
-      setSuccess(null);
     }
   }, [isOpen, initialTab]);
 
   // Shared state
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   const todayStr = useMemo(() => todayISO(), []);
   const yesterdayStr = useMemo(() => getYesterdayISO(), []);
@@ -155,7 +153,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     try {
       const res = await apiFetch<{ tracker: ExpenseTracker | null }>('/api/trackers', {
         method: 'POST',
-        body: JSON.stringify({ name: trimmed, kind: 'trip' }),
+        body: JSON.stringify({ name: trimmed, kind: 'custom' }),
       });
       if (res.tracker) {
         setLocalTrackers((prev) => [res.tracker!, ...prev]);
@@ -164,7 +162,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setQuickTrackerName('');
       setCreatingQuickTracker(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create collection.');
+      setError(err instanceof Error ? err.message : 'Failed to create tag.');
     }
   };
 
@@ -232,7 +230,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const handleCreateExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
 
     if (parsedExpAmount <= 0) {
       setError('Please enter a valid expense amount.');
@@ -318,7 +315,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         month: expDate.slice(0, 7),
       });
       await syncManager.updatePendingCount();
-      setSuccess(`Saved offline! Will sync automatically when connected.`);
+      showToast('Saved offline! Will sync when connected.', 'info');
     };
 
     setSubmitting(true);
@@ -330,7 +327,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           method: 'POST',
           body: JSON.stringify(expensePayload),
         });
-        setSuccess(`Expense of ${formatINR(parsedExpAmount)} recorded.`);
+        showToast(`Expense of ${formatINR(parsedExpAmount)} recorded.`);
       }
 
       setExpAmount('');
@@ -340,20 +337,16 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setExpPersonalAmount(0);
       setExpSplits([]);
       hapticSuccess();
+      onClose();
       await onSuccess();
-      setTimeout(() => {
-        onClose();
-      }, 700);
     } catch (err: any) {
       if (isNetworkError(err)) {
         await saveExpenseOffline();
         setExpAmount('');
         setExpDescription('');
         setExpNotes('');
+        onClose();
         await onSuccess();
-        setTimeout(() => {
-          onClose();
-        }, 700);
       } else {
         setError(err instanceof Error ? err.message : 'Failed to record expense.');
       }
@@ -389,7 +382,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const handleCreateIncome = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
 
     if (parsedIncAmount <= 0) {
       setError('Please enter a valid income amount.');
@@ -427,7 +419,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         month: incDate.slice(0, 7),
       });
       await syncManager.updatePendingCount();
-      setSuccess(`Income saved offline! Will sync automatically when connected.`);
+      showToast('Income saved offline! Will sync when connected.', 'info');
     };
 
     setSubmitting(true);
@@ -439,25 +431,21 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           method: 'POST',
           body: JSON.stringify(incomePayload),
         });
-        setSuccess(`Income of ${formatINR(parsedIncAmount)} credited.`);
+        showToast(`Income of ${formatINR(parsedIncAmount)} credited.`);
       }
 
       setIncAmount('');
       setIncNotes('');
       hapticSuccess();
+      onClose();
       await onSuccess();
-      setTimeout(() => {
-        onClose();
-      }, 700);
     } catch (err: any) {
       if (isNetworkError(err)) {
         await saveIncomeOffline();
         setIncAmount('');
         setIncNotes('');
+        onClose();
         await onSuccess();
-        setTimeout(() => {
-          onClose();
-        }, 700);
       } else {
         setError(err instanceof Error ? err.message : 'Failed to add income.');
       }
@@ -477,7 +465,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const AI_SAMPLE_PROMPTS = [
     'tea 20, metro 45',
     'dinner 900 split 3 with Rahul, Priya',
-    'petrol 500 yesterday via HDFC',
+    'rahul returned 500 to hdfc',
     'salary 75000',
   ];
 
@@ -535,14 +523,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     const sig = `${trimmed}|${todayStr}`;
     if (lastAiParseRef.current && lastAiParseRef.current.sig === sig && lastAiParseRef.current.items.length > 0) {
       setError(null);
-      setSuccess(null);
       setParsedAiItems(lastAiParseRef.current.items);
       return;
     }
 
     setAiParsing(true);
     setError(null);
-    setSuccess(null);
 
     try {
       const today = new Date();
@@ -581,10 +567,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     if (parsedAiItems.length === 0) return;
     setSubmitting(true);
     setError(null);
-    setSuccess(null);
 
-    const payload: BatchExpensePayloadItem[] = parsedAiItems.map((it) => ({
-      type: it.type || (it.source ? 'income' : 'expense'),
+    const settlementItems = parsedAiItems.filter((it) => it.type === 'settlement');
+    const txItems = parsedAiItems.filter((it) => it.type !== 'settlement');
+
+    const payload: BatchExpensePayloadItem[] = txItems.map((it) => ({
+      type: it.type === 'income' || (!it.type && it.source) ? 'income' : 'expense',
       amount: it.amount,
       personal_amount: it.personal_amount,
       split_mode: it.split_mode,
@@ -603,10 +591,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       credit_card_id: it.credit_card_id ?? null,
       expense_date: it.expense_date,
       description: it.description || '',
-      notes: 'AI Quick Entry',
+      notes: (it.notes || '').trim(),
     }));
 
     const saveAiOffline = async () => {
+      if (settlementItems.length > 0) {
+        setError('Split settlements require an online connection to reconcile friend balances.');
+        return;
+      }
       await enqueueSyncItem({
         endpoint: '/api/expenses/batch',
         method: 'POST',
@@ -644,13 +636,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         }
       }
       await syncManager.updatePendingCount();
-      setSuccess(`Saved ${payload.length} item(s) offline! Will sync automatically when connected.`);
+      showToast(`Saved ${payload.length} item(s) offline! Will sync when connected.`, 'info');
       setParsedAiItems([]);
       setAiText('');
       lastAiParseRef.current = null;
       hapticSuccess();
+      onClose();
       void onSuccess();
-      setTimeout(() => onClose(), 650);
     };
 
     try {
@@ -659,25 +651,48 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         return;
       }
 
-      const res = await apiFetch<{
-        success: boolean;
-        createdCount: number;
-        totalAmount: number;
-        transactions: any[];
-      }>('/api/expenses/batch', {
-        method: 'POST',
-        body: JSON.stringify({ items: payload }),
-      });
+      let totalCreated = 0;
+      let totalAmount = 0;
 
-      setSuccess(`Saved ${res.createdCount} item(s) totaling ${formatINR(res.totalAmount)}.`);
+      if (payload.length > 0) {
+        const res = await apiFetch<{
+          success: boolean;
+          createdCount: number;
+          totalAmount: number;
+          transactions: any[];
+        }>('/api/expenses/batch', {
+          method: 'POST',
+          body: JSON.stringify({ items: payload }),
+        });
+        totalCreated += res.createdCount;
+        totalAmount += res.totalAmount;
+      }
+
+      for (const st of settlementItems) {
+        const friendName = st.splits?.[0]?.person_name?.trim() || st.description?.trim() || '';
+        const settlementRes = await apiFetch<{ settled: number }>('/api/splits/settle-person', {
+          method: 'POST',
+          body: JSON.stringify({
+            person_name: friendName,
+            direction: st.split_direction === 'PAYABLE' ? 'PAYABLE' : 'RECEIVABLE',
+            amount: st.amount,
+            settlement_date: st.expense_date || todayISO(),
+            bank_account_id: st.credit_card_id ? null : st.bank_account_id,
+            credit_card_id: st.credit_card_id ?? null,
+            notes: (st.notes || '').trim(),
+          }),
+        });
+        totalCreated += 1;
+        totalAmount += Number(settlementRes.settled ?? st.amount ?? 0);
+      }
+
+      showToast(`Saved ${totalCreated} item(s) totaling ${formatINR(totalAmount)}.`);
       setParsedAiItems([]);
       setAiText('');
       lastAiParseRef.current = null;
       hapticSuccess();
-      void onSuccess();
-      setTimeout(() => {
-        onClose();
-      }, 350);
+      onClose();
+      await onSuccess();
     } catch (err) {
       if (isNetworkError(err)) {
         await saveAiOffline();
@@ -704,7 +719,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const handleCreateTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    setSuccess(null);
 
     if (parsedTransferAmount <= 0) {
       setError('Please enter a valid transfer amount.');
@@ -737,7 +751,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         amount: parsedTransferAmount,
       });
       await syncManager.updatePendingCount();
-      setSuccess(`Transfer saved offline! Will sync automatically when connected.`);
+      showToast('Transfer saved offline! Will sync when connected.', 'info');
     };
 
     setSubmitting(true);
@@ -749,25 +763,21 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           method: 'POST',
           body: JSON.stringify(transferPayload),
         });
-        setSuccess(`Transferred ${formatINR(parsedTransferAmount)} successfully.`);
+        showToast(`Transferred ${formatINR(parsedTransferAmount)} successfully.`);
       }
 
       setTransferAmount('');
       setTransferNotes('');
       hapticSuccess();
+      onClose();
       await onSuccess();
-      setTimeout(() => {
-        onClose();
-      }, 700);
     } catch (err: any) {
       if (isNetworkError(err)) {
         await saveTransferOffline();
         setTransferAmount('');
         setTransferNotes('');
+        onClose();
         await onSuccess();
-        setTimeout(() => {
-          onClose();
-        }, 700);
       } else {
         setError(err instanceof Error ? err.message : 'Failed to execute transfer.');
       }
@@ -914,13 +924,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 flex items-start gap-2 text-xs text-red-700 dark:text-red-300 animate-in fade-in">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
-            </div>
-          )}
-
-          {success && (
-            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{success}</span>
             </div>
           )}
 
@@ -1099,8 +1102,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                           : 'bg-[#ede9df]/70 dark:bg-slate-800 border-[#d9d2c5] dark:border-slate-700 text-slate-600 dark:text-slate-300'
                       }`}
                     >
-                      <FolderKanban className="w-3.5 h-3.5 shrink-0" />
-                      <span>{selectedCol ? selectedCol.name : '+ Collection'}</span>
+                      <Tag className="w-3.5 h-3.5 shrink-0" />
+                      <span>{selectedCol ? selectedCol.name : '+ Tag'}</span>
                     </button>
                   );
                 })()}
@@ -1133,18 +1136,18 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       : 'bg-[#ede9df]/70 dark:bg-slate-800 border-[#d9d2c5] dark:border-slate-700 text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <span>{showExpAdvanced ? 'Hide Notes' : '+ Notes / Tag'}</span>
+                  <span>{showExpAdvanced ? 'Hide Details' : '+ Subcategory / Notes'}</span>
                   {showExpAdvanced ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
               </div>
 
-              {/* Optional Collection Selector */}
+              {/* Optional Tag Selector */}
               {(showCollectionPicker || expTrackerId !== null) && (
                 <div className="p-3 rounded-2xl bg-[#fcfbf8] dark:bg-slate-800/40 border border-[#d9d2c5] dark:border-slate-700/80 space-y-2">
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300">
                     <span className="flex items-center gap-1.5">
                       <Tag className="w-3.5 h-3.5 text-indigo-500" />
-                      <span>Collection</span>
+                      <span>Tag</span>
                     </span>
                     {!creatingQuickTracker && (
                       <button
@@ -1249,7 +1252,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   />
                   <input
                     type="text"
-                    placeholder="Notes / Tags"
+                    placeholder="Optional notes"
                     value={expNotes}
                     onChange={(e) => setExpNotes(e.target.value)}
                     className="w-full px-3 py-2 text-xs bg-[#fcfbf8] dark:bg-slate-800/60 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
@@ -1623,8 +1626,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
                   <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
                     {parsedAiItems.map((item, idx) => {
-                      const isIncome = item.type === 'income' || Boolean(item.source);
+                      const isSettlement = item.type === 'settlement';
+                      const isIncome = !isSettlement && (item.type === 'income' || Boolean(item.source));
                       const isEditing = editingAiIdx === idx;
+                      const friendName = item.splits?.[0]?.person_name || 'Friend';
                       const accountKey = item.credit_card_id
                         ? `card:${item.credit_card_id}`
                         : `bank:${item.bank_account_id}`;
@@ -1632,7 +1637,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         <div
                           key={idx}
                           className={`p-3 rounded-2xl border text-xs space-y-2 ${
-                            isIncome
+                            isSettlement
+                              ? 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800/60'
+                              : isIncome
                               ? 'bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60'
                               : 'bg-[#fcfbf8] dark:bg-slate-800/70 border-[#d9d2c5] dark:border-slate-700'
                           }`}
@@ -1642,36 +1649,47 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                               <div className="font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
                                 <span
                                   className={`text-[10px] uppercase font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                                    isIncome
+                                    isSettlement
+                                      ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-300'
+                                      : isIncome
                                       ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
                                       : 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-300'
                                   }`}
                                 >
-                                  {isIncome ? 'Income' : 'Expense'}
+                                  {isSettlement ? 'Settle' : isIncome ? 'Income' : 'Expense'}
                                 </span>
                                 <span className="truncate">
-                                  {item.description || (isIncome ? item.source : 'Expense')}
+                                  {item.description || (isSettlement ? `Settle with ${friendName}` : isIncome ? item.source : 'Expense')}
                                 </span>
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5 flex-wrap">
                                 <span>
-                                  {isIncome ? item.source || 'Income' : item.category_name} •{' '}
-                                  {!isIncome && item.payment_method === 'FRIEND_PAID'
-                                    ? `${item.splits?.[0]?.person_name || 'Friend'} paid`
-                                    : !isIncome && item.credit_card_id
-                                    ? item.card_name || 'Card'
-                                    : item.bank_name}
+                                  {isSettlement
+                                    ? `${
+                                        item.split_direction === 'PAYABLE'
+                                          ? `Paid ${friendName}`
+                                          : `${friendName} settled`
+                                      } • ${item.credit_card_id ? item.card_name || 'Card' : item.bank_name}`
+                                    : `${isIncome ? item.source || 'Income' : `${item.category_name}${item.subcategory ? ` (${item.subcategory})` : ''}`} • ${
+                                        !isIncome && item.payment_method === 'FRIEND_PAID'
+                                          ? `${friendName} paid`
+                                          : !isIncome && item.credit_card_id
+                                          ? item.card_name || 'Card'
+                                          : item.bank_name
+                                      }`}
                                 </span>
-                                {!isIncome && item.tracker_name && (
+                                {!isIncome && !isSettlement && item.tracker_name && (
                                   <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-semibold text-[10px]">
                                     {item.tracker_name}
                                   </span>
                                 )}
-                                {!isIncome && item.split_mode && item.split_mode !== 'NONE' && (
+                                {!isIncome && !isSettlement && item.split_mode && item.split_mode !== 'NONE' && (
                                   <span className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-semibold text-[10px]">
                                     {item.split_mode === 'FRIEND_PAID'
-                                      ? `Owe ${item.splits?.[0]?.person_name || 'Friend'}`
-                                      : `Yours ${formatINR(item.personal_amount ?? item.amount)} • Split`}
+                                      ? `Owe ${friendName}`
+                                      : `Yours ${formatINR(item.personal_amount ?? item.amount)} • ${
+                                          item.splits?.map((sp) => sp.person_name).join(', ') || 'Split'
+                                        }`}
                                   </span>
                                 )}
                                 <span className="text-slate-600 dark:text-slate-300 font-mono-num">
@@ -1682,12 +1700,22 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                             <div className="flex items-center gap-1 shrink-0">
                               <span
                                 className={`font-bold font-mono-num mr-1 ${
-                                  isIncome
+                                  isSettlement
+                                    ? item.split_direction === 'PAYABLE'
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-emerald-600 dark:text-emerald-400'
+                                    : isIncome
                                     ? 'text-emerald-600 dark:text-emerald-400'
                                     : 'text-rose-600 dark:text-rose-400'
                                 }`}
                               >
-                                {isIncome ? '+' : '-'}
+                                {isSettlement
+                                  ? item.split_direction === 'PAYABLE'
+                                    ? '-'
+                                    : '+'
+                                  : isIncome
+                                  ? '+'
+                                  : '-'}
                                 {formatINR(item.amount)}
                               </span>
                               <button
@@ -1744,7 +1772,19 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                                 onChange={(e) => handleUpdateAiItem(idx, { expense_date: e.target.value })}
                                 className="px-2.5 py-1.5 text-xs font-mono-num bg-[#ede9df]/70 dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
                               />
-                              {isIncome ? (
+                              {isSettlement ? (
+                                <input
+                                  type="text"
+                                  value={item.splits?.[0]?.person_name || ''}
+                                  onChange={(e) =>
+                                    handleUpdateAiItem(idx, {
+                                      splits: [{ person_name: e.target.value, split_amount: item.amount }],
+                                    })
+                                  }
+                                  placeholder="Friend name"
+                                  className="px-2.5 py-1.5 text-xs bg-[#ede9df]/70 dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                                />
+                              ) : isIncome ? (
                                 <AppSelect
                                   title="Source"
                                   value={item.source || availableIncomeSources[0] || 'Salary'}
@@ -1752,12 +1792,21 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                                   options={availableIncomeSources.map((s) => ({ value: s, label: s }))}
                                 />
                               ) : (
-                                <AppSelect
-                                  title="Category"
-                                  value={String(item.category_id || categories[0]?.id || 1)}
-                                  onChange={(val) => handleUpdateAiItem(idx, { category_id: Number(val) })}
-                                  options={categories.map((c) => ({ value: String(c.id), label: c.name }))}
-                                />
+                                <>
+                                  <AppSelect
+                                    title="Category"
+                                    value={String(item.category_id || categories[0]?.id || 1)}
+                                    onChange={(val) => handleUpdateAiItem(idx, { category_id: Number(val) })}
+                                    options={categories.map((c) => ({ value: String(c.id), label: c.name }))}
+                                  />
+                                  <input
+                                    type="text"
+                                    value={item.subcategory || ''}
+                                    onChange={(e) => handleUpdateAiItem(idx, { subcategory: e.target.value })}
+                                    placeholder="Subcategory"
+                                    className="px-2.5 py-1.5 text-xs bg-[#ede9df]/70 dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+                                  />
+                                </>
                               )}
                               {item.payment_method !== 'FRIEND_PAID' && (
                                 <AppSelect
@@ -1788,18 +1837,38 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                                   }
                                 />
                               )}
-                              {!isIncome && activeTrackers.length > 0 && (
+                              {!isIncome && !isSettlement && activeTrackers.length > 0 && (
                                 <AppSelect
-                                  title="Collection"
+                                  title="Tag"
                                   value={item.tracker_id ? String(item.tracker_id) : ''}
                                   onChange={(val) =>
                                     handleUpdateAiItem(idx, { tracker_id: val ? Number(val) : null })
                                   }
                                   options={[
-                                    { value: '', label: 'No Collection' },
+                                    { value: '', label: 'No Tag' },
                                     ...activeTrackers.map((t) => ({ value: String(t.id), label: t.name })),
                                   ]}
                                 />
+                              )}
+                              {!isIncome && !isSettlement && item.splits && item.splits.length > 0 && (
+                                <div className="col-span-2 flex flex-wrap items-center gap-1.5 pt-1">
+                                  <span className="text-[11px] font-semibold text-slate-500">Friends:</span>
+                                  {item.splits.map((sp, spIdx) => (
+                                    <input
+                                      key={spIdx}
+                                      type="text"
+                                      value={sp.person_name}
+                                      onChange={(e) => {
+                                        const nextSplits = (item.splits || []).map((row, rIdx) =>
+                                          rIdx === spIdx ? { ...row, person_name: e.target.value } : row
+                                        );
+                                        handleUpdateAiItem(idx, { splits: nextSplits });
+                                      }}
+                                      placeholder="Friend"
+                                      className="w-24 px-2 py-1 text-[11px] font-medium bg-[#ede9df]/70 dark:bg-slate-900 border border-[#d9d2c5] dark:border-slate-700 rounded-lg text-slate-900 dark:text-white outline-none"
+                                    />
+                                  ))}
+                                </div>
                               )}
                             </div>
                           )}

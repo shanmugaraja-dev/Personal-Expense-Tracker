@@ -7,7 +7,6 @@ import {
   Trash2,
   X,
   AlertCircle,
-  CheckCircle2,
   Filter,
   CreditCard as CreditCardIcon,
 } from 'lucide-react';
@@ -43,6 +42,8 @@ import {
 import { BottomSheetModal } from './BottomSheetModal';
 import { EditExpenseModal } from './EditExpenseModal';
 import { EditIncomeModal } from './EditIncomeModal';
+import { useFeedback } from './AppFeedback';
+import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 
 interface TransactionHistoryViewProps {
   userId: number;
@@ -135,10 +136,10 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
   useBackHandler(Boolean(confirmDeleteTx), () => setConfirmDeleteTx(null));
   useBackHandler(Boolean(editingTx), () => setEditingTx(null));
 
+  const { showToast } = useFeedback();
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
-  const [visibleLimit, setVisibleLimit] = useState<number>(60);
+  const [visibleLimit, setVisibleLimit] = useState<number>(50);
 
   const loadAllTransactions = useCallback(
     async (forceRefresh = false) => {
@@ -295,7 +296,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
   const handleDelete = async (tx: UnifiedTransaction) => {
     setError(null);
-    setSuccess(null);
     setDeleting(true);
     try {
       const endpoint =
@@ -312,15 +312,15 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       invalidateDataCaches();
       setConfirmDeleteTx(null);
       setSelectedTx(null);
-      setSuccess(
+      showToast(
         tx.tx_type === 'cc_payment' || tx.tx_type === 'split_settlement'
-          ? `Reversed ${tx.tx_code} successfully.`
-          : `Deleted ${tx.tx_code} successfully.`
+          ? 'Transaction reversed'
+          : 'Transaction deleted'
       );
       await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
     } catch (err) {
       setConfirmDeleteTx(null);
-      setError(err instanceof Error ? err.message : 'Failed to delete transaction.');
+      showToast(err instanceof Error ? err.message : 'Failed to delete transaction.', 'error');
     } finally {
       setDeleting(false);
     }
@@ -445,7 +445,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
       const tr = trackers.find((t) => String(t.id) === trackerFilter);
       chips.push({
         key: 'tracker',
-        label: tr?.name || 'Collection',
+        label: tr?.name || 'Tag',
         onClear: () => setTrackerFilter(''),
       });
     }
@@ -475,13 +475,6 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
         <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {success && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{success}</span>
         </div>
       )}
 
@@ -646,13 +639,13 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
           {trackers.length > 0 && (
             <div className="min-w-0">
-              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Collection</label>
+              <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">Tag</label>
               <AppSelect
-                title="Filter by Collection"
+                title="Filter by Tag"
                 value={trackerFilter}
                 onChange={(val) => setTrackerFilter(val)}
                 options={[
-                  { value: '', label: 'All Collections' },
+                  { value: '', label: 'All Tags' },
                   ...trackers.map((t) => ({
                     value: String(t.id),
                     label: t.name,
@@ -761,38 +754,23 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                           <span className="truncate">
                             {isIncome ? `${tx.source} Income` : tx.description || tx.category_name}
                           </span>
-                          {isCardExp && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
-                              Card
-                            </span>
-                          )}
-                          {isBillPay && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold uppercase shrink-0">
-                              Bill Pay
-                            </span>
-                          )}
                           {tx.tracker_name && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-300 text-[9px] font-bold shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-indigo-100/90 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold shrink-0">
                               {tx.tracker_name}
                             </span>
                           )}
-                          {hasSplit && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[9px] font-bold uppercase shrink-0">
-                              {isFriendPaid ? 'Friend Paid' : 'Split'}
-                            </span>
-                          )}
                         </div>
-                        <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                           {isBillPay
                             ? `Bill Payment • ${tx.bank_name} → ${tx.card_name}`
                             : isSettlement
                             ? `${tx.category_name} • ${tx.credit_card_id ? tx.card_name : tx.bank_name}`
                             : isFriendPaid
-                            ? `${tx.category_name} • Paid by ${tx.splits?.[0]?.person_name || 'Friend'}`
+                            ? `${tx.category_name} • ${tx.splits?.[0]?.person_name || 'Friend'} paid`
                             : isCardExp
                             ? `${tx.category_name} • ${tx.card_name}${tx.card_last4 ? ` ••${tx.card_last4}` : ''}`
                             : `${tx.category_name || tx.source} • ${tx.bank_name}`}
-                          {hasSplit && !isFriendPaid ? ` • Paid ${formatINR(tx.amount)}` : ''}
+                          {tx.subcategory ? ` • ${tx.subcategory}` : ''}
                         </div>
                       </div>
                     </div>
@@ -811,9 +789,15 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
                           {isIncome || isSettlementIn ? '+' : isBillPay ? '' : '-'}
                           {formatINR(displayAmt)}
                         </div>
-                        <div className={`text-[11px] font-mono-num ${tx.tx_code === 'PENDING' ? 'text-amber-600 dark:text-amber-400 font-bold' : 'text-slate-400 dark:text-slate-500'}`}>
-                          {tx.tx_code === 'PENDING' ? 'Pending sync' : tx.tx_code}
-                        </div>
+                        {tx.tx_code === 'PENDING' ? (
+                          <div className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">
+                            Pending sync
+                          </div>
+                        ) : hasSplit && !isFriendPaid && Math.abs(tx.amount - displayAmt) > 0.01 ? (
+                          <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+                            of {formatINR(tx.amount)}
+                          </div>
+                        ) : null}
                       </div>
 
                       {tx.tx_code !== 'PENDING' && (
@@ -846,17 +830,12 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             </div>
           ))}
 
-          {transactions.length > visibleLimit && (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                onClick={() => setVisibleLimit((prev) => prev + 60)}
-                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-full hover:bg-[#ede9df] dark:hover:bg-slate-800 active:scale-95 transition-all"
-              >
-                Load more ({transactions.length - visibleLimit} remaining)
-              </button>
-            </div>
-          )}
+          <InfiniteScrollTrigger
+            visibleCount={visibleLimit}
+            totalCount={transactions.length}
+            onLoadMore={() => setVisibleLimit((prev) => prev + 50)}
+            label="transactions"
+          />
         </div>
       )}
 
@@ -871,7 +850,8 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
             <div className="flex items-start justify-between">
               <div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
-                  {selectedTx.tx_code} • {formatDateShort(selectedTx.date)}
+                  {formatDateShort(selectedTx.date)}
+                  {selectedTx.tx_code === 'PENDING' ? ' • Pending sync' : ''}
                 </div>
                 <h3 className="mt-1 text-base font-bold text-slate-900 dark:text-white">
                   {selectedTx.tx_type === 'income' ? `${selectedTx.source} Income` : selectedTx.description}
@@ -1001,7 +981,12 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           panelClassName="p-5 pt-1 sm:pt-5 space-y-3"
           ariaLabel="Confirm Delete"
         >
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white">Delete {confirmDeleteTx.tx_code}?</h4>
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+              {confirmDeleteTx.tx_type === 'cc_payment' || confirmDeleteTx.tx_type === 'split_settlement'
+                ? 'Reverse'
+                : 'Delete'}{' '}
+              {confirmDeleteTx.description || confirmDeleteTx.source || 'transaction'}?
+            </h4>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               This will refund or reverse {formatINR(confirmDeleteTx.amount)} and update balances across{' '}
               {confirmDeleteTx.credit_card_id
@@ -1040,7 +1025,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           onClose={() => setEditingTx(null)}
           onSuccess={async () => {
             invalidateDataCaches();
-            setSuccess(`Updated ${editingTx.tx_code}.`);
+            showToast('Expense updated');
             setEditingTx(null);
             await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
           }}
@@ -1055,7 +1040,7 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
           onClose={() => setEditingTx(null)}
           onSuccess={async () => {
             invalidateDataCaches();
-            setSuccess(`Updated ${editingTx.tx_code}.`);
+            showToast('Income updated');
             setEditingTx(null);
             await Promise.all([onRefreshBootstrap(), loadAllTransactions(true)]);
           }}

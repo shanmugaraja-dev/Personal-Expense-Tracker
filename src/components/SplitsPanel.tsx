@@ -4,22 +4,19 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   ArrowLeftRight,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   RotateCcw,
   X,
   ChevronDown,
   ChevronUp,
-  Building2,
-  CreditCard as CreditCardIcon,
+  Pencil,
 } from 'lucide-react';
 import type {
   BankAccount,
   CreditCard,
   ExpenseSplitItem,
   SplitDirection,
-  SplitOverviewSummary,
   SplitPersonSummary,
   SplitSettlementItem,
 } from '../types';
@@ -34,6 +31,8 @@ import { useBackHandler } from '../lib/backNav';
 import { hapticSuccess } from '../lib/haptics';
 import { BottomSheetModal } from './BottomSheetModal';
 import { AppSelect, type AppSelectGroup } from './AppSelect';
+import { useFeedback } from './AppFeedback';
+import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 
 interface SplitsPanelProps {
   userId: number;
@@ -116,6 +115,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
   creditCards = [],
   onRefresh,
 }) => {
+  const { showToast, confirm } = useFeedback();
   const initialCached = getCachedSplits(userId);
   const [data, setData] = useState<SplitsApiResponse | null>(initialCached);
   const [loading, setLoading] = useState(!initialCached);
@@ -125,8 +125,11 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     return pendingPeople.length === 1 ? pendingPeople[0].person_name : null;
   });
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [openItemsLimit, setOpenItemsLimit] = useState(40);
+  const [historyLimit, setHistoryLimit] = useState(40);
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
 
   // Settle Modal (supports single split OR per-person FIFO settle)
   const [settleModal, setSettleModal] = useState<{
@@ -145,6 +148,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
   const [settleNotes, setSettleNotes] = useState('');
 
   useBackHandler(Boolean(settleModal), () => setSettleModal(null));
+  useBackHandler(Boolean(renameTarget), () => setRenameTarget(null));
 
   const loadSplits = useCallback(
     async (background = false) => {
@@ -242,7 +246,6 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     const modalSnapshot = settleModal;
     const prevData = data;
     setError(null);
-    setSuccess(null);
 
     // Apply optimistic FIFO settlement update for instant 0ms response
     let remainingToApply = amt;
@@ -274,10 +277,10 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     setCachedSplits(userId, nextData);
     hapticSuccess();
     setSettleModal(null);
-    setSuccess(
+    showToast(
       modalSnapshot.direction === 'RECEIVABLE'
-        ? `Recorded ${formatINR(amt)} received from ${modalSnapshot.personName}.`
-        : `Recorded ${formatINR(amt)} paid to ${modalSnapshot.personName}.`
+        ? `Received ${formatINR(amt)} from ${modalSnapshot.personName}`
+        : `Paid ${formatINR(amt)} to ${modalSnapshot.personName}`
     );
 
     const endpoint =
@@ -303,7 +306,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     } catch (err) {
       setData(prevData);
       setCachedSplits(userId, prevData);
-      setError(err instanceof Error ? err.message : 'Failed to record settlement.');
+      showToast(err instanceof Error ? err.message : 'Failed to record settlement.', 'error');
     }
   };
 
@@ -311,16 +314,16 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     if (!data) return;
     const offset = roundMoney(Math.min(person.receivable_pending, person.payable_pending));
     if (offset <= 0) return;
-    if (
-      !window.confirm(
-        `Net off ${formatINR(offset)} between what ${person.person_name} owes you and what you owe ${person.person_name}?`
-      )
-    ) {
-      return;
-    }
+    const ok = await confirm({
+      title: `Net off with ${person.person_name}?`,
+      message: `Cancel out ${formatINR(offset)} between what ${person.person_name} owes you and what you owe back.`,
+      confirmLabel: `Net ${formatINR(offset)}`,
+      tone: 'primary',
+    });
+    if (!ok) return;
+
     const prevData = data;
     setError(null);
-    setSuccess(null);
 
     const personKey = person.person_name.trim().toLowerCase();
     let remRec = offset;
@@ -359,7 +362,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     setData(nextData);
     setCachedSplits(userId, nextData);
     hapticSuccess();
-    setSuccess(`Netted off ${formatINR(offset)} with ${person.person_name}.`);
+    showToast(`Netted off ${formatINR(offset)} with ${person.person_name}`);
 
     try {
       await apiFetch('/api/splits/net-person', {
@@ -373,7 +376,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     } catch (err) {
       setData(prevData);
       setCachedSplits(userId, prevData);
-      setError(err instanceof Error ? err.message : 'Failed to net balances.');
+      showToast(err instanceof Error ? err.message : 'Failed to net balances.', 'error');
     }
   };
 
@@ -381,12 +384,18 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     if (!data) return;
     const msg =
       item.direction === 'RECEIVABLE'
-        ? `Write off ${formatINR(item.remaining_amount)} from ${item.person_name}? This will count it as your own personal expense.`
+        ? `Write off ${formatINR(item.remaining_amount)} from ${item.person_name}? This will absorb it into your personal expense.`
         : `Mark ${formatINR(item.remaining_amount)} owed to ${item.person_name} as waived?`;
-    if (!window.confirm(msg)) return;
+    const ok = await confirm({
+      title: 'Waive balance?',
+      message: msg,
+      confirmLabel: 'Waive',
+      tone: 'amber',
+    });
+    if (!ok) return;
+
     const prevData = data;
     setError(null);
-    setSuccess(null);
 
     const nextItems = data.items.map((it) =>
       it.id === item.id ? { ...it, remaining_amount: 0, status: 'WRITTEN_OFF' as const } : it
@@ -394,7 +403,7 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     const nextData = recomputeSplitsState(nextItems, data.settlements);
     setData(nextData);
     setCachedSplits(userId, nextData);
-    setSuccess(`Closed split with ${item.person_name}.`);
+    showToast(`Closed split with ${item.person_name}`);
 
     try {
       await apiFetch(`/api/splits/${item.id}/write-off`, { method: 'POST' });
@@ -402,16 +411,22 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
     } catch (err) {
       setData(prevData);
       setCachedSplits(userId, prevData);
-      setError(err instanceof Error ? err.message : 'Failed to write off split.');
+      showToast(err instanceof Error ? err.message : 'Failed to write off split.', 'error');
     }
   };
 
   const handleReverseSettlement = async (st: SplitSettlementItem) => {
     if (!data) return;
-    if (!window.confirm(`Reverse settlement ${st.tx_code} (${formatINR(st.amount)})?`)) return;
+    const ok = await confirm({
+      title: 'Reverse settlement?',
+      message: `Reverse ${formatINR(st.amount)} (${st.person_name}) and restore balances?`,
+      confirmLabel: 'Reverse',
+      tone: 'danger',
+    });
+    if (!ok) return;
+
     const prevData = data;
     setError(null);
-    setSuccess(null);
 
     const nextSettlements = data.settlements.filter((s) => s.id !== st.id);
     const nextData = { ...data, settlements: nextSettlements };
@@ -421,12 +436,38 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
 
     try {
       await apiFetch(`/api/splits/settlements/${st.id}/reverse`, { method: 'POST' });
-      setSuccess(`Reversed settlement ${st.tx_code}.`);
+      showToast('Settlement reversed');
       await Promise.all([loadSplits(true), onRefresh()]);
     } catch (err) {
       setData(prevData);
       setCachedSplits(userId, prevData);
-      setError(err instanceof Error ? err.message : 'Failed to reverse settlement.');
+      showToast(err instanceof Error ? err.message : 'Failed to reverse settlement.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRenamePerson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget || !renameValue.trim()) return;
+    const oldName = renameTarget;
+    const newName = renameValue.trim();
+    if (oldName.toLowerCase() === newName.toLowerCase() && oldName === newName) {
+      setRenameTarget(null);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/splits/rename-person', {
+        method: 'POST',
+        body: JSON.stringify({ old_name: oldName, new_name: newName }),
+      });
+      hapticSuccess();
+      setRenameTarget(null);
+      showToast(`Updated "${oldName}" to "${newName}"`);
+      await Promise.all([loadSplits(true), onRefresh()]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to rename friend.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -551,13 +592,6 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
         </div>
       )}
 
-      {success && (
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{success}</span>
-        </div>
-      )}
-
       {/* VIEW: BY PERSON */}
       {viewMode === 'people' && (
         people.length === 0 ? (
@@ -636,38 +670,51 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                       )}
                     </button>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
-                      {canNet && (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={() => void handleNetPerson(p)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-xl"
-                        >
-                          <ArrowLeftRight className="w-3 h-3" />
-                          <span>
-                            Net {formatINR(Math.min(p.receivable_pending, p.payable_pending))}
-                          </span>
-                        </button>
-                      )}
-                      {p.receivable_pending > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openSettlePerson(p, 'RECEIVABLE')}
-                          className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl active:scale-95"
-                        >
-                          Receive {formatINR(p.receivable_pending)}
-                        </button>
-                      )}
-                      {p.payable_pending > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openSettlePerson(p, 'PAYABLE')}
-                          className="px-3 py-1.5 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl active:scale-95"
-                        >
-                          Pay {formatINR(p.payable_pending)}
-                        </button>
-                      )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {canNet && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleNetPerson(p)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-xl"
+                          >
+                            <ArrowLeftRight className="w-3 h-3" />
+                            <span>
+                              Net {formatINR(Math.min(p.receivable_pending, p.payable_pending))}
+                            </span>
+                          </button>
+                        )}
+                        {p.receivable_pending > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openSettlePerson(p, 'RECEIVABLE')}
+                            className="px-3 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl active:scale-95"
+                          >
+                            Receive {formatINR(p.receivable_pending)}
+                          </button>
+                        )}
+                        {p.payable_pending > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openSettlePerson(p, 'PAYABLE')}
+                            className="px-3 py-1.5 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl active:scale-95"
+                          >
+                            Pay {formatINR(p.payable_pending)}
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenameTarget(p.person_name);
+                          setRenameValue(p.person_name);
+                        }}
+                        className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg"
+                        title="Rename or merge friend"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
 
@@ -808,49 +855,57 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
             All split balances are settled.
           </div>
         ) : (
-          <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl divide-y divide-slate-200/80 dark:divide-white/[0.06]">
-            {openItems.map((item) => (
-              <div key={item.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                        item.direction === 'PAYABLE'
-                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                          : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                      }`}
-                    >
-                      {item.direction === 'PAYABLE' ? `Pay ${item.person_name}` : `${item.person_name} owes`}
+          <div className="space-y-2">
+            <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+              {openItems.slice(0, openItemsLimit).map((item) => (
+                <div key={item.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                          item.direction === 'PAYABLE'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        }`}
+                      >
+                        {item.direction === 'PAYABLE' ? `Pay ${item.person_name}` : `${item.person_name} owes`}
+                      </span>
+                      <span className="truncate">{item.description}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      {formatDateShort(item.expense_date || '')} • {item.category_name}
+                      {item.tracker_name ? ` • ${item.tracker_name}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="font-mono-num font-bold text-sm text-slate-900 dark:text-white mr-0.5">
+                      {formatINR(item.remaining_amount)}
                     </span>
-                    <span className="truncate">{item.description}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {formatDateShort(item.expense_date || '')} • {item.category_name}
-                    {item.tracker_name ? ` • ${item.tracker_name}` : ''}
+                    <button
+                      type="button"
+                      onClick={() => openSettleSplit(item)}
+                      className="px-3 py-1.5 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
+                    >
+                      Settle
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleWriteOff(item)}
+                      className="px-2 py-1.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 rounded-lg"
+                      title="Write off"
+                    >
+                      Waive
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="font-mono-num font-bold text-sm text-slate-900 dark:text-white mr-0.5">
-                    {formatINR(item.remaining_amount)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openSettleSplit(item)}
-                    className="px-3 py-1.5 text-[11px] font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl"
-                  >
-                    Settle
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleWriteOff(item)}
-                    className="px-2 py-1.5 text-[10px] font-semibold text-slate-500 hover:text-rose-600 rounded-lg"
-                    title="Write off"
-                  >
-                    Waive
-                  </button>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            <InfiniteScrollTrigger
+              visibleCount={openItemsLimit}
+              totalCount={openItems.length}
+              onLoadMore={() => setOpenItemsLimit((p) => p + 40)}
+              label="open splits"
+            />
           </div>
         )
       )}
@@ -862,29 +917,29 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
             No settlements recorded yet.
           </div>
         ) : (
-          <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl divide-y divide-slate-200/80 dark:divide-white/[0.06]">
-            {settlements.map((st) => (
-              <div key={st.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 dark:text-white truncate">
-                    {st.payment_method === 'NET_OFFSET'
-                      ? `Netted off with ${st.person_name}`
-                      : st.direction === 'PAYABLE'
-                      ? `Paid ${st.person_name}`
-                      : `Received from ${st.person_name}`}
+          <div className="space-y-2">
+            <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl divide-y divide-slate-200/80 dark:divide-white/[0.06]">
+              {settlements.slice(0, historyLimit).map((st) => (
+                <div key={st.id} className="p-3.5 flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 dark:text-white truncate">
+                      {st.payment_method === 'NET_OFFSET'
+                        ? `Netted off with ${st.person_name}`
+                        : st.direction === 'PAYABLE'
+                        ? `Paid ${st.person_name}`
+                        : `Received from ${st.person_name}`}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {formatDateShort(st.settlement_date)} •{' '}
+                      {st.payment_method === 'NET_OFFSET'
+                        ? 'Mutual Net-Off'
+                        : st.payment_method === 'CREDIT_CARD'
+                        ? st.card_name
+                        : st.bank_name}
+                      {st.expense_description ? ` • ${st.expense_description}` : ''}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {formatDateShort(st.settlement_date)} •{' '}
-                    {st.payment_method === 'NET_OFFSET'
-                      ? 'Mutual Net-Off'
-                      : st.payment_method === 'CREDIT_CARD'
-                      ? st.card_name
-                      : st.bank_name}
-                    {st.expense_description ? ` • ${st.expense_description}` : ''}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="text-right">
+                  <div className="flex items-center gap-2 shrink-0">
                     <div
                       className={`font-mono-num font-bold ${
                         st.payment_method === 'NET_OFFSET'
@@ -901,21 +956,79 @@ export const SplitsPanel: React.FC<SplitsPanelProps> = ({
                         : '+'}
                       {formatINR(st.amount)}
                     </div>
-                    <div className="text-[10px] font-mono-num text-slate-400">{st.tx_code}</div>
+                    <button
+                      type="button"
+                      onClick={() => void handleReverseSettlement(st)}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                      title="Reverse settlement"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleReverseSettlement(st)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
-                    title="Reverse settlement"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            <InfiniteScrollTrigger
+              visibleCount={historyLimit}
+              totalCount={settlements.length}
+              onLoadMore={() => setHistoryLimit((p) => p + 40)}
+              label="settlements"
+            />
           </div>
         )
+      )}
+
+      {/* Rename / Merge Friend Modal */}
+      {renameTarget && (
+        <BottomSheetModal
+          onClose={() => setRenameTarget(null)}
+          maxWidthClass="sm:max-w-sm"
+          panelClassName="p-5 sm:p-6 pt-1 sm:pt-6 space-y-4"
+          ariaLabel="Rename or Merge Friend"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              Rename / Merge Friend
+            </h3>
+            <button
+              type="button"
+              onClick={() => setRenameTarget(null)}
+              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Update <strong>{renameTarget}</strong> across all splits. Entering an existing friend name merges their balances together.
+          </p>
+          <form onSubmit={handleRenamePerson} className="space-y-3">
+            <input
+              type="text"
+              required
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              placeholder="Friend name"
+              className="w-full px-3.5 py-2 text-xs sm:text-sm bg-[#ede9df] dark:bg-slate-800 border border-[#d9d2c5] dark:border-slate-700 rounded-xl text-slate-900 dark:text-white outline-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting || !renameValue.trim()}
+                className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-xl"
+              >
+                {submitting ? 'Saving...' : 'Save Name'}
+              </button>
+            </div>
+          </form>
+        </BottomSheetModal>
       )}
 
       {/* Settle Modal */}

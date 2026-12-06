@@ -547,15 +547,15 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
             {/* Visual Charts (with Interactive Category Drill-Down) */}
             <ReportCharts report={report} onInspectCategory={openCategorySheet} />
 
-            {/* Collections Breakdown */}
+            {/* Tags Breakdown */}
             {report.trackerBreakdown && report.trackerBreakdown.length > 0 && (
               <div className="bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl p-5 shadow-xs space-y-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Collections
+                    Tags
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Spending grouped by collections in{' '}
+                    Spending grouped by tags in{' '}
                     {report.selectedMonth === 'all' ? 'All Time' : formatMonthLabel(report.selectedMonth)}
                   </p>
                 </div>
@@ -626,13 +626,8 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
                             </div>
                           </div>
                         </div>
-                        <div className="text-right shrink-0">
-                          <div className="font-extrabold font-mono-num text-rose-700 dark:text-rose-400 text-sm">
-                            -{formatINR(exp.amount)}
-                          </div>
-                          <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
-                            {exp.tx_code}
-                          </div>
+                        <div className="font-extrabold font-mono-num text-rose-700 dark:text-rose-400 text-sm shrink-0">
+                          -{formatINR(exp.amount)}
                         </div>
                       </div>
                     );
@@ -765,13 +760,8 @@ export const MonthlyReportsView: React.FC<MonthlyReportsViewProps> = ({
                           {item.subcategory ? ` • ${item.subcategory}` : ''}
                         </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-bold font-mono-num text-rose-700 dark:text-rose-400 text-sm">
-                          -{formatINR(item.amount)}
-                        </div>
-                        <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-                          {item.tx_code}
-                        </div>
+                      <div className="font-bold font-mono-num text-rose-700 dark:text-rose-400 text-sm shrink-0">
+                        -{formatINR(item.amount)}
                       </div>
                     </div>
                   );

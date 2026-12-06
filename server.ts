@@ -1484,6 +1484,63 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
     }
   });
 
+  // Fast lightweight period summary for Home Cash Flow month switching
+  app.get('/api/period-summary', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const db = getDb();
+      const userId = req.user!.id;
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const monthQuery = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+      const selectedMonth =
+        monthQuery === 'all'
+          ? 'all'
+          : isValidMonthStr(monthQuery)
+          ? monthQuery
+          : currentMonth;
+      const hasPeriod = selectedMonth !== 'all';
+
+      const [incRows, expRows, catRows] = await db.readBatch([
+        {
+          sql: `SELECT COALESCE(SUM(total_amount), 0) AS s FROM income_transactions WHERE user_id = ? ${hasPeriod ? 'AND month = ?' : ''}`,
+          args: hasPeriod ? [userId, selectedMonth] : [userId],
+        },
+        {
+          sql: `SELECT COALESCE(SUM(COALESCE(personal_amount, amount)), 0) AS s FROM expense_transactions WHERE user_id = ? ${hasPeriod ? 'AND month = ?' : ''}`,
+          args: hasPeriod ? [userId, selectedMonth] : [userId],
+        },
+        {
+          sql: `SELECT category_id, COALESCE(SUM(COALESCE(personal_amount, amount)), 0) AS total
+                FROM expense_transactions
+                WHERE user_id = ? ${hasPeriod ? 'AND month = ?' : ''}
+                GROUP BY category_id`,
+          args: hasPeriod ? [userId, selectedMonth] : [userId],
+        },
+      ]);
+
+      const periodIncome = roundMoney(Number((incRows?.[0] as any)?.s || 0));
+      const periodExpenses = roundMoney(Number((expRows?.[0] as any)?.s || 0));
+      const periodNet = roundMoney(periodIncome - periodExpenses);
+      const savingsRate =
+        periodIncome > 0 ? Math.round(((periodIncome - periodExpenses) / periodIncome) * 100) : 0;
+
+      const categoryTotals: Record<number, number> = {};
+      for (const r of (catRows || []) as Array<{ category_id: number; total: number }>) {
+        categoryTotals[Number(r.category_id)] = roundMoney(Number(r.total || 0));
+      }
+
+      res.json({
+        selectedMonth,
+        periodIncome,
+        periodExpenses,
+        periodNet,
+        savingsRate,
+        categoryTotals,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to compute period summary.' });
+    }
+  });
+
   registerTrackerAndSplitRoutes(app, getDb, requireAuth);
 
   // Bank Accounts
@@ -4823,6 +4880,16 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
           sql: `SELECT id, name, kind FROM expense_trackers WHERE user_id = ? AND status = 'active' ORDER BY id ASC`,
           args: [userId],
         },
+        {
+          sql: `SELECT person_name, direction,
+                       COALESCE(SUM(CASE WHEN status IN ('PENDING', 'PARTIAL') THEN MAX(0, split_amount - settled_amount) ELSE 0 END), 0) AS pending
+                FROM expense_splits
+                WHERE user_id = ?
+                GROUP BY LOWER(TRIM(person_name)), direction
+                ORDER BY pending DESC, person_name ASC
+                LIMIT 40`,
+          args: [userId],
+        },
       ];
       if (includeBalances) {
         aiStmts.push(
@@ -4848,8 +4915,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       const catSummaries = includeBalances
         ? buildCategorySummaries(
             aiBatch[0] || [],
-            (aiBatch[4] || []) as Array<{ category_id: number; total: number }>,
-            (aiBatch[5] || []) as Array<{ category_id: number; total: number }>,
+            (aiBatch[6] || []) as Array<{ category_id: number; total: number }>,
+            (aiBatch[7] || []) as Array<{ category_id: number; total: number }>,
             [],
             false
           )
@@ -4885,26 +4952,50 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
         name: string;
         kind: string;
       }>;
+      const friendRows = (aiBatch[5] || []) as Array<{
+        person_name: string;
+        direction: string;
+        pending: number;
+      }>;
+      const knownFriendsMap = new Map<
+        string,
+        { name: string; owesYou: number; youOwe: number }
+      >();
+      for (const fr of friendRows) {
+        const key = String(fr.person_name || '').trim().toLowerCase();
+        if (!key) continue;
+        const entry = knownFriendsMap.get(key) || {
+          name: String(fr.person_name).trim(),
+          owesYou: 0,
+          youOwe: 0,
+        };
+        if (fr.direction === 'PAYABLE') entry.youOwe = roundMoney(entry.youOwe + Number(fr.pending || 0));
+        else entry.owesYou = roundMoney(entry.owesYou + Number(fr.pending || 0));
+        knownFriendsMap.set(key, entry);
+      }
+      const knownFriends = Array.from(knownFriendsMap.values());
 
       const defaultBank = bankAccounts[0];
 
-      const prompt = `Parse financial text for an Indian personal finance app (RupeeLedger) into JSON items ("expense" or "income").
+      const prompt = `Parse financial text for an Indian personal finance app into JSON items ("expense", "income", or "settlement").
 
 Ref: Date=${clientDate} (${clientDay}), DefaultBankId=${defaultBank.id}
 Categories: ${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })))}
 IncomeSources: ${JSON.stringify(incomeSourcesList)}
 Banks: ${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nick: b.nickname })))}
 Cards: ${JSON.stringify(creditCards.map((c) => ({ id: c.id, name: c.card_name, last4: c.last4 })))}
-ActiveTrackers: ${JSON.stringify(activeTrackers)}
+ActiveTags: ${JSON.stringify(activeTrackers.map((t) => ({ id: t.id, name: t.name })))}
+KnownFriends: ${JSON.stringify(knownFriends)}
 
 Rules:
-- type: "income" (salary, received, bonus, dividend, refund, gift, rental) or "expense" (spent, paid, bought, bills, food, travel, etc).
-- income: set source (from IncomeSources or closest), description, paymentMethod="BANK", bankAccountId.
-- expense: set categoryId (closest from Categories), categoryName, short description, concise subcategory. If card/cc/card-name/last4 mentioned -> paymentMethod="CREDIT_CARD" & creditCardId; else paymentMethod="BANK" & bankAccountId (or default ${defaultBank.id}).
-- ActiveTrackers: if text matches an active trip/event/medical tracker (e.g. "tirupati train 1200"), set trackerId.
-- Splits:
+- type: "income" (salary, received, bonus, dividend, refund, gift, rental), "settlement" (friend returned/paid back money, or you paid back/settled owed split e.g. "rahul paid me back 500", "settled 300 with amit", "paid back neha 250"), or "expense".
+- income: set source (from IncomeSources or closest), description, paymentMethod="BANK", bankAccountId, notes="" unless explicit extra context exists.
+- settlement: set amount, bankAccountId (or creditCardId only if PAYABLE paid by card), date, splitDirection ("RECEIVABLE" when friend paid you back; "PAYABLE" when you paid friend back), splits=[{personName: matched KnownFriends name or formatted name, amount}], description concise e.g. "Settlement with Rahul".
+- expense: set categoryId (closest from Categories), categoryName, short description, ALWAYS infer a concise 1-2 word subcategory (e.g. "Tea & Snacks", "Cab / Auto", "Groceries", "Dining Out", "Fuel", "Medicine", "Utilities", "Shopping"), notes="" (only include notes if extra user remarks aren't already in description). If card/cc/card-name/last4 mentioned -> paymentMethod="CREDIT_CARD" & creditCardId; else paymentMethod="BANK" & bankAccountId (or default ${defaultBank.id}).
+- ActiveTags: if text mentions an active tag (e.g. "goa flight 4500"), set trackerId.
+- Splits: always reuse exact capitalization from KnownFriends when matching a name!
   - Normal personal expense: splitMode="NONE", personalAmount=amount, splits=[].
-  - Shared/split you paid (e.g. "dinner 750 split with rahul and karthik" or "lunch 600 for 3 friends"): amount=total paid (750), splitMode="SPLIT", personalAmount=your share (250), splits=[{personName:"Rahul", amount:250}, {personName:"Karthik", amount:250}]. If friend names omitted, use "Friend 1", "Friend 2".
+  - Shared/split you paid (e.g. "dinner 750 split with rahul and karthik" or "lunch 600 for 3 friends"): amount=total paid (750), splitMode="SPLIT", personalAmount=your share (250), splits=[{personName:"Rahul", amount:250}, {personName:"Karthik", amount:250}]. If names omitted, use "Friend 1", "Friend 2".
   - Paid 100% for others (e.g. "paid 500 cab for amit"): amount=500, splitMode="FOR_OTHERS", personalAmount=0, splits=[{personName:"Amit", amount:500}].
   - Paid by friend / you owe friend (e.g. "rahul paid 750 dinner my share 250" or "owe amit 300 for movie"): paymentMethod="FRIEND_PAID", splitMode="FRIEND_PAID", amount=your share (250 or 300), personalAmount=your share, splits=[{personName:"Rahul", amount:250}].
 - Resolve relative dates (today/omitted -> ${clientDate}, yesterday -> -1d, etc) as YYYY-MM-DD. Positive amount only.
@@ -4929,6 +5020,7 @@ ${rawText}
               amount: { type: Type.NUMBER },
               personalAmount: { type: Type.NUMBER },
               splitMode: { type: Type.STRING },
+              splitDirection: { type: Type.STRING },
               splits: {
                 type: Type.ARRAY,
                 items: {
@@ -4945,6 +5037,7 @@ ${rawText}
               categoryId: { type: Type.INTEGER },
               categoryName: { type: Type.STRING },
               subcategory: { type: Type.STRING },
+              notes: { type: Type.STRING },
               paymentMethod: { type: Type.STRING },
               bankAccountId: { type: Type.INTEGER },
               creditCardId: { type: Type.INTEGER },
@@ -5028,11 +5121,13 @@ ${rawText}
       const cardMap = new Map(creditCards.map((c) => [c.id, c]));
 
       const enrichedItems = (Array.isArray(parsedJson) ? parsedJson : []).map((item: any, idx: number) => {
-        const isIncome = String(item.type || '').toLowerCase() === 'income';
+        const rawType = String(item.type || '').toLowerCase();
+        const isSettlement = rawType === 'settlement';
+        const isIncome = rawType === 'income';
         let catId: number | undefined = undefined;
         let cat: any = null;
 
-        if (!isIncome) {
+        if (!isIncome && !isSettlement) {
           catId = Number(item.categoryId);
           cat = categoryMap.get(catId);
           if (!cat) {
@@ -5064,18 +5159,47 @@ ${rawText}
 
         const trackerMap = new Map(activeTrackers.map((t) => [t.id, t]));
         const reqTrackerId = Number(item.trackerId);
-        const matchedTracker = !isIncome && trackerMap.has(reqTrackerId) ? trackerMap.get(reqTrackerId)! : null;
+        const matchedTracker = !isIncome && !isSettlement && trackerMap.has(reqTrackerId) ? trackerMap.get(reqTrackerId)! : null;
+
+        const canonicalizeFriend = (rawName: string) => {
+          const trimmed = rawName.trim();
+          const hit = knownFriendsMap.get(trimmed.toLowerCase());
+          return hit ? hit.name : trimmed;
+        };
 
         const rawSplitMode = String(item.splitMode || 'NONE').toUpperCase();
-        const isFriendPaidAi = !isIncome && (rawSplitMode === 'FRIEND_PAID' || String(item.paymentMethod || '').toUpperCase() === 'FRIEND_PAID');
+        const isFriendPaidAi = !isIncome && !isSettlement && (rawSplitMode === 'FRIEND_PAID' || String(item.paymentMethod || '').toUpperCase() === 'FRIEND_PAID');
         const rawSplits = Array.isArray(item.splits)
           ? item.splits
               .map((sp: any) => ({
-                person_name: String(sp?.personName || sp?.person_name || 'Friend').trim(),
+                person_name: canonicalizeFriend(String(sp?.personName || sp?.person_name || 'Friend')),
                 split_amount: roundMoney(Number(sp?.amount || sp?.split_amount || 0)),
               }))
               .filter((sp: any) => sp.person_name && sp.split_amount > 0)
           : [];
+
+        if (isSettlement) {
+          const splitDir = String(item.splitDirection || 'RECEIVABLE').toUpperCase() === 'PAYABLE' ? 'PAYABLE' : 'RECEIVABLE';
+          const friendName = rawSplits[0]?.person_name || canonicalizeFriend(String(item.description || 'Friend'));
+          return {
+            id: `ai-item-${Date.now()}-${idx}`,
+            type: 'settlement' as const,
+            description: String(item.description || `Settlement with ${friendName}`).trim(),
+            amount: amt,
+            split_direction: splitDir,
+            splits: [{ person_name: friendName, split_amount: amt }],
+            notes: String(item.notes || '').trim(),
+            payment_method: splitDir === 'PAYABLE' && matchedCard ? ('CREDIT_CARD' as const) : ('BANK' as const),
+            bank_account_id: bankId,
+            bank_name: bank ? bank.bank_name : 'Default',
+            bank_balance: bank ? bank.current_balance : 0,
+            credit_card_id: splitDir === 'PAYABLE' && matchedCard ? matchedCard.id : null,
+            card_name: splitDir === 'PAYABLE' && matchedCard ? matchedCard.card_name : undefined,
+            expense_date: txDate,
+            month: txDate.slice(0, 7),
+          };
+        }
+
         const splitsTotal = roundMoney(rawSplits.reduce((s: number, sp: any) => s + sp.split_amount, 0));
         let finalSplitMode: SplitMode = 'NONE';
         let finalPersonalAmt = amt;
@@ -5111,6 +5235,7 @@ ${rawText}
           category_name: isIncome ? undefined : (cat ? cat.name : 'Unknown'),
           category_remaining: isIncome ? undefined : (cat ? cat.remaining_balance : 0),
           subcategory: isIncome ? undefined : String(item.subcategory || '').trim(),
+          notes: String(item.notes || '').trim(),
           payment_method: isFriendPaidAi ? 'FRIEND_PAID' : matchedCard ? 'CREDIT_CARD' : 'BANK',
           bank_account_id: bankId,
           bank_name: bank ? bank.bank_name : 'Default',
