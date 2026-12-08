@@ -7,7 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import type { AppDb } from './server/db.ts';
 import * as webpush from 'web-push';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { OAuth2Client } from 'google-auth-library';
 import {
   buildCategorySummaries,
@@ -4811,6 +4811,8 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
   // AI Parse Expenses Endpoint
   let preferredFastGeminiModel: string | null = null;
+  const deadGeminiModelsUntil = new Map<string, number>(); // e.g. 404 retired models
+  const cooledGeminiModelsUntil = new Map<string, number>(); // temporary 503/429/timeout cooldown
   const aiClientCache = new Map<string, GoogleGenAI>();
   function getGenAiClient(key: string): GoogleGenAI {
     let client = aiClientCache.get(key);
@@ -4823,6 +4825,77 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
       aiClientCache.set(key, client);
     }
     return client;
+  }
+
+  function isFatalGeminiKeyError(err: any): boolean {
+    const status = Number(err?.status || err?.code || 0);
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      status === 401 ||
+      status === 402 ||
+      status === 403 ||
+      msg.includes('api_key_invalid') ||
+      msg.includes('api key not valid') ||
+      msg.includes('permission_denied') ||
+      msg.includes('prepayment credits') ||
+      msg.includes('resource_exhausted') && msg.includes('credit')
+    );
+  }
+
+  function isCongestionOrTimeoutError(err: any): boolean {
+    const status = Number(err?.status || err?.code || 0);
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      status === 429 ||
+      status === 503 ||
+      status === 504 ||
+      msg.includes('high demand') ||
+      msg.includes('unavailable') ||
+      msg.includes('overloaded') ||
+      msg.includes('rate limit') ||
+      msg.includes('quota') ||
+      msg.includes('timeout') ||
+      msg.includes('aborted')
+    );
+  }
+
+  function isModelNotFoundError(err: any): boolean {
+    const status = Number(err?.status || err?.code || 0);
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+      status === 404 ||
+      msg.includes('not_found') ||
+      msg.includes('no longer available') ||
+      msg.includes('is not found')
+    );
+  }
+
+  function buildGeminiRequestConfig(
+    modelName: string,
+    baseSchemaConfig: Record<string, any>,
+    mode: 'optimal' | 'plain'
+  ): Record<string, any> {
+    if (mode === 'plain') {
+      return { ...baseSchemaConfig };
+    }
+    const lower = modelName.toLowerCase();
+    // Gemini 3.5+ warns/rejects custom temperature and expects thinkingLevel instead of thinkingBudget
+    if (lower.includes('gemini-3') || lower.includes('gemini-4')) {
+      const cfg: Record<string, any> = {
+        ...baseSchemaConfig,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+      };
+      if (!lower.includes('3.5') && !lower.includes('3.6') && !lower.includes('3.7') && !lower.includes('3.8') && !lower.includes('gemini-4')) {
+        cfg.temperature = 0;
+      }
+      return cfg;
+    }
+    // Legacy Gemini 2.5 family uses numeric thinkingBudget: 0 + temperature: 0
+    return {
+      ...baseSchemaConfig,
+      temperature: 0,
+      thinkingConfig: { thinkingBudget: 0 },
+    };
   }
 
   app.post('/api/ai/parse-expenses', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -4977,15 +5050,25 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
 
       const defaultBank = bankAccounts[0];
 
+      const compactCats = catSummaries.map((c) => ({ id: c.id, name: c.name }));
+      const compactBanks = bankAccounts.map((b) =>
+        b.nickname ? { id: b.id, name: b.bank_name, nick: b.nickname } : { id: b.id, name: b.bank_name }
+      );
+      const compactCards = creditCards.map((c) =>
+        c.last4 ? { id: c.id, name: c.card_name, last4: c.last4 } : { id: c.id, name: c.card_name }
+      );
+      const compactTags = activeTrackers.map((t) => ({ id: t.id, name: t.name }));
+
       const prompt = `Parse financial text for an Indian personal finance app into JSON items ("expense", "income", or "settlement").
 
 Ref: Date=${clientDate} (${clientDay}), DefaultBankId=${defaultBank.id}
-Categories: ${JSON.stringify(catSummaries.map((c) => ({ id: c.id, name: c.name })))}
+Categories: ${JSON.stringify(compactCats)}
 IncomeSources: ${JSON.stringify(incomeSourcesList)}
-Banks: ${JSON.stringify(bankAccounts.map((b) => ({ id: b.id, name: b.bank_name, nick: b.nickname })))}
-Cards: ${JSON.stringify(creditCards.map((c) => ({ id: c.id, name: c.card_name, last4: c.last4 })))}
-ActiveTags: ${JSON.stringify(activeTrackers.map((t) => ({ id: t.id, name: t.name })))}
-KnownFriends: ${JSON.stringify(knownFriends)}
+Banks: ${JSON.stringify(compactBanks)}${
+        compactCards.length > 0 ? `\nCards: ${JSON.stringify(compactCards)}` : ''
+      }${compactTags.length > 0 ? `\nActiveTags: ${JSON.stringify(compactTags)}` : ''}${
+        knownFriends.length > 0 ? `\nKnownFriends: ${JSON.stringify(knownFriends)}` : ''
+      }
 
 Rules:
 - type: "income" (salary, received, bonus, dividend, refund, gift, rental), "settlement" (friend returned/paid back money, or you paid back/settled owed split e.g. "rahul paid me back 500", "settled 300 with amit", "paid back neha 250"), or "expense".
@@ -5006,9 +5089,8 @@ ${rawText}
 """`;
 
       const ai = getGenAiClient(apiKey);
-      const schemaConfig = {
+      const baseSchemaConfig = {
         responseMimeType: 'application/json',
-        temperature: 0,
         maxOutputTokens: 1536,
         responseSchema: {
           type: Type.ARRAY,
@@ -5048,68 +5130,272 @@ ${rawText}
         },
       };
 
-      const candidateModels = [
-        process.env.GEMINI_MODEL,
+      const rawCandidates = [
         preferredFastGeminiModel,
-        'gemini-2.5-flash-lite',
-        'gemini-2.5-flash',
-        'gemini-2.0-flash-lite',
-        'gemini-2.0-flash',
-        'gemini-3.5-flash-lite',
+        process.env.GEMINI_MODEL,
         'gemini-3.1-flash-lite',
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-3.1-flash-lite-preview',
+        'gemini-2.5-flash-lite',
       ].filter(Boolean) as string[];
 
-      const uniqueModels = Array.from(new Set(candidateModels));
+      const nowMs = Date.now();
+      const deduped = Array.from(new Set(rawCandidates)).filter(
+        (m) => (deadGeminiModelsUntil.get(m) || 0) <= nowMs
+      );
+      const nonCooled = deduped.filter((m) => (cooledGeminiModelsUntil.get(m) || 0) <= nowMs);
+      const cooled = deduped.filter((m) => (cooledGeminiModelsUntil.get(m) || 0) > nowMs);
+      const orderedModels = [...nonCooled, ...cooled];
+      if (orderedModels.length === 0) {
+        orderedModels.push('gemini-3.1-flash-lite', 'gemini-3.5-flash-lite');
+      }
 
-      let response: any = null;
-      let lastError: any = null;
+      const deadlineMs = nowMs + 16000;
+      const invokeModelOnce = async (
+        modelName: string,
+        timeoutMs: number,
+        externalSignal?: AbortSignal
+      ): Promise<{ model: string; response: any }> => {
+        const controller = new AbortController();
+        const onExternalAbort = () => controller.abort(externalSignal?.reason);
+        if (externalSignal) {
+          if (externalSignal.aborted) {
+            throw new Error(`Aborted before start: ${modelName}`);
+          }
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+        const timer = setTimeout(() => {
+          controller.abort(new Error(`Timeout: ${modelName} took longer than ${Math.round(timeoutMs / 1000)}s`));
+        }, timeoutMs);
 
-      for (const modelName of uniqueModels) {
+        const callWithMode = async (mode: 'optimal' | 'plain') => {
+          return ai.models.generateContent({
+            model: modelName,
+            contents: prompt,
+            config: {
+              ...buildGeminiRequestConfig(modelName, baseSchemaConfig, mode),
+              abortSignal: controller.signal,
+              // Fail fast to sibling fallback instead of sleeping inside SDK 5-attempt p-retry.
+              // Do not set httpOptions.timeout < 10000 because Google rejects X-Server-Timeout < 10s;
+              // AbortController above enforces our tight millisecond deadline cleanly.
+              httpOptions: { retryOptions: { attempts: 1 } },
+            },
+          });
+        };
+
         try {
-          const runModel = async (withZeroThinking: boolean) => {
-            const timeoutPromise = new Promise((_, reject) =>
-              setTimeout(() => reject(new Error(`Timeout: ${modelName} took longer than 10s`)), 10000)
-            );
-            const generatePromise = ai.models.generateContent({
-              model: modelName,
-              contents: prompt,
-              config: withZeroThinking
-                ? { ...schemaConfig, thinkingConfig: { thinkingBudget: 0 } }
-                : schemaConfig,
-            });
-            return (await Promise.race([generatePromise, timeoutPromise])) as any;
-          };
-
+          let modelRes: any;
           try {
-            response = await runModel(true);
-          } catch (thinkErr: any) {
-            const msg = String(thinkErr?.message || '');
-            if (msg.toLowerCase().includes('thinking')) {
-              response = await runModel(false);
+            modelRes = await callWithMode('optimal');
+          } catch (firstErr: any) {
+            if (controller.signal.aborted || isFatalGeminiKeyError(firstErr)) {
+              throw firstErr;
+            }
+            const errStatus = Number(firstErr?.status || 0);
+            const msg = String(firstErr?.message || '').toLowerCase();
+            if (
+              errStatus === 400 ||
+              msg.includes('invalid_argument') ||
+              msg.includes('thinking') ||
+              msg.includes('temperature')
+            ) {
+              modelRes = await callWithMode('plain');
             } else {
-              throw thinkErr;
+              throw firstErr;
             }
           }
-
-          if (response && response.text) {
-            preferredFastGeminiModel = modelName;
-            break;
+          if (!modelRes || !modelRes.text) {
+            throw new Error(`Empty response from ${modelName}`);
           }
-        } catch (modelErr: any) {
-          lastError = modelErr;
+          return { model: modelName, response: modelRes };
+        } catch (err: any) {
+          if (isModelNotFoundError(err)) {
+            deadGeminiModelsUntil.set(modelName, Date.now() + 60 * 60 * 1000);
+          } else if (isCongestionOrTimeoutError(err)) {
+            cooledGeminiModelsUntil.set(modelName, Date.now() + 45 * 1000);
+          }
           if (preferredFastGeminiModel === modelName) {
             preferredFastGeminiModel = null;
           }
-          console.warn(`Model ${modelName} failed or timed out:`, modelErr?.message || modelErr);
+          throw err;
+        } finally {
+          clearTimeout(timer);
+          if (externalSignal) {
+            externalSignal.removeEventListener('abort', onExternalAbort);
+          }
+        }
+      };
+
+      let response: any = null;
+      let lastError: any = null;
+      let sawHighDemand = false;
+      let sawTimeout = false;
+
+      const recordError = (err: any) => {
+        if (!lastError || !isModelNotFoundError(err)) {
+          lastError = err;
+        }
+        const msg = String(err?.message || '').toLowerCase();
+        const status = Number(err?.status || 0);
+        if (status === 429 || status === 503 || msg.includes('high demand') || msg.includes('unavailable') || msg.includes('overloaded')) {
+          sawHighDemand = true;
+        }
+        if (msg.includes('timeout') || msg.includes('timed out') || msg.includes('aborted')) {
+          sawTimeout = true;
+        }
+      };
+
+      // Stage 1: Hedged execution between primary (m1) and backup (m2).
+      // Only fires backup m2 if m1 hasn't finished within 2.8s (or fails early).
+      const primary = orderedModels[0];
+      const secondary = orderedModels[1];
+      const triedModels = new Set<string>();
+
+      if (primary) {
+        triedModels.add(primary);
+        const primaryCtrl = new AbortController();
+        const secondaryCtrl = new AbortController();
+        let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+
+        try {
+          const primaryRemaining = Math.max(3000, Math.min(9000, deadlineMs - Date.now()));
+          const primaryPromise = invokeModelOnce(primary, primaryRemaining, primaryCtrl.signal);
+
+          if (!secondary) {
+            const win = await primaryPromise;
+            preferredFastGeminiModel = win.model;
+            response = win.response;
+          } else {
+            const hedgeRace = await new Promise<{ model: string; response: any }>((resolve, reject) => {
+              let settled = false;
+              let pendingCount = 1;
+              let hedgeLaunched = false;
+
+              const failIfDone = (err: any) => {
+                recordError(err);
+                if (isFatalGeminiKeyError(err)) {
+                  settled = true;
+                  if (hedgeTimer) clearTimeout(hedgeTimer);
+                  primaryCtrl.abort(err);
+                  secondaryCtrl.abort(err);
+                  reject(err);
+                  return;
+                }
+                pendingCount -= 1;
+                if (!hedgeLaunched && !settled) {
+                  // Primary failed fast before 2.8s -> launch secondary immediately
+                  launchHedge();
+                  return;
+                }
+                if (pendingCount === 0 && !settled) {
+                  settled = true;
+                  reject(err);
+                }
+              };
+
+              const winHandler = (resObj: { model: string; response: any }) => {
+                if (settled) return;
+                settled = true;
+                if (hedgeTimer) clearTimeout(hedgeTimer);
+                if (resObj.model !== primary) primaryCtrl.abort();
+                if (resObj.model !== secondary) secondaryCtrl.abort();
+                resolve(resObj);
+              };
+
+              const launchHedge = () => {
+                if (hedgeLaunched || settled) return;
+                hedgeLaunched = true;
+                triedModels.add(secondary);
+                const secRemaining = Math.max(3000, Math.min(8500, deadlineMs - Date.now()));
+                pendingCount += 1;
+                invokeModelOnce(secondary, secRemaining, secondaryCtrl.signal)
+                  .then(winHandler)
+                  .catch(failIfDone);
+              };
+
+              hedgeTimer = setTimeout(launchHedge, 2800);
+              primaryPromise.then(winHandler).catch(failIfDone);
+            });
+
+            preferredFastGeminiModel = hedgeRace.model;
+            response = hedgeRace.response;
+          }
+        } catch (err: any) {
+          if (hedgeTimer) clearTimeout(hedgeTimer);
+          recordError(err);
+          if (isFatalGeminiKeyError(err)) {
+            throw err;
+          }
+          console.warn(`AI primary/hedge stage failed:`, err?.message || err);
+        }
+      }
+
+      // Stage 2: Fast sequential fallback through remaining healthy models within deadline
+      if (!response) {
+        for (const modelName of orderedModels) {
+          if (triedModels.has(modelName)) continue;
+          const remaining = deadlineMs - Date.now();
+          if (remaining < 2000) break;
+          triedModels.add(modelName);
+          try {
+            const win = await invokeModelOnce(modelName, Math.min(6500, remaining));
+            preferredFastGeminiModel = win.model;
+            response = win.response;
+            break;
+          } catch (modelErr: any) {
+            recordError(modelErr);
+            if (isFatalGeminiKeyError(modelErr)) {
+              throw modelErr;
+            }
+            console.warn(`AI fallback ${modelName} failed:`, modelErr?.message || modelErr);
+          }
+        }
+      }
+
+      // Stage 3: Single brief jittered retry on top-2 models if transient 503 burst and time remains
+      if (!response && (sawHighDemand || sawTimeout) && deadlineMs - Date.now() > 4500) {
+        const jitterMs = 350 + Math.floor(Math.random() * 400);
+        await new Promise((r) => setTimeout(r, jitterMs));
+        const retryTargets = orderedModels.slice(0, 2);
+        try {
+          const ctrl = new AbortController();
+          const remaining = Math.max(3000, deadlineMs - Date.now());
+          const win = await Promise.any(
+            retryTargets.map((m) =>
+              invokeModelOnce(m, remaining, ctrl.signal).then((resObj) => {
+                ctrl.abort();
+                return resObj;
+              })
+            )
+          );
+          preferredFastGeminiModel = win.model;
+          response = win.response;
+        } catch (aggErr: any) {
+          const errs = Array.isArray(aggErr?.errors) ? aggErr.errors : [aggErr];
+          for (const e of errs) {
+            recordError(e);
+            if (isFatalGeminiKeyError(e)) throw e;
+          }
         }
       }
 
       if (!response || !response.text) {
+        if (sawHighDemand) {
+          throw new HttpError(
+            503,
+            'Gemini AI is currently experiencing high traffic. Please tap Parse again in a few seconds.'
+          );
+        }
+        if (sawTimeout) {
+          throw new HttpError(
+            504,
+            'AI parsing took longer than expected across available models. Please tap Parse again.'
+          );
+        }
         throw new HttpError(
           502,
-          lastError?.message?.includes('high demand')
-            ? 'Gemini servers are currently experiencing high demand. Please try again in a few moments.'
-            : lastError?.message || 'Failed to parse financial text using Gemini AI.'
+          lastError?.message || 'Failed to parse financial text using Gemini AI.'
         );
       }
 
