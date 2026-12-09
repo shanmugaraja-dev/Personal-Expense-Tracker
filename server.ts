@@ -44,6 +44,11 @@ import {
   normalizeExpenseSplitSpec,
   registerTrackerAndSplitRoutes,
 } from './server/trackersAndSplits.ts';
+import {
+  getRecurringBillsOverview,
+  registerRecurringBillRoutes,
+  shouldSendRecurringPush,
+} from './server/recurringBills.ts';
 import type { ExpenseSplitItem, SplitDirection, SplitMode } from './src/types.ts';
 
 const PORT = 3000;
@@ -1078,7 +1083,7 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     (p) => !hasPeriod || p.month === selectedMonth
   ) as unknown as CreditCardPaymentRow[];
 
-  const [recentSplitMap, trackers, splitOverview] = await Promise.all([
+  const [recentSplitMap, trackers, splitOverview, recurringOverview] = await Promise.all([
     fetchSplitsByExpenseIds(
       db,
       userId,
@@ -1086,6 +1091,7 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     ),
     getTrackersWithStats(db, userId),
     getSplitBootstrapSummary(db, userId),
+    getRecurringBillsOverview(db, userId),
   ]);
 
   const recentSettlements = await db.all<any>(
@@ -1168,6 +1174,8 @@ async function buildBootstrapPayload(db: AppDb, user: AuthUserRecord, monthQuery
     trackers,
     splitSummary: splitOverview.splitSummary,
     splitContacts: splitOverview.splitContacts,
+    recurringBills: recurringOverview.bills,
+    recurringSummary: recurringOverview.summary,
   };
 }
 
@@ -2352,173 +2360,7 @@ initializeSchema(startupDb).catch((err) => console.error('Database schema initia
   app.post('/api/transfers/:id/reverse', requireAuth, handleReverseTransfer);
 
   // Recurring Bills & Subscriptions
-  app.get('/api/recurring-bills', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const currentMonth = new Date().toISOString().slice(0, 7);
-
-      const rows = (await db
-        .prepare(
-          `
-          SELECT
-            r.*,
-            c.name AS category_name,
-            b.bank_name
-          FROM recurring_bills r
-          JOIN categories c ON c.id = r.category_id
-          JOIN bank_accounts b ON b.id = r.bank_account_id
-          WHERE r.user_id = ?
-          ORDER BY r.due_day ASC, r.id ASC
-        `
-        )
-        .all(userId)) as any[];
-
-      const formatted = rows.map((r) => ({
-        ...r,
-        amount: roundMoney(r.amount),
-        is_paid_this_month: r.last_paid_month === currentMonth,
-      }));
-
-      res.json({ bills: formatted });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to fetch recurring bills.' });
-    }
-  });
-
-  app.post('/api/recurring-bills', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
-      const amount = parsePositiveAmount(req.body.amount, 'Bill amount');
-      const categoryId = Number(req.body.category_id);
-      const bankAccountId = Number(req.body.bank_account_id);
-      const dueDay = Math.min(31, Math.max(1, Number(req.body.due_day) || 1));
-      const notes = typeof req.body.notes === 'string' ? req.body.notes.trim() : '';
-
-      if (!title) {
-        throw new HttpError(400, 'Title is required for recurring bill.');
-      }
-      if (!categoryId || !bankAccountId) {
-        throw new HttpError(400, 'Category and Bank Account are required.');
-      }
-
-      const now = new Date().toISOString();
-      const result = await db
-        .prepare(
-          `INSERT INTO recurring_bills (user_id, title, amount, category_id, bank_account_id, due_day, notes, is_active, last_paid_month, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?)`
-        )
-        .run(userId, title, amount, categoryId, bankAccountId, dueDay, notes, now);
-
-      res.status(201).json({ id: Number(result.lastInsertRowid) });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to create recurring bill.' });
-      }
-    }
-  });
-
-  app.delete('/api/recurring-bills/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const id = Number(req.params.id);
-      await db.prepare(`DELETE FROM recurring_bills WHERE id = ? AND user_id = ?`).run(id, userId);
-      res.json({ success: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to delete recurring bill.' });
-    }
-  });
-
-  app.post('/api/recurring-bills/:id/pay', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      const db = getDb();
-      const userId = req.user!.id;
-      const id = Number(req.params.id);
-
-      const bill = (await db
-        .prepare(`SELECT * FROM recurring_bills WHERE id = ? AND user_id = ?`)
-        .get(id, userId)) as any;
-
-      if (!bill) {
-        throw new HttpError(404, 'Recurring bill not found.');
-      }
-
-      const now = new Date().toISOString();
-      const today = now.slice(0, 10);
-      const currentMonth = today.slice(0, 7);
-
-      const bank = (await db
-        .prepare(`SELECT * FROM bank_accounts WHERE id = ? AND user_id = ?`)
-        .get(bill.bank_account_id, userId)) as BankAccountRow | undefined;
-
-      if (!bank) {
-        throw new HttpError(404, 'Bank account associated with this bill no longer exists.');
-      }
-
-      await db.transaction(async () => {
-        const txCode = await generateTxCode(db, userId, 'EXP');
-
-        const expResult = await db
-          .prepare(
-            `INSERT INTO expense_transactions (user_id, tx_code, expense_date, month, category_id, subcategory, amount, bank_account_id, description, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, 'Recurring Bill', ?, ?, ?, ?, ?, ?)`
-          )
-          .run(
-            userId,
-            txCode,
-            today,
-            currentMonth,
-            bill.category_id,
-            bill.amount,
-            bill.bank_account_id,
-            bill.title,
-            bill.notes ? `${bill.notes} (Auto-paid recurring)` : 'Auto-paid recurring bill',
-            now,
-            now
-          );
-
-        const expId = Number(expResult.lastInsertRowid);
-
-        await db.prepare(
-          `UPDATE bank_accounts SET current_balance = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-        ).run(roundMoney(bank.current_balance - bill.amount), now, bank.id, userId);
-
-        await db.prepare(
-          `INSERT INTO transaction_ledger (user_id, tx_type, ref_table, ref_id, tx_code, tx_date, month, bank_account_id, category_id, amount, direction, summary, created_at)
-           VALUES (?, 'EXPENSE', 'expense_transactions', ?, ?, ?, ?, ?, ?, ?, 'DEBIT', ?, ?)`
-        ).run(
-          userId,
-          expId,
-          txCode,
-          today,
-          currentMonth,
-          bank.id,
-          bill.category_id,
-          bill.amount,
-          `Recurring bill: ${bill.title}`,
-          now
-        );
-
-        await db.prepare(`UPDATE recurring_bills SET last_paid_month = ? WHERE id = ?`).run(currentMonth, id);
-      });
-
-      res.json({
-        success: true,
-        message: `Recorded expense of ${formatINR(bill.amount)} for "${bill.title}".`,
-      });
-    } catch (err: any) {
-      if (err instanceof HttpError) {
-        res.status(err.status).json({ error: err.message });
-      } else {
-        res.status(500).json({ error: err?.message || 'Failed to pay recurring bill.' });
-      }
-    }
-  });
+  registerRecurringBillRoutes(app, getDb, requireAuth);
 
   // Credit Cards & Bill Payments
   app.get('/api/credit-cards', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -7444,6 +7286,36 @@ ${rawText}
               url: '/',
             })
           );
+        }
+
+        const recurringOverview = await getRecurringBillsOverview(db, user_id, todayStr);
+        const dueBills = recurringOverview.bills.filter((b) => shouldSendRecurringPush(b, todayStr));
+        for (const bill of dueBills) {
+          const when =
+            bill.days_until_due < 0
+              ? `was due ${Math.abs(bill.days_until_due)}d ago`
+              : bill.days_until_due === 0
+              ? 'is due today'
+              : bill.days_until_due === 1
+              ? 'is due tomorrow'
+              : `is due in ${bill.days_until_due} days`;
+          const sourceLabel =
+            bill.payment_method === 'CREDIT_CARD'
+              ? bill.card_name || 'Credit Card'
+              : bill.bank_name || 'Bank';
+          await sendToUserSubs(
+            JSON.stringify({
+              title:
+                bill.days_until_due <= 0
+                  ? `Confirm Bill Paid: ${bill.title}`
+                  : `Upcoming Bill: ${bill.title}`,
+              body: `${formatINR(bill.amount)} (${sourceLabel}) ${when}. Tap to confirm if paid.`,
+              url: `/?confirmBillId=${bill.id}`,
+            })
+          );
+          await db
+            .prepare(`UPDATE recurring_bills SET last_reminded_date = ? WHERE id = ? AND user_id = ?`)
+            .run(todayStr, bill.id, user_id);
         }
       }
     }

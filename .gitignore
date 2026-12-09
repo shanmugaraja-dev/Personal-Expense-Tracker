@@ -10,4 +10,6 @@ data/
 *.db
 *.db-wal
 *.db-shm
+.agents/
+AGENTS.md
 

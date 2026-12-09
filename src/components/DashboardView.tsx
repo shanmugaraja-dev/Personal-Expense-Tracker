@@ -12,12 +12,16 @@ import {
   Loader2,
   Tag,
   Users,
+  Bell,
+  CheckCircle2,
+  Repeat,
 } from 'lucide-react';
 import { AppSelect } from './AppSelect';
 import type {
   BootstrapData,
   CategorySummary,
   NavPage,
+  RecurringBill,
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, formatMonthLabel } from '../lib/format';
 import { getCachedTransactions } from '../lib/cache';
@@ -40,6 +44,8 @@ interface DashboardViewProps {
   onOpenCards?: () => void;
   onOpenTrackers?: (trackerId?: number) => void;
   onOpenSplits?: () => void;
+  onOpenRecurring?: () => void;
+  onConfirmRecurringBill?: (bill: RecurringBill) => void;
   onAddExpenseToTag?: (tagId: number) => void;
   onMonthChange?: (month: string) => void;
   onRefresh?: () => Promise<void>;
@@ -51,6 +57,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenCards,
   onOpenTrackers,
   onOpenSplits,
+  onOpenRecurring,
+  onConfirmRecurringBill,
   onAddExpenseToTag,
   onMonthChange,
   onRefresh,
@@ -59,6 +67,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'ai'>('all');
   const [txSearchQuery, setTxSearchQuery] = useState('');
   const [showAllCategories, setShowAllCategories] = useState(false);
+  const [snoozedBillIds, setSnoozedBillIds] = useState<number[]>([]);
 
   // Home Quick Popups (Categories, Cards, Splits, Tags)
   const [categorySheetCat, setCategorySheetCat] = useState<CategorySummary | null>(null);
@@ -336,6 +345,130 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ----------------- Recurring Payment Reminders & Confirmation ----------------- */}
+      {(() => {
+        const allBills = data.recurringBills ?? [];
+        const dueBills = allBills.filter(
+          (b) => b.needs_confirmation && !snoozedBillIds.includes(b.id)
+        );
+        const activeBills = allBills.filter((b) => b.is_active === 1);
+        const recSummary = data.recurringSummary;
+
+        if (dueBills.length === 0 && activeBills.length === 0) return null;
+
+        if (dueBills.length === 0) {
+          return (
+            <button
+              type="button"
+              onClick={() => onOpenRecurring?.()}
+              className="w-full bg-[#fcfbf8] dark:bg-[#111827] border border-[#d9d2c5] dark:border-white/[0.08] rounded-2xl px-4 py-3 shadow-sm shadow-stone-300/20 dark:shadow-none flex items-center justify-between gap-3 hover:border-indigo-400/80 dark:hover:border-indigo-500/40 active:scale-[0.99] transition-all text-left"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Repeat className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Recurring Bills
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono-num">
+                    {formatINR(recSummary?.paidTotal ?? 0)} paid •{' '}
+                    {formatINR(recSummary?.remainingTotal ?? 0)} upcoming
+                  </div>
+                </div>
+              </div>
+              <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 shrink-0">
+                Manage →
+              </span>
+            </button>
+          );
+        }
+
+        return (
+          <div className="bg-amber-50/85 dark:bg-[#111827] border border-amber-300/90 dark:border-amber-600/40 rounded-2xl p-4 shadow-sm shadow-stone-300/25 dark:shadow-none space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span className="text-[13px] font-bold text-slate-900 dark:text-white">
+                  Confirm Recurring Payments ({dueBills.length})
+                </span>
+              </div>
+              {onOpenRecurring && (
+                <button
+                  type="button"
+                  onClick={onOpenRecurring}
+                  className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline shrink-0"
+                >
+                  All Bills →
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {dueBills.slice(0, 3).map((bill) => {
+                const whenText =
+                  bill.days_until_due < 0
+                    ? `Overdue ${Math.abs(bill.days_until_due)}d`
+                    : bill.days_until_due === 0
+                    ? 'Due today'
+                    : `Due in ${bill.days_until_due}d`;
+                const sourceText =
+                  bill.payment_method === 'CREDIT_CARD'
+                    ? bill.card_name || 'Card'
+                    : bill.bank_name || 'Bank';
+
+                return (
+                  <div
+                    key={bill.id}
+                    className="bg-[#fcfbf8] dark:bg-slate-900/80 border border-[#d9d2c5]/90 dark:border-white/[0.08] rounded-xl p-3 flex items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                          {bill.title}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full ${
+                            bill.days_until_due < 0
+                              ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                              : bill.days_until_due === 0
+                              ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              : 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                          }`}
+                        >
+                          {whenText}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num mt-0.5 truncate">
+                        {formatINR(bill.amount)} • {sourceText}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onConfirmRecurringBill?.(bill)}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 active:scale-95 transition-all"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Paid?</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSnoozedBillIds((prev) => [...prev, bill.id])}
+                        title="Snooze for this session"
+                        aria-label={`Snooze ${bill.title}`}
+                        className="min-w-[34px] min-h-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ----------------- Minimal Credit Card Watch ----------------- */}
       {data.creditCardSummary && ((data.creditCards && data.creditCards.length > 0) || data.creditCardSummary.overallMonthlyBudget > 0) && (() => {

@@ -18,6 +18,7 @@ import {
   CreditCard as CreditCardIcon,
   Tag,
   Users,
+  Repeat,
 } from 'lucide-react';
 import type {
   BankAccount,
@@ -28,15 +29,18 @@ import type {
   CreditCardPayment,
   CreditCardSummary,
   ExpenseTracker,
+  RecurringBill,
+  RecurringBillSummary,
 } from '../types';
 import { apiFetch, formatDateShort, formatINR, todayISO, roundMoney } from '../lib/format';
 import { getCachedTransfers, setCachedTransfers } from '../lib/cache';
-import { useBackHandler } from '../lib/backNav';
+import { useBackHandler, type VaultSubTab } from '../lib/backNav';
 import { CreditCardsView } from './CreditCardsView';
 import { AccountTransactionsSheet } from './AccountTransactionsSheet';
 import { BottomSheetModal } from './BottomSheetModal';
 import { TrackersPanel } from './TrackersPanel';
 import { SplitsPanel } from './SplitsPanel';
+import { RecurringBillsPanel } from './RecurringBillsPanel';
 import { useFeedback } from './AppFeedback';
 import { InfiniteScrollTrigger } from './InfiniteScrollTrigger';
 
@@ -49,10 +53,12 @@ interface VaultViewProps {
   categories: CategorySummary[];
   incomeCategories?: IncomeCategory[];
   trackers?: ExpenseTracker[];
+  recurringBills?: RecurringBill[];
+  recurringSummary?: RecurringBillSummary;
   totalBankBalance: number;
-  initialSubTab?: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits';
+  initialSubTab?: VaultSubTab;
   initialTrackerId?: number | null;
-  onSubTabChange?: (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits') => void;
+  onSubTabChange?: (tab: VaultSubTab) => void;
   onRefresh: () => Promise<void>;
   onOpenTransfer: () => void;
   onAddExpenseToTracker?: (trackerId: number) => void;
@@ -67,6 +73,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
   categories,
   incomeCategories = [],
   trackers = [],
+  recurringBills = [],
+  recurringSummary,
   totalBankBalance,
   initialSubTab = 'accounts',
   initialTrackerId = null,
@@ -75,13 +83,13 @@ export const VaultView: React.FC<VaultViewProps> = ({
   onOpenTransfer,
   onAddExpenseToTracker,
 }) => {
-  const [subTab, setSubTab] = useState<'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits'>(initialSubTab);
+  const [subTab, setSubTab] = useState<VaultSubTab>(initialSubTab);
 
   useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
 
-  const handleSelectSubTab = (tab: 'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits') => {
+  const handleSelectSubTab = (tab: VaultSubTab) => {
     setSubTab(tab);
     onSubTabChange?.(tab);
   };
@@ -452,8 +460,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Sub Tabs Wrap Grid (Mobile-First 4+3 zero-scroll -> Desktop 7-col) */}
-      <div className="p-1.5 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl grid grid-cols-4 sm:grid-cols-7 gap-1">
+      {/* Sub Tabs Wrap Grid (Mobile-First 4+4 zero-scroll -> Desktop 8-col) */}
+      <div className="p-1.5 bg-[#e4dfd3] dark:bg-slate-800/80 border border-[#d9d2c5] dark:border-transparent rounded-2xl grid grid-cols-4 sm:grid-cols-8 gap-1">
         <button
           type="button"
           onClick={() => handleSelectSubTab('accounts')}
@@ -543,6 +551,22 @@ export const VaultView: React.FC<VaultViewProps> = ({
         >
           <Users className="w-4 h-4 shrink-0" />
           <span className="truncate">Splits</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSelectSubTab('recurring')}
+          className={`relative min-h-[42px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 px-1.5 sm:px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold transition-all active:scale-95 ${
+            subTab === 'recurring'
+              ? 'bg-[#fcfbf8] dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Repeat className="w-4 h-4 shrink-0" />
+          <span className="truncate">Bills</span>
+          {(recurringSummary?.dueCount ?? 0) > 0 && (
+            <span className="absolute top-1 right-1 sm:static w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+          )}
         </button>
       </div>
 
@@ -1212,6 +1236,18 @@ export const VaultView: React.FC<VaultViewProps> = ({
           userId={userId}
           bankAccounts={bankAccounts}
           creditCards={creditCards}
+          onRefresh={onRefresh}
+        />
+      )}
+
+      {/* ================= SUBTAB: RECURRING BILLS ================= */}
+      {subTab === 'recurring' && (
+        <RecurringBillsPanel
+          bills={recurringBills}
+          summary={recurringSummary}
+          bankAccounts={bankAccounts}
+          creditCards={creditCards}
+          categories={categories}
           onRefresh={onRefresh}
         />
       )}

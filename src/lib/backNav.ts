@@ -15,7 +15,8 @@ export type VaultSubTab =
   | 'budgets'
   | 'transfers'
   | 'trackers'
-  | 'splits';
+  | 'splits'
+  | 'recurring';
 
 export interface AppRouteState {
   page: AppNavPage;

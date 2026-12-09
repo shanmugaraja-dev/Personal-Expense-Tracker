@@ -253,20 +253,54 @@ export interface AccountTransfer {
   created_at: string;
 }
 
+export type RecurringBillStatus =
+  | 'PAUSED'
+  | 'PAID'
+  | 'SKIPPED'
+  | 'OVERDUE'
+  | 'DUE_TODAY'
+  | 'UPCOMING'
+  | 'SCHEDULED';
+
 export interface RecurringBill {
   id: number;
   title: string;
   amount: number;
   category_id: number;
   category_name: string;
-  bank_account_id: number;
+  payment_method: 'BANK' | 'CREDIT_CARD';
+  bank_account_id: number | null;
   bank_name: string;
+  credit_card_id: number | null;
+  card_name: string;
+  card_last4: string;
   due_day: number;
+  effective_due_day: number;
+  due_date_this_month: string;
+  days_until_due: number;
+  remind_days_before: number;
   notes: string;
   is_active: number;
   last_paid_month: string;
+  last_paid_date: string;
+  last_paid_amount: number | null;
+  skipped_month: string;
+  last_reminded_date: string;
   is_paid_this_month: boolean;
+  is_skipped_this_month: boolean;
+  needs_confirmation: boolean;
+  status: RecurringBillStatus;
   created_at: string;
+  updated_at?: string;
+}
+
+export interface RecurringBillSummary {
+  activeCount: number;
+  monthlyTotal: number;
+  paidTotal: number;
+  remainingTotal: number;
+  dueCount: number;
+  overdueCount: number;
 }
 
 export interface CategorySummary {
@@ -369,6 +403,8 @@ export interface BootstrapData {
   trackers?: ExpenseTracker[];
   splitSummary?: SplitOverviewSummary;
   splitContacts?: string[];
+  recurringBills?: RecurringBill[];
+  recurringSummary?: RecurringBillSummary;
 }
 
 export interface AuditLogEntry {

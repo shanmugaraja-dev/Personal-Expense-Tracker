@@ -16,7 +16,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { AuthUser, BootstrapData, NavPage, UnifiedTransaction } from './types';
+import type { AuthUser, BootstrapData, NavPage, RecurringBill, UnifiedTransaction } from './types';
 import {
   apiFetch,
   formatINR,
@@ -32,6 +32,7 @@ import {
   subscribeRoutePop,
   useBackHandler,
   hasOpenOverlay,
+  type VaultSubTab,
 } from './lib/backNav';
 import { hapticLight } from './lib/haptics';
 import { applyAppUpdateAndReload, checkForAppUpdate } from './lib/pwaUpdate';
@@ -93,6 +94,11 @@ import { syncManager, useNetworkSync } from './lib/syncWorker';
 const WidgetQuickAiView = lazy(() =>
   import('./components/WidgetQuickAiView').then((m) => ({ default: m.WidgetQuickAiView }))
 );
+const ConfirmRecurringBillSheet = lazy(() =>
+  import('./components/ConfirmRecurringBillSheet').then((m) => ({
+    default: m.ConfirmRecurringBillSheet,
+  }))
+);
 
 const PRIMARY_NAV_ITEMS: Array<{
   id: NavPage;
@@ -141,9 +147,13 @@ export default function App() {
   );
   const [preselectedTrackerId, setPreselectedTrackerId] = useState<number | null>(null);
   const [vaultTrackerId, setVaultTrackerId] = useState<number | null>(null);
-  const [vaultInitialTab, setVaultInitialTab] = useState<
-    'accounts' | 'cards' | 'categories' | 'budgets' | 'transfers' | 'trackers' | 'splits'
-  >('accounts');
+  const [vaultInitialTab, setVaultInitialTab] = useState<VaultSubTab>('accounts');
+  const [confirmingRecurringBill, setConfirmingRecurringBill] = useState<RecurringBill | null>(null);
+  const [pendingConfirmBillId, setPendingConfirmBillId] = useState<number | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get('confirmBillId');
+    const parsed = raw ? Number(raw) : 0;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  });
 
   // Quick Add Modal state
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -181,6 +191,7 @@ export default function App() {
 
   // Android / browser hardware & gesture back-stack for App-level modals
   useBackHandler(Boolean(bootstrap && quickAddOpen), () => setQuickAddOpen(false));
+  useBackHandler(Boolean(confirmingRecurringBill), () => setConfirmingRecurringBill(null));
   useBackHandler(syncModalOpen, () => setSyncModalOpen(false));
   useBackHandler(settingsOpen, () => setSettingsOpen(false));
 
@@ -209,6 +220,42 @@ export default function App() {
       setQuickAddOpen(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type !== 'NOTIFICATION_NAVIGATE' || typeof event.data.url !== 'string') {
+        return;
+      }
+      try {
+        const parsedUrl = new URL(event.data.url, window.location.origin);
+        const rawBillId = parsedUrl.searchParams.get('confirmBillId');
+        const billId = rawBillId ? Number(rawBillId) : 0;
+        if (Number.isInteger(billId) && billId > 0) {
+          setActivePage('dashboard');
+          setPendingConfirmBillId(billId);
+        }
+      } catch {
+        // Ignore malformed notification URL
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingConfirmBillId || !bootstrap?.recurringBills) return;
+    const match = bootstrap.recurringBills.find((b) => b.id === pendingConfirmBillId);
+    if (match) {
+      setConfirmingRecurringBill(match);
+    }
+    setPendingConfirmBillId(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('confirmBillId')) {
+      url.searchParams.delete('confirmBillId');
+      window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    }
+  }, [pendingConfirmBillId, bootstrap?.recurringBills]);
 
   const refreshAuthStatus = useCallback(async () => {
     try {
@@ -1141,6 +1188,12 @@ export default function App() {
                 setActivePage('vault');
                 pushRouteState({ page: 'vault', vaultTab: 'splits' });
               }}
+              onOpenRecurring={() => {
+                setVaultInitialTab('recurring');
+                setActivePage('vault');
+                pushRouteState({ page: 'vault', vaultTab: 'recurring' });
+              }}
+              onConfirmRecurringBill={(bill) => setConfirmingRecurringBill(bill)}
               onAddExpenseToTag={(tid) => {
                 setPreselectedTrackerId(tid);
                 setQuickAddTab('expense');
@@ -1167,6 +1220,8 @@ export default function App() {
                 categories={bootstrap.categories}
                 incomeCategories={bootstrap.incomeCategories}
                 trackers={bootstrap.trackers ?? []}
+                recurringBills={bootstrap.recurringBills ?? []}
+                recurringSummary={bootstrap.recurringSummary}
                 totalBankBalance={bootstrap.totals.totalBankBalance}
                 initialSubTab={vaultInitialTab}
                 initialTrackerId={vaultTrackerId}
@@ -1452,6 +1507,19 @@ export default function App() {
               </div>
             </div>
         </BottomSheetModal>
+      )}
+
+      {/* Recurring Bill Paid Confirmation Sheet (from Home or Push Notification) */}
+      {confirmingRecurringBill && bootstrap && (
+        <Suspense fallback={null}>
+          <ConfirmRecurringBillSheet
+            bill={confirmingRecurringBill}
+            bankAccounts={bootstrap.bankAccounts}
+            creditCards={bootstrap.creditCards ?? []}
+            onClose={() => setConfirmingRecurringBill(null)}
+            onSuccess={handleMutationRefresh}
+          />
+        </Suspense>
       )}
 
       {/* User Profile & Settings Modal */}

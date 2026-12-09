@@ -236,9 +236,9 @@ async function hasColumn(db: AppDb, table: string, column: string): Promise<bool
 export async function initializeSchema(db: AppDb): Promise<void> {
   try {
     const check = await db.get<{ cnt: number }>(
-      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_push_user', 'idx_income_categories_user', 'idx_cc_user', 'idx_cc_pay_user', 'idx_expense_cc', 'idx_trackers_user_status', 'idx_splits_user_status', 'idx_settlements_user')`
+      `SELECT COUNT(*) as cnt FROM sqlite_master WHERE type = 'index' AND name IN ('idx_audit_user', 'idx_recurring_user', 'idx_recurring_active', 'idx_push_user', 'idx_income_categories_user', 'idx_cc_user', 'idx_cc_pay_user', 'idx_expense_cc', 'idx_trackers_user_status', 'idx_splits_user_status', 'idx_settlements_user')`
     );
-    if (check && Number(check.cnt) === 10) {
+    if (check && Number(check.cnt) === 11) {
       return;
     }
   } catch {
@@ -408,17 +408,26 @@ export async function initializeSchema(db: AppDb): Promise<void> {
       title TEXT NOT NULL,
       amount REAL NOT NULL,
       category_id INTEGER NOT NULL REFERENCES categories(id),
-      bank_account_id INTEGER NOT NULL REFERENCES bank_accounts(id),
+      bank_account_id INTEGER REFERENCES bank_accounts(id),
+      credit_card_id INTEGER REFERENCES credit_cards(id),
+      payment_method TEXT NOT NULL DEFAULT 'BANK',
       due_day INTEGER NOT NULL DEFAULT 1,
+      remind_days_before INTEGER NOT NULL DEFAULT 2,
       notes TEXT DEFAULT '',
       is_active INTEGER NOT NULL DEFAULT 1,
       last_paid_month TEXT DEFAULT '',
-      created_at TEXT NOT NULL
+      last_paid_date TEXT DEFAULT '',
+      last_paid_amount REAL,
+      skipped_month TEXT DEFAULT '',
+      last_reminded_date TEXT DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT DEFAULT ''
     );
 
     CREATE INDEX IF NOT EXISTS idx_transfers_user ON account_transfers(user_id);
     CREATE INDEX IF NOT EXISTS idx_transfers_date ON account_transfers(transfer_date);
     CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_bills(user_id);
+    CREATE INDEX IF NOT EXISTS idx_recurring_active ON recurring_bills(user_id, is_active);
 
     /* Performance Indexes for fast multi-screen queries */
     CREATE INDEX IF NOT EXISTS idx_expense_user_month ON expense_transactions(user_id, month);
@@ -602,6 +611,98 @@ export async function initializeSchema(db: AppDb): Promise<void> {
   await db.exec(
     `CREATE INDEX IF NOT EXISTS idx_expense_tracker ON expense_transactions(user_id, tracker_id);`
   );
+
+  // Upgrade existing recurring_bills tables so bank_account_id is nullable and reminder/card columns exist
+  const rbCols = await db.all<{ name: string; notnull: number }>(`PRAGMA table_info(recurring_bills)`);
+  const rbBankCol = rbCols.find((c) => c.name === 'bank_account_id');
+  const rbNeedsRecreate = Boolean(rbBankCol && Number(rbBankCol.notnull) === 1);
+  if (rbNeedsRecreate) {
+    const hasPm = rbCols.some((c) => c.name === 'payment_method');
+    const hasCc = rbCols.some((c) => c.name === 'credit_card_id');
+    const hasRemind = rbCols.some((c) => c.name === 'remind_days_before');
+    const hasPaidDate = rbCols.some((c) => c.name === 'last_paid_date');
+    const hasPaidAmt = rbCols.some((c) => c.name === 'last_paid_amount');
+    const hasSkipped = rbCols.some((c) => c.name === 'skipped_month');
+    const hasReminded = rbCols.some((c) => c.name === 'last_reminded_date');
+    const hasUpdated = rbCols.some((c) => c.name === 'updated_at');
+
+    await db.transaction(async (tx) => {
+      await tx.batch([
+        `CREATE TABLE recurring_bills_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+          title TEXT NOT NULL,
+          amount REAL NOT NULL,
+          category_id INTEGER NOT NULL REFERENCES categories(id),
+          bank_account_id INTEGER REFERENCES bank_accounts(id),
+          credit_card_id INTEGER REFERENCES credit_cards(id),
+          payment_method TEXT NOT NULL DEFAULT 'BANK',
+          due_day INTEGER NOT NULL DEFAULT 1,
+          remind_days_before INTEGER NOT NULL DEFAULT 2,
+          notes TEXT DEFAULT '',
+          is_active INTEGER NOT NULL DEFAULT 1,
+          last_paid_month TEXT DEFAULT '',
+          last_paid_date TEXT DEFAULT '',
+          last_paid_amount REAL,
+          skipped_month TEXT DEFAULT '',
+          last_reminded_date TEXT DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT DEFAULT ''
+        )`,
+        `INSERT INTO recurring_bills_migrated (
+          id, user_id, title, amount, category_id, bank_account_id, credit_card_id,
+          payment_method, due_day, remind_days_before, notes, is_active,
+          last_paid_month, last_paid_date, last_paid_amount, skipped_month,
+          last_reminded_date, created_at, updated_at
+        )
+        SELECT
+          id, user_id, title, amount, category_id, bank_account_id,
+          ${hasCc ? 'credit_card_id' : 'NULL'},
+          ${hasPm ? 'payment_method' : "'BANK'"},
+          due_day,
+          ${hasRemind ? 'remind_days_before' : '2'},
+          notes, is_active, last_paid_month,
+          ${hasPaidDate ? 'last_paid_date' : "''"},
+          ${hasPaidAmt ? 'last_paid_amount' : 'NULL'},
+          ${hasSkipped ? 'skipped_month' : "''"},
+          ${hasReminded ? 'last_reminded_date' : "''"},
+          created_at,
+          ${hasUpdated ? 'updated_at' : 'created_at'}
+        FROM recurring_bills`,
+        `DROP TABLE recurring_bills`,
+        `ALTER TABLE recurring_bills_migrated RENAME TO recurring_bills`,
+      ]);
+    });
+  } else {
+    if (!(await hasColumn(db, 'recurring_bills', 'credit_card_id'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN credit_card_id INTEGER REFERENCES credit_cards(id);`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'payment_method'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'BANK';`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'remind_days_before'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN remind_days_before INTEGER NOT NULL DEFAULT 2;`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'last_paid_date'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN last_paid_date TEXT DEFAULT '';`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'last_paid_amount'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN last_paid_amount REAL;`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'skipped_month'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN skipped_month TEXT DEFAULT '';`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'last_reminded_date'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN last_reminded_date TEXT DEFAULT '';`);
+    }
+    if (!(await hasColumn(db, 'recurring_bills', 'updated_at'))) {
+      await db.exec(`ALTER TABLE recurring_bills ADD COLUMN updated_at TEXT DEFAULT '';`);
+    }
+  }
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_recurring_user ON recurring_bills(user_id);
+    CREATE INDEX IF NOT EXISTS idx_recurring_active ON recurring_bills(user_id, is_active);
+  `);
 }
 
 const seededCategoriesUsers = new Set<number>();
